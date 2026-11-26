@@ -19,8 +19,9 @@ import WrathCore
             hasLink = false
             return
         }
-        board.detectPatterns(for: [.probableWebURL]) { result in
-            let found = (try? result.get())?.contains(.probableWebURL) == true
+        let webURL: PartialKeyPath<UIPasteboard.DetectedValues> = \.probableWebURL
+        board.detectPatterns(for: [webURL]) { result in
+            let found = (try? result.get())?.contains(webURL) == true
             Task { @MainActor in
                 guard UIPasteboard.general.changeCount == change else { return }
                 self.hasLink = found
