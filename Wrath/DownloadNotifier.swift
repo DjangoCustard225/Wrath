@@ -1,5 +1,5 @@
 import UIKit
-import UserNotifications
+@preconcurrency import UserNotifications
 import WrathCore
 
 /// Notifies when a download finishes or fails while Wrath is in the background.
@@ -11,9 +11,11 @@ import WrathCore
     /// Asks once, when a download starts, so the prompt arrives with context.
     static func requestPermissionIfNeeded() {
         guard isEnabled else { return }
-        UNUserNotificationCenter.current().getNotificationSettings { settings in
-            guard settings.authorizationStatus == .notDetermined else { return }
-            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        // The async calls avoid completion handlers, which UserNotifications runs on a background queue.
+        Task {
+            let center = UNUserNotificationCenter.current()
+            guard await center.notificationSettings().authorizationStatus == .notDetermined else { return }
+            _ = try? await center.requestAuthorization(options: [.alert, .sound])
         }
     }
 
@@ -28,6 +30,6 @@ import WrathCore
         content.sound = .default
         let request = UNNotificationRequest(
             identifier: "download-" + job.id.uuidString, content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request) { _ in }
+        Task { try? await UNUserNotificationCenter.current().add(request) }
     }
 }

@@ -24,9 +24,8 @@ struct LibraryView: View {
     @State private var busyDeleting = false
     @State private var query = ""
     @State private var selection: Set<UUID> = []
-    @State private var editMode: EditMode = .inactive
+    @State private var selecting = false
 
-    private var selecting: Bool { editMode.isEditing }
     private var ordered: [JobItem] {
         store.library.filter { LibrarySearch.matches($0.job, query: query) }
             .sorted { sort.precedes($0.job, $1.job) }
@@ -40,30 +39,15 @@ struct LibraryView: View {
         let library = ordered
         NavigationStack {
             ZStack {
-                LibraryListScrollView(selection: $selection) {
+                LibraryListScrollView {
                     ForEach(library) { item in
                         row(for: item)
-                            .tag(item.id)
                             .disabled(busyDeleting || store.libraryBusyIDs.contains(item.id))
                             .contextMenu { if !selecting { fileActions(for: item) } }
-                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                Button("Delete", systemImage: "trash") { deleting = [item] }.tint(.red)
-                                Button("Share", systemImage: "square.and.arrow.up") {
-                                    sheet = .share(store.savedURLs(item))
-                                }.tint(.blue)
-                            }
-                            .swipeActions(edge: .leading) {
-                                if PhotoLibraryCompatibility.canSave(item.job) {
-                                    Button("Save to Photos", systemImage: "photo.badge.plus") {
-                                        Task { await store.saveToPhotos([item]) }
-                                    }.tint(.orange)
-                                }
-                            }
                             .modifier(LibraryCardScrollEffect())
                             .transition(.asymmetric(insertion: .opacity, removal: deletionTransition))
                     }
                 }
-                .environment(\.editMode, $editMode)
                 if library.isEmpty {
                     Group {
                         if query.isEmpty {
@@ -114,7 +98,7 @@ struct LibraryView: View {
                 Task {
                     let removed = await store.deleteFiles(ids)
                     selection.subtract(removed)
-                    if selection.isEmpty { editMode = .inactive }
+                    if selection.isEmpty { selecting = false }
                     busyDeleting = false
                 }
             }
@@ -122,16 +106,18 @@ struct LibraryView: View {
         }
     }
 
-    @ViewBuilder private func row(for item: JobItem) -> some View {
-        if selecting {
-            LibraryCard(item: item)
-        } else {
-            Button {
-                preview(item)
-            } label: {
-                LibraryCard(item: item)
-            }.buttonStyle(.plain)
-        }
+    private func row(for item: JobItem) -> some View {
+        let selected = selecting ? selection.contains(item.id) : nil
+        return Button {
+            if selecting { toggle(item) } else { preview(item) }
+        } label: {
+            LibraryCard(item: item, selected: selected)
+        }.buttonStyle(.plain)
+            .accessibilityAddTraits(selected == true ? .isSelected : [])
+    }
+
+    private func toggle(_ item: JobItem) {
+        if selection.remove(item.id) == nil { selection.insert(item.id) }
     }
 
     @ToolbarContentBuilder private func toolbar(hasItems: Bool) -> some ToolbarContent {
@@ -139,7 +125,7 @@ struct LibraryView: View {
             if hasItems || selecting {
                 Button(selecting ? "Done" : "Select") {
                     withAnimation {
-                        editMode = selecting ? .inactive : .active
+                        selecting.toggle()
                         selection = []
                     }
                 }
@@ -203,11 +189,24 @@ struct LibraryView: View {
 
 struct LibraryCard: View {
     var item: JobItem
+    /// Whether the card is selected, or nil outside selection.
+    var selected: Bool?
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             MediaArtwork(url: item.libraryArtwork, kind: item.job.kind, maxPixelSize: 1200)
                 .aspectRatio(16.0 / 9.0, contentMode: .fit)
                 .clipShape(RoundedRectangle(cornerRadius: 16))
+                .overlay(alignment: .topTrailing) {
+                    if let selected {
+                        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                            .font(.title2.weight(.semibold))
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(.white, selected ? Color.orange : Color.black.opacity(0.25))
+                            .shadow(color: .black.opacity(0.3), radius: 3)
+                            .padding(10)
+                            .transition(.scale.combined(with: .opacity))
+                    }
+                }
             VStack(alignment: .leading, spacing: 5) {
                 Text(item.job.title).font(.headline).lineLimit(3)
                     .frame(maxWidth: .infinity, alignment: .leading)

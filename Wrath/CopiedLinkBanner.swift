@@ -19,9 +19,10 @@ import WrathCore
             hasLink = false
             return
         }
-        let webURL: PartialKeyPath<UIPasteboard.DetectedValues> = \.probableWebURL
-        board.detectPatterns(for: [webURL]) { result in
-            let found = (try? result.get())?.contains(webURL) == true
+        // UIKit calls back on a background queue, so the handler must not inherit main actor isolation;
+        // Swift 6 traps when an isolated closure runs off the main thread.
+        board.detectPatterns(for: [\UIPasteboard.DetectedValues.probableWebURL]) { @Sendable result in
+            let found = (try? result.get())?.contains(\UIPasteboard.DetectedValues.probableWebURL) == true
             Task { @MainActor in
                 guard UIPasteboard.general.changeCount == change else { return }
                 self.hasLink = found
