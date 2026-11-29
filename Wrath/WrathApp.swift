@@ -25,8 +25,6 @@ struct WrathRoot: View {
     @State private var tab = AppTab.downloads
     @State private var presentation = AppSheetPresentation()
     @State private var handoff = LinkHandoff.shared
-    @State private var copiedLink = CopiedLinkDetector.shared
-    @Environment(\.scenePhase) private var phase
     @State private var progressItem: JobItem?
     @State private var reconnectURL: URL?
     @State private var reconnectRevision: UUID?
@@ -34,10 +32,7 @@ struct WrathRoot: View {
         TabView(selection: $tab) {
             DownloadsView(
                 store: store, add: { presentation.present(.addLink) },
-                showProgress: showProgress, copiedLink: copiedLink,
-                pasteLink: { text in
-                    if !handoff.send(text) { store.message = "The clipboard doesn’t contain a supported link." }
-                }
+                showProgress: showProgress
             )
             .tabItem { Label("Downloads", systemImage: "arrow.down.circle") }.tag(AppTab.downloads)
             LibraryView(store: store)
@@ -73,9 +68,6 @@ struct WrathRoot: View {
         }
         .onChange(of: activeDownloadID, initial: true) { _, id in activeDownloadChanged(id) }
         .onOpenURL { _ = handoff.receive($0) }
-        .onChange(of: phase, initial: true) { _, phase in
-            if phase == .active { copiedLink.refresh() }
-        }
         .overlay(alignment: .top) { ToastOverlay(message: $store.toast) }
         .onChange(of: handoff.pending, initial: true) { openHandedOffLink() }
         .onChange(of: lock.isEnabled) { _, enabled in

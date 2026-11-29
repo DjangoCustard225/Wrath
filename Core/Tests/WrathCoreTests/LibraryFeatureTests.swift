@@ -3,27 +3,6 @@ import Testing
 
 @testable import WrathCore
 
-@Suite struct LibrarySearchTests {
-    private func job(title: String, author: String = "", url: String = "https://www.youtube.com/watch?v=a")
-        -> DownloadJob
-    {
-        var job = DownloadJob(url: URL(string: url)!, kind: .video, quality: .best, options: DownloadOptions())
-        job.title = title
-        job.author = author
-        job.filename = title + ".mp4"
-        return job
-    }
-
-    @Test func matchesEveryWordAcrossFields() {
-        let video = job(title: "Café Tour", author: "Night Owl")
-        #expect(LibrarySearch.matches(video, query: ""))
-        #expect(LibrarySearch.matches(video, query: "cafe"))
-        #expect(LibrarySearch.matches(video, query: "owl tour"))
-        #expect(LibrarySearch.matches(video, query: "youtube"))
-        #expect(!LibrarySearch.matches(video, query: "owl reddit"))
-    }
-}
-
 @Suite struct PhotoLibraryCompatibilityTests {
     @Test func acceptsPhotosAndAppleVideoContainers() {
         #expect(PhotoLibraryCompatibility.resource(forFilename: "a.MP4") == .video)

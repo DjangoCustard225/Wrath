@@ -22,13 +22,11 @@ struct LibraryView: View {
     @State private var detail: JobItem?
     @State private var deleting: [JobItem] = []
     @State private var busyDeleting = false
-    @State private var query = ""
     @State private var selection: Set<UUID> = []
     @State private var selecting = false
 
     private var ordered: [JobItem] {
-        store.library.filter { LibrarySearch.matches($0.job, query: query) }
-            .sorted { sort.precedes($0.job, $1.job) }
+        store.library.sorted { sort.precedes($0.job, $1.job) }
     }
     private var selectedItems: [JobItem] { ordered.filter { selection.contains($0.id) } }
     private var deletionTransition: AnyTransition {
@@ -49,16 +47,10 @@ struct LibraryView: View {
                     }
                 }
                 if library.isEmpty {
-                    Group {
-                        if query.isEmpty {
-                            ContentUnavailableView(
-                                "No saved files", systemImage: "play.rectangle",
-                                description: Text("Downloaded videos, audio, and photo galleries will appear here.")
-                            )
-                        } else {
-                            ContentUnavailableView.search(text: query)
-                        }
-                    }
+                    ContentUnavailableView(
+                        "No saved files", systemImage: "play.rectangle",
+                        description: Text("Downloaded videos, audio, and photo galleries will appear here.")
+                    )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Color(uiColor: .systemGroupedBackground))
                     .transition(.opacity)
@@ -67,7 +59,6 @@ struct LibraryView: View {
             .animation(reduceMotion ? nil : .smooth(duration: 0.32), value: library.map(\.id))
             .navigationTitle(selecting ? selectionTitle : "Library")
             .navigationBarTitleDisplayMode(.large)
-            .searchable(text: $query, prompt: "Title, channel, or site")
             .navigationDestination(isPresented: Binding(get: { detail != nil }, set: { if !$0 { detail = nil } })) {
                 if let detail {
                     if detail.job.kind == .images {
@@ -77,7 +68,7 @@ struct LibraryView: View {
                     }
                 }
             }
-            .toolbar { toolbar(hasItems: !library.isEmpty) }
+            .toolbar { toolbar }
             .toolbar(selecting ? .hidden : .automatic, for: .tabBar)
             .onChange(of: store.library.map(\.id)) { _, ids in selection.formIntersection(ids) }
         }.sheet(item: $sheet) { presented in
@@ -98,7 +89,7 @@ struct LibraryView: View {
                 Task {
                     let removed = await store.deleteFiles(ids)
                     selection.subtract(removed)
-                    if selection.isEmpty { selecting = false }
+                    if selection.isEmpty { stopSelecting() }
                     busyDeleting = false
                 }
             }
@@ -116,19 +107,26 @@ struct LibraryView: View {
             .accessibilityAddTraits(selected == true ? .isSelected : [])
     }
 
+    private func startSelecting(with item: JobItem) {
+        withAnimation {
+            selection = [item.id]
+            selecting = true
+        }
+    }
+
+    private func stopSelecting() {
+        selecting = false
+        selection = []
+    }
+
     private func toggle(_ item: JobItem) {
         if selection.remove(item.id) == nil { selection.insert(item.id) }
     }
 
-    @ToolbarContentBuilder private func toolbar(hasItems: Bool) -> some ToolbarContent {
-        ToolbarItem(placement: .topBarLeading) {
-            if hasItems || selecting {
-                Button(selecting ? "Done" : "Select") {
-                    withAnimation {
-                        selecting.toggle()
-                        selection = []
-                    }
-                }
+    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        if selecting {
+            ToolbarItem(placement: .topBarLeading) {
+                Button("Done") { withAnimation { stopSelecting() } }
             }
         }
         ToolbarItem(placement: .topBarTrailing) {
@@ -175,6 +173,7 @@ struct LibraryView: View {
     }
 
     @ViewBuilder private func fileActions(for item: JobItem) -> some View {
+        Button("Select", systemImage: "checkmark.circle") { startSelecting(with: item) }
         Button("File details", systemImage: "info.circle") { detail = item }
         Button("Rename", systemImage: "pencil") { sheet = .rename(item) }
         if item.job.kind != .images, let url = store.fileURL(item) {
