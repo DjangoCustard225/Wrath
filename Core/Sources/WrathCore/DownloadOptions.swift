@@ -57,9 +57,12 @@ public struct DownloadOptions: Codable, Equatable, Sendable {
     public var subtitleTrack = "automatic"
     public var sponsorMode: SponsorMode = .off
     public var sponsorCategories: Set<SponsorCategory> = [.sponsor]
+    /// A specific audio track for this link, by format ID, or nil for the best one.
+    public var audioTrack: String?
     public init() {}
     private enum CodingKeys: String, CodingKey {
-        case videoCodec, audioCodec, embedThumbnail, embedSubtitles, subtitleTrack, sponsorMode, sponsorCategories
+        case videoCodec, audioCodec, embedThumbnail, embedSubtitles, subtitleTrack, sponsorMode, sponsorCategories,
+            audioTrack
     }
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -71,6 +74,7 @@ public struct DownloadOptions: Codable, Equatable, Sendable {
         sponsorMode = try values.decodeIfPresent(SponsorMode.self, forKey: .sponsorMode) ?? .off
         sponsorCategories =
             try values.decodeIfPresent(Set<SponsorCategory>.self, forKey: .sponsorCategories) ?? [.sponsor]
+        audioTrack = try values.decodeIfPresent(String.self, forKey: .audioTrack)
     }
     public func forSource(_ url: URL) -> DownloadOptions {
         var result = self

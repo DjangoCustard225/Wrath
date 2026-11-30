@@ -53,7 +53,7 @@ def request_options(data, logger):
                   ca_certs=certifi.where(), listformats=inspecting,
                   format=selector(data.get('kind', 'video'), int(data.get('quality', 0)),
                                   options.get('videoCodec', 'automatic'), options.get('audioCodec', 'automatic'),
-                                  exact_height=bool(data.get('exactQuality'))))
+                                  exact_height=bool(data.get('exactQuality')), audio_track=options.get('audioTrack')))
     if inspecting:
         result['simulate'] = 'list_only'
     cookies = []

@@ -14,6 +14,87 @@ public struct SubtitleChoice: Codable, Equatable, Sendable, Identifiable {
     public var label: String { automatic ? "\(name) · Auto-generated" : name }
 }
 
+/// One separate audio stream the source offers.
+public struct AudioTrackChoice: Codable, Equatable, Hashable, Sendable, Identifiable {
+    public let id: String
+    /// `aac`, `opus`, or the source's own codec name.
+    public let codec: String
+    /// Kilobits per second.
+    public let bitrate: Int?
+    public let sampleRate: Int?
+    public let channels: Int?
+    public let language: String?
+    /// YouTube's dynamic range compressed ("stable volume") version of a track.
+    public let stableVolume: Bool
+    public let estimatedBytes: Int64?
+
+    public init(
+        id: String, codec: String, bitrate: Int? = nil, sampleRate: Int? = nil, channels: Int? = nil,
+        language: String? = nil, stableVolume: Bool = false, estimatedBytes: Int64? = nil
+    ) {
+        self.id = id
+        self.codec = codec
+        self.bitrate = bitrate
+        self.sampleRate = sampleRate
+        self.channels = channels
+        self.language = language
+        self.stableVolume = stableVolume
+        self.estimatedBytes = estimatedBytes
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, codec, bitrate, sampleRate, channels, language, stableVolume, estimatedBytes
+    }
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        codec = try values.decode(String.self, forKey: .codec)
+        bitrate = try values.decodeIfPresent(Int.self, forKey: .bitrate)
+        sampleRate = try values.decodeIfPresent(Int.self, forKey: .sampleRate)
+        channels = try values.decodeIfPresent(Int.self, forKey: .channels)
+        language = try values.decodeIfPresent(String.self, forKey: .language)
+        stableVolume = try values.decodeIfPresent(Bool.self, forKey: .stableVolume) ?? false
+        estimatedBytes = try values.decodeIfPresent(Int64.self, forKey: .estimatedBytes)
+    }
+
+    public var codecLabel: String {
+        switch codec {
+        case "aac": "AAC"
+        case "opus": "Opus"
+        default: codec.uppercased()
+        }
+    }
+
+    /// "Opus · 129 kbps", with the language when tracks differ by language.
+    public func label(showingLanguage: Bool) -> String {
+        var parts = [codecLabel]
+        if let bitrate { parts.append("\(bitrate) kbps") }
+        if showingLanguage, let language {
+            parts.append(Locale.current.localizedString(forLanguageCode: language) ?? language)
+        }
+        if stableVolume { parts.append("Stable volume") }
+        return parts.joined(separator: " · ")
+    }
+
+    /// "48 kHz · Stereo".
+    public var details: String? {
+        var parts: [String] = []
+        if let sampleRate {
+            let kilohertz = Double(sampleRate) / 1000
+            parts.append(
+                (kilohertz.rounded() == kilohertz ? String(Int(kilohertz)) : String(format: "%.1f", kilohertz))
+                    + " kHz")
+        }
+        switch channels {
+        case 1: parts.append("Mono")
+        case 2: parts.append("Stereo")
+        case let count?: parts.append("\(count) channels")
+        case nil: break
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+}
+
 public struct CodecChoice: Codable, Equatable, Sendable {
     public let kind: MediaKind
     public let quality: Quality
@@ -44,13 +125,17 @@ public struct CodecAvailability: Codable, Equatable, Sendable {
     public let formatCount: Int?
     public let maxHeight: Int?
     public let estimatedBytes: Int64?
+    /// Separate audio streams, best first. Empty when the source only offers combined streams.
+    public let audioTracks: [AudioTrackChoice]
     public init(
-        choices: [CodecChoice], thumbnailAvailable: Bool = false, title: String? = nil,
+        choices: [CodecChoice], audioTracks: [AudioTrackChoice] = [], thumbnailAvailable: Bool = false,
+        title: String? = nil,
         author: String? = nil, duration: Double? = nil, formatCount: Int? = nil,
         maxHeight: Int? = nil, estimatedBytes: Int64? = nil, exactQualities: Bool = false,
         subtitles: [SubtitleChoice] = [], thumbnail: URL? = nil, gallery: GalleryInfo? = nil
     ) {
         self.choices = choices
+        self.audioTracks = audioTracks
         self.thumbnailAvailable = thumbnailAvailable
         self.title = title
         self.author = author
@@ -65,11 +150,12 @@ public struct CodecAvailability: Codable, Equatable, Sendable {
     }
     private enum CodingKeys: String, CodingKey {
         case choices, thumbnailAvailable, thumbnail, subtitles, exactQualities, title, author, duration, formatCount,
-            maxHeight, estimatedBytes, gallery
+            maxHeight, estimatedBytes, gallery, audioTracks
     }
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         choices = try values.decode([CodecChoice].self, forKey: .choices)
+        audioTracks = try values.decodeIfPresent([AudioTrackChoice].self, forKey: .audioTracks) ?? []
         thumbnailAvailable = try values.decodeIfPresent(Bool.self, forKey: .thumbnailAvailable) ?? false
         thumbnail = try values.decodeIfPresent(URL.self, forKey: .thumbnail)
         subtitles = try values.decodeIfPresent([SubtitleChoice].self, forKey: .subtitles) ?? []
@@ -120,11 +206,28 @@ public struct CodecAvailability: Codable, Equatable, Sendable {
         if kind == .images { return gallery?.count ?? 0 > 0 }
         return audioCodecs(kind: kind, quality: quality, videoCodec: options.videoCodec).contains(options.audioCodec)
     }
+    /// Tracks for the chosen audio codec, best first; the first is what "Best" downloads.
+    public func audioTracks(codec: AudioCodec) -> [AudioTrackChoice] {
+        codec == .automatic ? audioTracks : audioTracks.filter { $0.codec == codec.rawValue }
+    }
+    /// Whether to name languages, because the tracks come in more than one.
+    public var hasMultipleAudioLanguages: Bool { Set(audioTracks.compactMap(\.language)).count > 1 }
+    public func selectedAudioTrack(_ options: DownloadOptions) -> AudioTrackChoice? {
+        let tracks = audioTracks(codec: options.audioCodec)
+        return options.audioTrack.flatMap { id in tracks.first { $0.id == id } }
+    }
     public func estimatedSize(kind: MediaKind, quality: Quality, options: DownloadOptions) -> Int64? {
-        choices.first {
+        let standard = choices.first {
             matches($0, kind: kind, quality: quality) && $0.audioCodec == options.audioCodec
                 && (kind == .audio || $0.videoCodec == options.videoCodec)
         }?.estimatedBytes
+        guard let track = selectedAudioTrack(options) else { return standard }
+        if kind == .audio { return track.estimatedBytes }
+        // Swap the best track's share of the estimate for the chosen one.
+        guard let standard, let chosen = track.estimatedBytes,
+            let best = audioTracks(codec: options.audioCodec).first?.estimatedBytes
+        else { return standard }
+        return max(0, standard - best + chosen)
     }
     public func resolving(_ options: DownloadOptions, kind: MediaKind, quality: Quality) -> DownloadOptions {
         var resolved = options
@@ -135,6 +238,7 @@ public struct CodecAvailability: Codable, Equatable, Sendable {
             resolved.audioCodec = .automatic
         }
         if !subtitles.contains(where: { $0.id == resolved.subtitleTrack }) { resolved.subtitleTrack = "automatic" }
+        if selectedAudioTrack(resolved) == nil { resolved.audioTrack = nil }
         return resolved
     }
     public func optionsForDownload(_ options: DownloadOptions, kind: MediaKind, quality: Quality) -> DownloadOptions {

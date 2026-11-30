@@ -55,6 +55,26 @@ class SelectorTests(unittest.TestCase):
         self.assertEqual(formats.selector('video', 720, exact_height=True), 'bv*[height=720]+ba/b[height=720]')
         self.assertEqual(formats.selector('audio', 0, audio_codec='opus'), 'ba[acodec~="^(opus)"]/b[acodec~="^(opus)"]')
 
+    def test_pins_a_chosen_audio_track_with_the_standard_fallback(self):
+        self.assertEqual(formats.selector('audio', 0, audio_track='140'), '140/ba/b')
+        self.assertEqual(formats.selector('video', 720, exact_height=True, audio_track='251-drc'),
+                         'bv[height=720]+251-drc/bv*[height=720]+ba/b[height=720]')
+        self.assertEqual(formats.selector('audio', 0, audio_track='1]/b[x'), 'ba/b')
+
+    def test_lists_separate_audio_tracks_best_first(self):
+        catalog = [
+            dict(format_id='139', vcodec='none', acodec='mp4a.40.5', abr=48.7, asr=22050, audio_channels=2),
+            dict(format_id='18', vcodec='avc1', acodec='mp4a.40.2', tbr=500),
+            dict(format_id='233', vcodec='none', acodec=None),
+            dict(format_id='251', vcodec='none', acodec='opus', abr=128.9, asr=48000, audio_channels=2,
+                 language='en', filesize=1000),
+        ]
+        tracks = formats.audio_tracks(catalog, 60)
+        self.assertEqual([t['id'] for t in tracks], ['251', '139'])
+        self.assertEqual(tracks[0], dict(id='251', codec='opus', bitrate=129, sampleRate=48000, channels=2,
+                                         language='en', stableVolume=False, estimatedBytes=1000))
+        self.assertEqual(tracks[1]['codec'], 'aac')
+
     def test_constrains_codecs(self):
         expression = formats.selector('video', 0, video_codec='h264', audio_codec='aac')
         self.assertIn('[vcodec~="^(avc1|h264)"]', expression)

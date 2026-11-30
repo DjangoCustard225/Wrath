@@ -120,7 +120,7 @@ struct FormatCard: View {
     let availability: CodecAvailability
     @Binding var kind: MediaKind
     @Binding var quality: Quality
-    let options: DownloadOptions
+    @Binding var options: DownloadOptions
 
     var body: some View {
         DetailCardSection(title: "Save as") {
@@ -136,6 +136,7 @@ struct FormatCard: View {
                         }.labelsHidden().pickerStyle(.menu)
                     }
                 }
+                AudioQualityRows(availability: availability, options: $options)
                 Divider()
                 SizeEstimateRow(availability: availability, kind: kind, quality: quality, options: options)
             }.font(.subheadline).modifier(MediaCardStyle(padding: 16))
@@ -162,6 +163,31 @@ struct GalleryCard: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }.modifier(MediaCardStyle(padding: 16))
+        }
+    }
+}
+
+/// Lists the source's separate audio tracks with their real codec, bitrate, and sample rate.
+struct AudioQualityRows: View {
+    let availability: CodecAvailability
+    @Binding var options: DownloadOptions
+
+    var body: some View {
+        let tracks = availability.audioTracks(codec: options.audioCodec)
+        if let best = tracks.first {
+            let languages = availability.hasMultipleAudioLanguages
+            Divider()
+            LabeledContent("Audio quality") {
+                Picker("Audio quality", selection: $options.audioTrack) {
+                    Text("Best · " + best.label(showingLanguage: languages)).tag(String?.none)
+                    ForEach(tracks) { track in
+                        Text(track.label(showingLanguage: languages)).tag(String?.some(track.id))
+                    }
+                }.labelsHidden().pickerStyle(.menu)
+            }
+            if let details = (availability.selectedAudioTrack(options) ?? best).details {
+                LabeledContent("Audio format", value: details).foregroundStyle(.secondary)
+            }
         }
     }
 }

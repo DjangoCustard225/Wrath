@@ -1,5 +1,6 @@
 """Format selection, size estimates and the download plan handed to the app."""
 import math
+import re
 import urllib.parse
 
 import yt_dlp
@@ -19,17 +20,52 @@ def _codec_pattern(codecs, choice):
     return '(' + '|'.join(codecs[choice]) + ')' if choice in codecs else None
 
 
-def selector(kind, height, video_codec='automatic', audio_codec='automatic', exact_height=False):
+# Format IDs that can be placed in a selector expression without escaping.
+_TRACK_ID = re.compile(r'^[A-Za-z0-9_.-]{1,64}$')
+
+
+def selector(kind, height, video_codec='automatic', audio_codec='automatic', *, exact_height=False,  # noqa: PLR0913
+             audio_track=None):
     cap = (f'[height={height}]' if exact_height else f'[height<=?{height}]') if height else ''
     video = _codec_pattern(VIDEO_CODECS, video_codec)
     audio = _codec_pattern(AUDIO_CODECS, audio_codec)
     vf = f'[vcodec~="^{video}"]' if video else ''
     af = f'[acodec~="^{audio}"]' if audio else ''
+    # A chosen audio track comes first; the standard expression remains the fallback if it disappears.
+    track = audio_track if isinstance(audio_track, str) and _TRACK_ID.match(audio_track) else None
     if kind == 'audio':
-        return f'ba{af}/b{af}'
+        return (f'{track}/' if track else '') + f'ba{af}/b{af}'
     # The standard best-video expression, constrained only by user selections.
     video_audio_filter = f'[acodec~="^(none|{audio[1:-1]})"]' if audio else ''
-    return f'bv*{cap}{vf}{video_audio_filter}+ba{af}/b{cap}{vf}{af}'
+    pinned = f'bv{cap}{vf}+{track}/' if track else ''
+    return f'{pinned}bv*{cap}{vf}{video_audio_filter}+ba{af}/b{cap}{vf}{af}'
+
+
+def _audio_codec_name(acodec):
+    return next((name for name, prefixes in AUDIO_CODECS.items() if acodec.startswith(prefixes)),
+                acodec.split('.')[0])
+
+
+def _whole(value, scale=1):
+    return int(round(value * scale)) if _positive(value) else None
+
+
+def audio_tracks(formats, duration):
+    """Separate audio tracks, best first, as yt-dlp ranks them. `formats` must already be sorted."""
+    tracks, seen = [], set()
+    for fmt in reversed(formats):
+        acodec, format_id = str(fmt.get('acodec') or ''), str(fmt.get('format_id') or '')
+        if (fmt.get('vcodec') != 'none' or acodec in ('', 'none') or not _TRACK_ID.match(format_id)
+                or format_id in seen):
+            continue
+        seen.add(format_id)
+        language = fmt.get('language')
+        tracks.append(dict(
+            id=format_id, codec=_audio_codec_name(acodec), bitrate=_whole(fmt.get('abr') or fmt.get('tbr')),
+            sampleRate=_whole(fmt.get('asr')), channels=_whole(fmt.get('audio_channels')),
+            language=language if isinstance(language, str) and language else None,
+            stableVolume=format_id.endswith('-drc'), estimatedBytes=estimated_track_bytes(fmt, duration)))
+    return tracks
 
 
 def require_single_video(info):
@@ -82,7 +118,18 @@ def make_plan(info, kind):
                 author=info.get('uploader') or info.get('channel') or '',
                 source=info.get('extractor_key') or 'Web', duration=info.get('duration'),
                 thumbnail=thumbnail_url(info), tracks=tracks, fileExtension=_file_extension(kind, formats, info),
-                quality=(f'{height}p' if height else 'Video') if kind == 'video' else 'Original audio')
+                quality=(f'{height}p' if height else 'Video') if kind == 'video' else _audio_label(formats))
+
+
+def _audio_label(formats):
+    audio = next((f for f in formats if f.get('acodec') not in (None, 'none')), None)
+    if audio is None:
+        return 'Original audio'
+    name = {'aac': 'AAC', 'opus': 'Opus'}.get(_audio_codec_name(str(audio['acodec'])), 'Audio')
+    # A combined stream's total bitrate includes video, so only its audio bitrate counts.
+    combined = audio.get('vcodec') != 'none'
+    bitrate = _whole(audio.get('abr') if combined else audio.get('abr') or audio.get('tbr'))
+    return f'{name} {bitrate} kbps' if bitrate else name
 
 
 def _positive(value):
@@ -181,6 +228,7 @@ def codec_availability(info, ydl=None):
             sorter.close()
     thumbnail = thumbnail_url(info)
     return dict(choices=choices, exactQualities=True, thumbnailAvailable=thumbnail is not None,
+                audioTracks=audio_tracks(formats, info.get('duration')),
                 thumbnail=thumbnail, subtitles=[metadata for metadata, _ in subtitle_catalog(info)],
                 title=str(info.get('title') or info.get('id') or '')[:300],
                 author=str(info.get('uploader') or info.get('channel') or '')[:200],

@@ -82,6 +82,8 @@ struct AddLinkSheet: View {
         // The sheet owns inspection so navigation never cancels or restarts it.
         .task(id: LinkInspectionRequest(url: validURL, revision: inspector.revision, accessRevision: accessRevision)) {
             applyPreset()
+            // Track IDs belong to one source, so each link starts from the best track.
+            if store.options.audioTrack != nil { store.options.audioTrack = nil }
             await inspector.inspect(validURL, context: accessRevision)
             guard !Task.isCancelled else { return }
             resolveOptions()
@@ -107,6 +109,7 @@ struct AddLinkSheet: View {
         .onChange(of: store.kind) { _, _ in resolveOptions() }
         .onChange(of: store.quality) { _, _ in resolveOptions() }
         .onChange(of: store.options.videoCodec) { _, _ in resolveOptions() }
+        .onChange(of: store.options.audioCodec) { _, _ in resolveOptions() }
     }
 
     /// Saved sign-ins change what a social link can return, so they are part of the inspection key.
@@ -121,7 +124,8 @@ struct AddLinkSheet: View {
                     GalleryCard(gallery: gallery)
                 } else {
                     FormatCard(
-                        availability: availability, kind: $store.kind, quality: $store.quality, options: store.options)
+                        availability: availability, kind: $store.kind, quality: $store.quality,
+                        options: $store.options)
                     DetailCardSection(title: "Options") {
                         SourceOptions(
                             availability: availability, kind: store.kind, quality: store.quality,
