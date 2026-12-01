@@ -1,4 +1,5 @@
 import SwiftUI
+import WrathActivityShared
 import WrathCore
 
 @main struct WrathApp: App {
@@ -28,6 +29,8 @@ struct WrathRoot: View {
     @State private var progressItem: JobItem?
     @State private var reconnectURL: URL?
     @State private var reconnectRevision: UUID?
+    /// The Live Activity was tapped while Wrath was locked; show progress once it unlocks.
+    @State private var progressAfterUnlock = false
     var body: some View {
         TabView(selection: $tab) {
             DownloadsView(
@@ -67,7 +70,13 @@ struct WrathRoot: View {
             }
         }
         .onChange(of: activeDownloadID, initial: true) { _, id in activeDownloadChanged(id) }
-        .onOpenURL { _ = handoff.receive($0) }
+        .onOpenURL { url in
+            if url == DownloadActivityAttributes.progressURL {
+                showActiveProgress()
+            } else {
+                _ = handoff.receive(url)
+            }
+        }
         .overlay(alignment: .top) { ToastOverlay(message: $store.toast) }
         .onChange(of: handoff.pending, initial: true) { openHandedOffLink() }
         .onChange(of: lock.isEnabled) { _, enabled in
@@ -76,6 +85,7 @@ struct WrathRoot: View {
         .onChange(of: lock.isUnlocked) { _, unlocked in
             guard unlocked else { return }
             activeDownloadChanged(activeDownloadID)
+            if progressAfterUnlock { showActiveProgress() }
             openHandedOffLink()
         }
         .alert(
@@ -115,6 +125,14 @@ struct WrathRoot: View {
         guard let item = store.items.first(where: { $0.id == id && $0.job.state.isActive }) else { return }
         progressItem = item
         presentation.present(.download(id))
+    }
+
+    /// Shows the running download, as when its Live Activity is tapped.
+    private func showActiveProgress() {
+        progressAfterUnlock = !lock.isUnlocked
+        guard lock.isUnlocked, let id = activeDownloadID else { return }
+        tab = .downloads
+        showProgress(id)
     }
 
     private func activeDownloadChanged(_ id: UUID?) {
@@ -160,18 +178,22 @@ private struct ToastOverlay: View {
     @Binding var message: String?
 
     var body: some View {
-        if let message {
-            Label(message, systemImage: "checkmark.circle.fill")
-                .font(.subheadline.weight(.semibold))
-                .padding(.horizontal, 18).padding(.vertical, 12)
-                .background(.regularMaterial, in: Capsule())
-                .padding(.top, 8)
-                .transition(.move(edge: .top).combined(with: .opacity))
-                .task(id: message) {
-                    try? await Task.sleep(for: .seconds(2))
-                    withAnimation { self.message = nil }
-                }
-                .accessibilityAddTraits(.isStaticText)
+        ZStack {
+            if let message {
+                Label(message, systemImage: "checkmark.circle.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 18).padding(.vertical, 12)
+                    .background(.regularMaterial, in: Capsule())
+                    .padding(.top, 8)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .task(id: message) {
+                        try? await Task.sleep(for: .seconds(2))
+                        self.message = nil
+                    }
+                    .accessibilityAddTraits(.isStaticText)
+            }
         }
+        // Animates the toast in and out, whatever set the message.
+        .animation(.smooth, value: message)
     }
 }

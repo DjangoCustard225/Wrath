@@ -76,6 +76,30 @@ public struct DownloadOptions: Codable, Equatable, Sendable {
             try values.decodeIfPresent(Set<SponsorCategory>.self, forKey: .sponsorCategories) ?? [.sponsor]
         audioTrack = try values.decodeIfPresent(String.self, forKey: .audioTrack)
     }
+    /// Applies only the settings that differ between `old` and `new`, keeping every other saved setting.
+    /// Editing a link's adjusted options this way never saves an adjustment the user didn't make.
+    public func merging(changesFrom old: DownloadOptions, to new: DownloadOptions) -> DownloadOptions {
+        var result = self
+        func apply<Value: Equatable>(_ setting: WritableKeyPath<DownloadOptions, Value>) {
+            if new[keyPath: setting] != old[keyPath: setting] { result[keyPath: setting] = new[keyPath: setting] }
+        }
+        apply(\.videoCodec)
+        apply(\.audioCodec)
+        apply(\.embedThumbnail)
+        apply(\.embedSubtitles)
+        apply(\.subtitleTrack)
+        apply(\.sponsorMode)
+        apply(\.sponsorCategories)
+        apply(\.audioTrack)
+        return result
+    }
+
+    /// The options worth remembering for the next link. A chosen audio track belongs to one source.
+    public var asDefaults: DownloadOptions {
+        var result = self
+        result.audioTrack = nil
+        return result
+    }
     public func forSource(_ url: URL) -> DownloadOptions {
         var result = self
         if YouTubeLink.videoID(url) == nil { result.sponsorMode = .off }

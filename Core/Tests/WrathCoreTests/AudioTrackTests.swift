@@ -40,6 +40,31 @@ import Testing
         #expect(availability.audioTracks(codec: .aac).map(\.id) == ["140", "139"])
     }
 
+    @Test func resolvesTheTrackADownloadSaves() {
+        var options = DownloadOptions()
+        #expect(availability.effectiveAudioTrack(options)?.id == "251")
+        options.audioCodec = .aac
+        #expect(availability.effectiveAudioTrack(options)?.id == "140")
+        options.audioTrack = "139"
+        #expect(availability.effectiveAudioTrack(options)?.id == "139")
+        #expect(options.asDefaults.audioTrack == nil)
+        #expect(options.asDefaults.audioCodec == .aac)
+    }
+
+    @Test func keepsSavedSettingsALinkAdjusted() {
+        var saved = DownloadOptions()
+        saved.videoCodec = .vp9
+        var adjusted = saved
+        adjusted.videoCodec = .automatic
+        var edited = adjusted
+        edited.embedThumbnail = true
+        let merged = saved.merging(changesFrom: adjusted, to: edited)
+        #expect(merged.videoCodec == .vp9)
+        #expect(merged.embedThumbnail)
+        edited.videoCodec = .h264
+        #expect(saved.merging(changesFrom: adjusted, to: edited).videoCodec == .h264)
+    }
+
     @Test func estimatesWithTheChosenTrack() {
         var options = DownloadOptions()
         #expect(availability.estimatedSize(kind: .audio, quality: .best, options: options) == 3000)

@@ -11,12 +11,19 @@ import WrathCore
     /// Asks once, when a download starts, so the prompt arrives with context.
     static func requestPermissionIfNeeded() {
         guard isEnabled else { return }
-        // The async calls avoid completion handlers, which UserNotifications runs on a background queue.
-        Task {
-            let center = UNUserNotificationCenter.current()
-            guard await center.notificationSettings().authorizationStatus == .notDetermined else { return }
-            _ = try? await center.requestAuthorization(options: [.alert, .sound])
-        }
+        Task { await requestPermission() }
+    }
+
+    // The async calls avoid completion handlers, which UserNotifications runs on a background queue.
+    static func requestPermission() async {
+        let center = UNUserNotificationCenter.current()
+        guard await center.notificationSettings().authorizationStatus == .notDetermined else { return }
+        _ = try? await center.requestAuthorization(options: [.alert, .sound])
+    }
+
+    /// Whether notifications for Wrath are turned off in iOS Settings.
+    static func isDenied() async -> Bool {
+        await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .denied
     }
 
     static func post(for job: DownloadJob, hideDetails: Bool) {

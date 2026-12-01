@@ -71,7 +71,9 @@ import WrathCore
                         self.continuedTask = task
                         self.launchTimeout?.cancel()
                         self.launchTimeout = nil
-                        task.expirationHandler = { [weak self] in
+                        // iOS calls this on a background queue. Without @Sendable the closure would inherit
+                        // main actor isolation from this context, and Swift 6 stops the app when it runs.
+                        task.expirationHandler = { @Sendable [weak self] in
                             Task { @MainActor in self?.expire() }
                         }
                         task.progress.totalUnitCount = -1

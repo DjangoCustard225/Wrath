@@ -9,7 +9,7 @@ from pathlib import Path
 from AppIcon import install_icon
 from BuildVariant import VARIANT
 from Prepare import ROOT
-from VerifyIPA import verify
+from VerifyIPA import component_versions, verify
 
 PYTHON_VERSION = '3.13'
 PYTHON_RELEASE = '3.13.18'
@@ -59,6 +59,7 @@ def package_staging(staging, output, icon_assets=None, require_adaptive_icon=Fal
     app = staging / 'Payload/Wrath.app'
     info = plistlib.loads((app / 'Info.plist').read_bytes())
     info['WrathBuildVariant'] = VARIANT
+    info['WrathComponentVersions'] = component_versions()
     (app / 'Info.plist').write_bytes(plistlib.dumps(info))
     if info.get('CFBundleExecutable') != 'Wrath' or not (app / 'Wrath').is_file():
         raise RuntimeError('Expected the Wrath executable used by the embedded Python runtime.')

@@ -216,6 +216,10 @@ public struct CodecAvailability: Codable, Equatable, Sendable {
         let tracks = audioTracks(codec: options.audioCodec)
         return options.audioTrack.flatMap { id in tracks.first { $0.id == id } }
     }
+    /// The track a download with these options saves: the chosen one, otherwise the best for the codec.
+    public func effectiveAudioTrack(_ options: DownloadOptions) -> AudioTrackChoice? {
+        selectedAudioTrack(options) ?? audioTracks(codec: options.audioCodec).first
+    }
     public func estimatedSize(kind: MediaKind, quality: Quality, options: DownloadOptions) -> Int64? {
         let standard = choices.first {
             matches($0, kind: kind, quality: quality) && $0.audioCodec == options.audioCodec

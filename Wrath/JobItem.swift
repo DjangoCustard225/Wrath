@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import WrathCore
 
+/// One download: its saved record plus the live progress shown while it runs.
 @Observable @MainActor final class JobItem: Identifiable {
     var job: DownloadJob
     var progress: Double = 0
@@ -11,36 +12,41 @@ import WrathCore
     var eta: Double?
     var progressKnown = false
     var phase: ProcessingPhase = .preparing
-    var isStreaming = false
     var isPaused = false
     var preparationLabel = "Finding media"
     var backgroundNotice: String?
+    /// The library's own copy of the source thumbnail, once saved.
+    var localArtwork: URL?
     @ObservationIgnored var processingAttempt: UUID?
     nonisolated let id: UUID
     /// `progress` limited to 0...1 for progress bars and percentages.
     var clampedProgress: Double { min(1, max(0, progress)) }
+
     init(_ job: DownloadJob) {
         self.job = job
         id = job.id
+        let artwork = AppDirectories.artwork(for: job.id)
+        if job.state == .completed, FileManager.default.fileExists(atPath: artwork.path) { localArtwork = artwork }
     }
-    private var galleryDirectory: URL? {
-        guard job.kind == .images, let name = job.filename, name == (name as NSString).lastPathComponent,
-            !name.isEmpty, name != ".", name != "..",
-            let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
-        else { return nil }
-        return documents.appendingPathComponent(name, isDirectory: true)
-    }
+
+    /// The saved file, or a gallery's folder.
+    var fileURL: URL? { AppDirectories.saved(job.filename, isDirectory: job.kind == .images) }
+
+    /// Every photo in a saved gallery.
     var galleryURLs: [URL] {
-        guard let directory = galleryDirectory else { return [] }
+        guard job.kind == .images, let directory = fileURL else { return [] }
         return (job.galleryFiles ?? []).compactMap { file in
             file.isValid ? directory.appendingPathComponent(file.filename) : nil
         }
     }
+
+    /// The files to share or save: the media file, or every photo in a gallery.
+    var savedURLs: [URL] {
+        job.kind == .images ? galleryURLs : fileURL.map { [$0] } ?? []
+    }
+
     var libraryArtwork: URL? {
-        guard job.kind == .images else { return job.thumbnail }
-        guard let directory = galleryDirectory, let cover = job.galleryFiles?.first(where: \.isValid) else {
-            return nil
-        }
-        return directory.appendingPathComponent(cover.filename)
+        guard job.kind == .images else { return localArtwork ?? job.thumbnail }
+        return galleryURLs.first
     }
 }

@@ -130,21 +130,28 @@ struct LibraryView: View {
             }
         }
         ToolbarItem(placement: .topBarTrailing) {
-            Menu {
-                Section("Sort by") {
-                    Picker("Sort by", selection: $sort) {
-                        ForEach(LibrarySort.allCases, id: \.self) { Text($0.label).tag($0) }
-                    }.pickerStyle(.inline)
+            if selecting {
+                let all = Set(store.library.map(\.id))
+                Button(selection == all ? "Deselect All" : "Select All") {
+                    selection = selection == all ? [] : all
                 }
-            } label: {
-                Label("Sort", systemImage: "arrow.up.arrow.down")
+            } else {
+                Menu {
+                    Section("Sort by") {
+                        Picker("Sort by", selection: $sort) {
+                            ForEach(LibrarySort.allCases, id: \.self) { Text($0.label).tag($0) }
+                        }.pickerStyle(.inline)
+                    }
+                } label: {
+                    Label("Sort", systemImage: "arrow.up.arrow.down")
+                }
             }
         }
         if selecting {
             ToolbarItemGroup(placement: .bottomBar) {
                 let items = selectedItems
                 Button("Share", systemImage: "square.and.arrow.up") {
-                    sheet = .share(items.flatMap(store.savedURLs))
+                    sheet = .share(items.flatMap(\.savedURLs))
                 }.disabled(items.isEmpty)
                 Spacer()
                 Button("Save to Photos", systemImage: "photo.badge.plus") {
@@ -169,14 +176,14 @@ struct LibraryView: View {
     }
 
     private func preview(_ item: JobItem) {
-        if item.job.kind == .images { detail = item } else if let url = store.fileURL(item) { sheet = .preview(url) }
+        if item.job.kind == .images { detail = item } else if let url = item.fileURL { sheet = .preview(url) }
     }
 
     @ViewBuilder private func fileActions(for item: JobItem) -> some View {
         Button("Select", systemImage: "checkmark.circle") { startSelecting(with: item) }
         Button("File details", systemImage: "info.circle") { detail = item }
         Button("Rename", systemImage: "pencil") { sheet = .rename(item) }
-        if item.job.kind != .images, let url = store.fileURL(item) {
+        if item.job.kind != .images, let url = item.fileURL {
             ShareLink(item: url) { Label("Share file", systemImage: "square.and.arrow.up") }
         }
         if PhotoLibraryCompatibility.canSave(item.job) {
@@ -209,12 +216,7 @@ struct LibraryCard: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text(item.job.title).font(.headline).lineLimit(3)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Text(
-                    item.job.kind == .images
-                        ? "\(item.job.galleryFiles?.count ?? 0) photos · \(MediaLabels.bytes(item.job.bytes))"
-                        : "\(item.job.kind.rawValue.capitalized) · \(MediaLabels.bytes(item.job.bytes))"
-                )
-                .font(.caption).foregroundStyle(.secondary)
+                Text(details).font(.caption).foregroundStyle(.secondary)
                 if let warning = DownloadWarnings.visible(item.job.warning, for: item.job.kind) {
                     Label(DownloadWarnings.summary(warning), systemImage: "exclamationmark.triangle").font(.caption)
                         .foregroundStyle(.orange)
@@ -223,5 +225,14 @@ struct LibraryCard: View {
         }.foregroundStyle(.primary)
             .modifier(MediaCardStyle())
             .accessibilityElement(children: .combine)
+    }
+
+    /// "Video · 4:12 · 85 MB", or "12 photos · 30 MB" for a gallery.
+    private var details: String {
+        let job = item.job
+        let size = MediaLabels.bytes(job.bytes)
+        if job.kind == .images { return "\(job.galleryFiles?.count ?? 0) photos · \(size)" }
+        let duration = MediaLabels.duration(job.savedMediaInfo?.duration)
+        return [job.kind.rawValue.capitalized, duration, size].compactMap { $0 }.joined(separator: " · ")
     }
 }

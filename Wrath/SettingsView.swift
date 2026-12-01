@@ -5,20 +5,45 @@ import WrathCore
 struct SettingsView: View {
     @Bindable var store: DownloadStore
     @AppStorage(PreferenceKey.notifyWhenFinished) private var notifyWhenFinished = true
+    @State private var notificationsDenied = false
+    @Environment(\.scenePhase) private var scenePhase
     private var usage: String? {
         store.storage.map { MediaLabels.bytes($0.savedBytes + $0.temporaryBytes + $0.cacheBytes) }
+    }
+    /// Common heights, plus the current choice if a link set another one.
+    private var qualities: [Quality] {
+        let heights = Set([2160, 1440, 1080, 720, 480, 360, store.quality.rawValue]).subtracting([0])
+        return [Quality.best] + heights.sorted(by: >).compactMap(Quality.init(rawValue:))
     }
     var body: some View {
         NavigationStack {
             Form {
-                Section("Downloads") {
+                Section {
                     Picker("Default format", selection: $store.kind) {
                         ForEach([MediaKind.video, .audio], id: \.self) { Text($0.rawValue.capitalized).tag($0) }
                     }
+                    Picker("Video quality", selection: $store.quality) {
+                        ForEach(qualities, id: \.self) { Text($0.label).tag($0) }
+                    }
                     Toggle("Notify when finished", isOn: $notifyWhenFinished)
                         .onChange(of: notifyWhenFinished) { _, enabled in
-                            if enabled { DownloadNotifier.requestPermissionIfNeeded() }
+                            guard enabled else { return }
+                            Task {
+                                await DownloadNotifier.requestPermission()
+                                await refreshNotificationStatus()
+                            }
                         }
+                    if notifyWhenFinished && notificationsDenied {
+                        Button("Allow Notifications in Settings", systemImage: "bell.slash") {
+                            if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                                UIApplication.shared.open(url)
+                            }
+                        }
+                    }
+                } header: {
+                    Text("Downloads")
+                } footer: {
+                    Text("Wrath uses the closest quality each video offers.")
                 }
                 if BackgroundTaskSetup.needsFix {
                     Section {
@@ -66,8 +91,18 @@ struct SettingsView: View {
                     }
                 }
             }.navigationTitle("Settings")
-                .task { await store.refreshStorage() }
+                .task {
+                    await refreshNotificationStatus()
+                    await store.refreshStorage()
+                }
+                .onChange(of: scenePhase) { _, phase in
+                    if phase == .active { Task { await refreshNotificationStatus() } }
+                }
         }
+    }
+
+    private func refreshNotificationStatus() async {
+        notificationsDenied = await DownloadNotifier.isDenied()
     }
 }
 
@@ -196,9 +231,9 @@ private struct AboutSettingsView: View {
                 NavigationLink("Download help") { DownloadHelpView() }
             }
             Section("Components") {
-                LabeledContent("yt-dlp", value: "2026.10.26")
+                LabeledContent("yt-dlp", value: AppVersion.component("yt-dlp"))
                 LabeledContent("FFmpeg", value: String(cString: wrath_ffmpeg_version()))
-                LabeledContent("gallery-dl", value: "1.32.21")
+                LabeledContent("gallery-dl", value: AppVersion.component("gallery-dl"))
             }
             Section {
                 NavigationLink("Open-source licenses") { LicenseView().navigationBarTitleDisplayMode(.inline) }
@@ -212,7 +247,7 @@ private struct DownloadHelpView: View {
     var body: some View {
         Form {
             Section("Options") {
-                Text("Choose quality and media options after checking a link. Choices adjust to available tracks.")
+                Text("Choose quality, audio, and other options after checking a link. Choices match what it offers.")
             }
             Section("Downloads") {
                 Text("One active download at a time.")
@@ -228,7 +263,8 @@ private struct DownloadHelpView: View {
                 }
             }
             Section("Saved files") {
-                Text("In Library, long-press a download to share, rename, or delete. Files › Wrath.")
+                Text("In Library, long-press a download to share, save to Photos, rename, select, or delete it.")
+                Text("Saved files are also in Files › Wrath.")
             }
         }.navigationTitle("Download help").navigationBarTitleDisplayMode(.inline)
     }
@@ -239,5 +275,9 @@ private enum AppVersion {
     static var full: String {
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
         return "\(release) (\(build))"
+    }
+    /// A bundled component's version, recorded in Info.plist when the app is packaged.
+    static func component(_ name: String) -> String {
+        (Bundle.main.infoDictionary?["WrathComponentVersions"] as? [String: String])?[name] ?? "—"
     }
 }

@@ -9,6 +9,8 @@ import zipfile
 from BuildVariant import MINIMUM_IOS, VARIANT
 
 ROOT = Path(__file__).resolve().parent.parent
+# Bundled Python packages whose versions Settings › About shows.
+SHOWN_COMPONENTS = ('yt-dlp', 'gallery-dl')
 EXTENSIONS = {
     'WrathShare.appex': ('app.wrath.downloader.share', 'com.apple.share-services'),
     'WrathLiveActivity.appex': ('app.wrath.downloader.liveactivity', 'com.apple.widgetkit-extension'),
@@ -45,6 +47,12 @@ def macho(data):
     return dependencies, rpaths, minimum
 
 
+def component_versions():
+    """The versions Settings › About shows, from the pinned dependency manifest."""
+    manifest = json.loads((ROOT / 'Dependencies/python-packages.json').read_text())
+    return {name: manifest[name]['version'] for name in SHOWN_COMPONENTS}
+
+
 def verify_extensions(archive, names, base):
     """Only the share extension and the Live Activity widget may be embedded; returns their executables."""
     plugins = {n.removeprefix(base + 'PlugIns/').split('/')[0] for n in names if n.startswith(base + 'PlugIns/')}
@@ -71,6 +79,7 @@ def verify(path, require_adaptive_icon=False):
         assert info['CFBundleIdentifier'] == 'app.wrath.downloader'
         assert info['MinimumOSVersion'] == MINIMUM_IOS
         assert info['WrathBuildVariant'] == VARIANT
+        assert info.get('WrathComponentVersions') == component_versions(), 'Stale component versions'
         # The shortcut and share extension only prefill the add-link screen after App Lock; nothing else automates.
         url_schemes = [scheme for kind in info.get('CFBundleURLTypes', []) for scheme in kind['CFBundleURLSchemes']]
         assert url_schemes == ['wrath'], f'Unexpected incoming URL schemes: {url_schemes}'

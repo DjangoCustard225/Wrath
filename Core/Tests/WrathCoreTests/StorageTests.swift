@@ -89,6 +89,23 @@ import Testing
         await #expect(throws: LibraryFileError.invalidName) { try await files.rename("New_ name.mp4", stem: " .. ") }
     }
 
+    @Test func prunesArtworkForRemovedDownloads() async throws {
+        let files = LibraryFiles(documents: documents, support: root)
+        let kept = UUID()
+        let removed = UUID()
+        let folder = root.appendingPathComponent(LibraryFiles.artworkFolder, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for url in [
+            LibraryFiles.artworkURL(for: kept, support: root), LibraryFiles.artworkURL(for: removed, support: root),
+            folder.appendingPathComponent("stray.txt"),
+        ] {
+            try Data("jpeg".utf8).write(to: url)
+        }
+        #expect(await files.storage(thumbnailBytes: 0).savedBytes == 12)
+        await files.pruneArtwork(keeping: [kept])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == [kept.uuidString + ".jpg"])
+    }
+
     @Test func deletesOnlyPlainNames() async throws {
         let files = LibraryFiles(documents: documents, support: root)
         let name = try LibraryFiles.publish(try staged("a.mp4"), to: documents, title: "Clip")

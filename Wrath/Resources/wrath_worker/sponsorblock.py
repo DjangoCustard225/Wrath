@@ -64,7 +64,7 @@ def sponsor_segments(info, options):
     prefix = hashlib.sha256(video_id.encode()).hexdigest()[:4]
     query = urllib.parse.urlencode({'categories': json.dumps(categories), 'actionTypes': '["skip"]'})
     request = urllib.request.Request(f'https://sponsor.ajay.app/api/skipSegments/{prefix}?{query}',
-                                     headers={'User-Agent': 'Wrath/1.2.0'})
+                                     headers={'User-Agent': 'Wrath'})
     check_cancelled()
     try:
         context = ssl.create_default_context(cafile=certifi.where())

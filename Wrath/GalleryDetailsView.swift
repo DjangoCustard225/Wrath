@@ -16,7 +16,9 @@ private enum GallerySheet: Identifiable {
 struct GalleryDetailsView: View {
     let item: JobItem
     @Bindable var store: DownloadStore
+    @Environment(\.dismiss) private var dismiss
     @State private var sheet: GallerySheet?
+    @State private var confirmingDelete = false
 
     var body: some View {
         let urls = item.galleryURLs
@@ -69,10 +71,21 @@ struct GalleryDetailsView: View {
                         }
                     }
                     Button("Rename gallery", systemImage: "pencil") { sheet = .rename }
+                    Divider()
+                    Button("Delete gallery", systemImage: "trash", role: .destructive) { confirmingDelete = true }
                 } label: {
-                    Label("Gallery actions", systemImage: "ellipsis.circle")
-                }
+                    Label("Gallery actions", systemImage: "ellipsis")
+                }.disabled(store.libraryBusyIDs.contains(item.id))
             }
+        }
+        .confirmationDialog(
+            "Delete this gallery (\(MediaLabels.bytes(item.job.bytes))) from Wrath?", isPresented: $confirmingDelete,
+            titleVisibility: .visible
+        ) {
+            Button("Delete gallery", role: .destructive) {
+                Task { if await store.deleteFiles([item.id]).contains(item.id) { dismiss() } }
+            }
+            Button("Cancel", role: .cancel) {}
         }
         .sheet(item: $sheet) { presented in
             switch presented {

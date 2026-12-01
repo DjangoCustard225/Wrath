@@ -34,7 +34,7 @@ def social_user_agent(url, access):
     agent = access.get('userAgent')
     if agent is not None and (not isinstance(agent, str) or not agent or len(agent) > 1024
                               or not _printable_ascii(agent)):
-        raise ValueError('The saved social-media User-Agent is invalid. Reset it in Settings.')
+        raise ValueError('The saved sign-in is invalid. Disconnect and sign in again in Settings > Cookies.')
     return agent
 
 

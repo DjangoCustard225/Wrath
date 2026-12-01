@@ -97,7 +97,6 @@ public struct MediaPlan: Codable, Sendable {
 public enum JobState: String, Codable, Sendable {
     case queued, resolving, downloading, processing, completed, failed, cancelled
     public var isActive: Bool { [.resolving, .downloading, .processing].contains(self) }
-    public var label: String { rawValue.capitalized }
 }
 public struct SavedSubtitleInfo: Codable, Sendable, Equatable {
     public let language: String?
@@ -120,8 +119,9 @@ public struct DownloadJob: Identifiable, Codable, Sendable {
     public var author = ""
     public var thumbnail: URL?
     public var state: JobState = .queued
-    public var progress: Double = 0
     public var bytes: Int64 = 0
+    // Unused, but older builds require these keys to read the library, so they stay in the saved record.
+    public var progress: Double = 0
     public var totalBytes: Int64 = 0
     public var speed: Double = 0
     public var error: String?

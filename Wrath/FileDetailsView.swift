@@ -5,14 +5,16 @@ struct FileDetailsView: View {
     let item: JobItem
     @Bindable var store: DownloadStore
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.dismiss) private var dismiss
     @State private var loading = false
     @State private var renaming = false
     @State private var previewing = false
+    @State private var confirmingDelete = false
 
     private var columns: [GridItem] {
         Array(repeating: GridItem(.flexible(), spacing: 10), count: dynamicTypeSize.isAccessibilitySize ? 1 : 2)
     }
-    private var container: String { store.fileURL(item)?.pathExtension.uppercased() ?? "—" }
+    private var container: String { item.fileURL?.pathExtension.uppercased() ?? "—" }
     private var resolution: String {
         guard let info = item.job.savedMediaInfo, let width = info.width, let height = info.height else { return "—" }
         return "\(width) × \(height)"
@@ -90,7 +92,7 @@ struct FileDetailsView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button("Preview", systemImage: "play") { previewing = true }
-                    if let url = store.fileURL(item) {
+                    if let url = item.fileURL {
                         ShareLink(item: url) { Label("Share file", systemImage: "square.and.arrow.up") }
                     }
                     if PhotoLibraryCompatibility.canSave(item.job) {
@@ -99,15 +101,26 @@ struct FileDetailsView: View {
                         }
                     }
                     Button("Rename", systemImage: "pencil") { renaming = true }
+                    Divider()
+                    Button("Delete file", systemImage: "trash", role: .destructive) { confirmingDelete = true }
                 } label: {
-                    Image(systemName: "ellipsis")
-                }.disabled(store.libraryBusyIDs.contains(item.id)).accessibilityLabel("File actions")
+                    Label("File actions", systemImage: "ellipsis")
+                }.disabled(store.libraryBusyIDs.contains(item.id))
             }
         }
         .task { await loadDetails() }
         .refreshable { await loadDetails() }
         .sheet(isPresented: $renaming) { RenameFileSheet(item: item, store: store) }
-        .sheet(isPresented: $previewing) { if let url = store.fileURL(item) { FilePreview(url: url) } }
+        .sheet(isPresented: $previewing) { if let url = item.fileURL { FilePreview(url: url) } }
+        .confirmationDialog(
+            "Delete this file (\(MediaLabels.bytes(item.job.bytes))) from Wrath?", isPresented: $confirmingDelete,
+            titleVisibility: .visible
+        ) {
+            Button("Delete file", role: .destructive) {
+                Task { if await store.deleteFiles([item.id]).contains(item.id) { dismiss() } }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
     }
 
     private var header: some View {
@@ -138,6 +151,10 @@ struct FileDetailsView: View {
                         DetailValueRow(title: "Audio codec", value: MediaLabels.codec(audio))
                         Divider()
                     }
+                    if let sponsorBlock {
+                        DetailValueRow(title: "SponsorBlock", value: sponsorBlock)
+                        Divider()
+                    }
                     if info.subtitles.isEmpty {
                         DetailValueRow(title: "Subtitles", value: "None embedded")
                     } else {
@@ -164,6 +181,18 @@ struct FileDetailsView: View {
                 }.frame(maxWidth: .infinity, alignment: .leading).modifier(
                     MediaCardStyle(padding: 16, cornerRadius: 18))
             }
+        }
+    }
+
+    /// What SponsorBlock changed, for downloads saved with it on.
+    private var sponsorBlock: String? {
+        let mode = item.job.effectiveOptions.sponsorMode
+        guard mode != .off, let found = item.job.sponsorSegmentsFound else { return nil }
+        let action = mode == .chapters ? "marked" : "removed"
+        switch found {
+        case 0: return "No segments found"
+        case 1: return "1 segment \(action)"
+        default: return "\(found) segments \(action)"
         }
     }
 

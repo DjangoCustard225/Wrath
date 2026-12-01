@@ -50,11 +50,17 @@ extension SocialPlatform {
     }
 }
 
+/// Holds the sign-in web view. The representable creates it once, rather than every time SwiftUI
+/// rebuilds the sheet's view.
+@MainActor private final class LoginBrowser {
+    var webView: WKWebView?
+}
+
 /// Visible, user-controlled sign-in browser. Only native WebKit cookie APIs are
 /// used: no password/DOM scraping, traffic interception, or third-party logins.
 @MainActor struct SocialLoginView: View {
     let site: SocialPlatform
-    @State private var webView: WKWebView
+    @State private var browser = LoginBrowser()
     @State private var currentHost: String?
     @State private var loading = true
     @State private var browserError: String?
@@ -65,11 +71,6 @@ extension SocialPlatform {
 
     init(site: SocialPlatform) {
         self.site = site
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = SocialLoginBrowserProfile.store(for: site)
-        let browser = WKWebView(frame: .zero, configuration: configuration)
-        browser.allowsBackForwardNavigationGestures = true
-        _webView = State(initialValue: browser)
         _currentHost = State(initialValue: site.loginURL.host)
     }
 
@@ -101,15 +102,14 @@ extension SocialPlatform {
                         Button("Reload sign-in") {
                             self.browserError = nil
                             loading = true
-                            webView.load(URLRequest(url: site.loginURL))
+                            browser.webView?.load(URLRequest(url: site.loginURL))
                         }
                     }
                     .frame(maxWidth: .infinity).padding(16)
                 }
                 if loading { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 3) }
                 SocialLoginWebView(
-                    webView: webView, loading: $loading, host: $currentHost,
-                    failure: $browserError, initialURL: site.loginURL
+                    site: site, browser: browser, loading: $loading, host: $currentHost, failure: $browserError
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 Button {
@@ -159,7 +159,7 @@ extension SocialPlatform {
     }
 
     private func saveSession() async {
-        guard !saving else { return }
+        guard !saving, let webView = browser.webView else { return }
         saving = true
         defer { saving = false }
         // CookieStore includes HttpOnly cookies, unlike JavaScript document.cookie.
@@ -181,17 +181,22 @@ extension SocialPlatform {
 }
 
 @MainActor private struct SocialLoginWebView: UIViewRepresentable {
-    let webView: WKWebView
+    let site: SocialPlatform
+    let browser: LoginBrowser
     @Binding var loading: Bool
     @Binding var host: String?
     @Binding var failure: String?
-    let initialURL: URL
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> WKWebView {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = SocialLoginBrowserProfile.store(for: site)
+        let webView = WKWebView(frame: .zero, configuration: configuration)
+        webView.allowsBackForwardNavigationGestures = true
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
-        if webView.url == nil { webView.load(URLRequest(url: initialURL)) }
+        browser.webView = webView
+        webView.load(URLRequest(url: site.loginURL))
         return webView
     }
     func updateUIView(_ view: WKWebView, context: Context) {

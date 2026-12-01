@@ -61,7 +61,7 @@ import WrathCore
     var quality: Quality { didSet { UserDefaults.standard.set(quality.rawValue, forKey: PreferenceKey.quality) } }
     var options: DownloadOptions {
         didSet {
-            if let data = try? JSONEncoder().encode(options) {
+            if let data = try? JSONEncoder().encode(options.asDefaults) {
                 UserDefaults.standard.set(data, forKey: PreferenceKey.downloadOptions)
             }
         }
@@ -80,13 +80,11 @@ import WrathCore
     @ObservationIgnored private var activeTransfer: JobTransferProgress?
     @ObservationIgnored private let liveActivity = DownloadLiveActivityController()
     @ObservationIgnored private let persistence = DispatchQueue(label: "Wrath.Persistence", qos: .utility)
-    let documents: URL
-    private let support: URL
-    private let historyFile: URL
-    private let temporary: URL
-    private let files: LibraryFiles
+    private let files = LibraryFiles(documents: AppDirectories.documents, support: AppDirectories.support)
     @ObservationIgnored private var probingIDs: Set<UUID> = []
     @ObservationIgnored private var storageRefreshPending = false
+    @ObservationIgnored private var artworkQueue: [JobItem] = []
+    @ObservationIgnored private var artworkTask: Task<Void, Never>?
     static let busyMessage = "A download is already in progress. Wait for it to finish before adding another link."
     var library: [JobItem] { items.filter { $0.job.state == .completed } }
     /// The one download that is resolving, downloading or processing, if any.
@@ -94,13 +92,6 @@ import WrathCore
     var canAddDownload: Bool { !isDownloadOccupied && !clearingCache }
 
     init() {
-        let fm = FileManager.default
-        documents = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(
-            "Wrath", isDirectory: true)
-        temporary = support.appendingPathComponent("Working", isDirectory: true)
-        historyFile = support.appendingPathComponent("queue.json")
-        files = LibraryFiles(documents: documents, support: support)
         kind = MediaKind(rawValue: UserDefaults.standard.string(forKey: PreferenceKey.mediaKind) ?? "video") ?? .video
         quality =
             Quality(rawValue: UserDefaults.standard.object(forKey: PreferenceKey.quality) as? Int ?? 1080) ?? .fullHD
@@ -110,26 +101,45 @@ import WrathCore
             } ?? DownloadOptions()
         // Enabled SponsorBlock preferences now always remove segments.
         if restoredOptions.sponsorMode != .off { restoredOptions.sponsorMode = .remove }
-        options = restoredOptions
+        options = restoredOptions.asDefaults
         do {
-            try fm.createDirectory(at: support, withIntermediateDirectories: true)
-            try fm.createDirectory(at: documents, withIntermediateDirectories: true)
-            if fm.fileExists(atPath: historyFile.path) {
-                let jobs = try JSONDecoder().decode([DownloadJob].self, from: Data(contentsOf: historyFile))
-                // Discard legacy pending/failed records and missing saved files.
-                items = jobs.filter { job in
-                    guard job.state == .completed else { return false }
-                    guard let name = job.filename else { return true }
-                    return name == (name as NSString).lastPathComponent
-                        && fm.fileExists(atPath: documents.appendingPathComponent(name).path)
-                }.map(JobItem.init)
-                if items.count != jobs.count { save() }
-            }
-            if fm.fileExists(atPath: temporary.path) { try fm.removeItem(at: temporary) }
-            try fm.createDirectory(at: temporary, withIntermediateDirectories: true)
-        } catch { message = "Could not restore downloads: \(error.localizedDescription)" }
+            try restoreLibrary()
+        } catch {
+            message = "Could not restore downloads: \(error.localizedDescription)"
+            return
+        }
+        // Only after a complete restore, so an unreadable record never discards saved thumbnails.
+        Task {
+            await files.pruneArtwork(keeping: Set(items.map(\.id)))
+            keepArtwork(for: items)
+        }
     }
-    @discardableResult func add(_ url: URL, availability: CodecAvailability? = nil) -> Bool {
+
+    private func restoreLibrary() throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: AppDirectories.support, withIntermediateDirectories: true)
+        try fm.createDirectory(at: AppDirectories.documents, withIntermediateDirectories: true)
+        if fm.fileExists(atPath: AppDirectories.history.path) {
+            let jobs = try JSONDecoder().decode([DownloadJob].self, from: Data(contentsOf: AppDirectories.history))
+            // Discard legacy pending/failed records and missing saved files.
+            items = jobs.filter { job in
+                guard job.state == .completed else { return false }
+                guard job.filename != nil else { return true }
+                return AppDirectories.saved(job.filename).map { fm.fileExists(atPath: $0.path) } ?? false
+            }.map(JobItem.init)
+            if items.count != jobs.count { save() }
+        }
+        if fm.fileExists(atPath: AppDirectories.working.path) { try fm.removeItem(at: AppDirectories.working) }
+        try fm.createDirectory(at: AppDirectories.working, withIntermediateDirectories: true)
+    }
+    /// Starts downloading `url` with this link's choices, which default to the saved ones.
+    @discardableResult func add(
+        _ url: URL, availability: CodecAvailability? = nil, kind: MediaKind? = nil, quality: Quality? = nil,
+        options: DownloadOptions? = nil
+    ) -> Bool {
+        let kind = kind ?? self.kind
+        let quality = quality ?? self.quality
+        let options = options ?? self.options
         guard canAddDownload else {
             if clearingCache {
                 message = "Wrath is clearing its cache. Try adding the link again shortly."
@@ -155,10 +165,7 @@ import WrathCore
         return true
     }
     func toggleDownloadPause(_ item: JobItem) {
-        guard
-            item.job.state == .downloading
-                || (item.job.state == .processing && item.isStreaming && item.phase == .copying)
-        else { return }
+        guard item.job.state == .downloading else { return }
         item.isPaused.toggle()
         item.speed = 0
         item.eta = nil
@@ -202,6 +209,8 @@ import WrathCore
             galleries: Set(candidates.filter { $0.job.kind == .images }.compactMap(\.job.filename)))
         let removed = Set(candidates.filter { $0.job.filename.map(report.deleted.contains) == true }.map(\.id))
         items.removeAll { removed.contains($0.id) }
+        artworkQueue.removeAll { removed.contains($0.id) }
+        for id in removed { try? FileManager.default.removeItem(at: AppDirectories.artwork(for: id)) }
         save()
         if !report.failures.isEmpty {
             message =
@@ -229,14 +238,14 @@ import WrathCore
         clearingCache = true
         defer { clearingCache = false }
         await ThumbnailCache.shared.clear()
-        do { try await MediaEngine.shared.clearExtractorCache(in: support) } catch {
+        do { try await MediaEngine.shared.clearExtractorCache(in: AppDirectories.support) } catch {
             message = "Could not clear the extractor cache: \(error.localizedDescription)"
         }
         await refreshStorage()
     }
     func loadFileDetails(_ item: JobItem) async {
         guard item.job.kind != .images, item.job.state == .completed, item.job.savedMediaInfo == nil,
-            let file = fileURL(item), !probingIDs.contains(item.id)
+            let file = item.fileURL, !probingIDs.contains(item.id)
         else { return }
         probingIDs.insert(item.id)
         defer { probingIDs.remove(item.id) }
@@ -247,13 +256,8 @@ import WrathCore
             save()
         }
     }
-    /// The saved files behind a library item: the media file, or every photo in a gallery.
-    func savedURLs(_ item: JobItem) -> [URL] {
-        item.job.kind == .images ? item.galleryURLs : fileURL(item).map { [$0] } ?? []
-    }
-
     func saveToPhotos(_ items: [JobItem]) async {
-        await saveToPhotos(urls: items.flatMap(savedURLs))
+        await saveToPhotos(urls: items.flatMap(\.savedURLs))
     }
 
     func saveToPhotos(urls: [URL]) async {
@@ -267,13 +271,9 @@ import WrathCore
         }
     }
 
-    func fileURL(_ item: JobItem) -> URL? {
-        guard let name = item.job.filename, name == (name as NSString).lastPathComponent else { return nil }
-        return documents.appendingPathComponent(name)
-    }
     private func save() {
         let snapshot = items.map(\.job)
-        let file = historyFile
+        let file = AppDirectories.history
         persistence.async { [weak self] in
             do { try JSONEncoder().encode(snapshot).write(to: file, options: .atomic) } catch {
                 Task { @MainActor in self?.message = "Could not save download history: \(error.localizedDescription)" }
@@ -293,7 +293,7 @@ import WrathCore
     private func run(_ item: JobItem, token: OperationToken) async {
         let background = DownloadBackgroundSession()
         backgroundSession = background
-        let directory = temporary.appendingPathComponent(item.id.uuidString, isDirectory: true)
+        let directory = AppDirectories.working.appendingPathComponent(item.id.uuidString, isDirectory: true)
         do {
             let notice = try await background.begin(id: item.id, title: item.job.title) { [weak self, weak item] in
                 guard let self, let item else { return }
@@ -308,8 +308,7 @@ import WrathCore
             let ticker = startProgressTicker(for: item, background: background)
             defer { ticker.cancel() }
             let plan = try await MediaEngine.shared.download(
-                job: item.job, cache: support.appendingPathComponent("ExtractorCache"), directory: directory,
-                token: token
+                job: item.job, cache: AppDirectories.extractorCache, directory: directory, token: token
             ) { [weak self, weak item] event in
                 guard let self, let item, item.job.state.isActive, !token.isCancelled else { return }
                 self.apply(event, to: item)
@@ -320,10 +319,11 @@ import WrathCore
             } else {
                 try await saveMedia(plan, for: item, in: directory, token: token)
             }
-            item.job.progress = 1
             item.job.completed = Date()
             item.job.state = .completed
             Haptics.success()
+            if UIApplication.shared.applicationState == .active { toast = "Saved to Library" }
+            keepArtwork(for: [item])
         } catch {
             recordFailure(error, for: item)
         }
@@ -371,7 +371,6 @@ import WrathCore
             item.job.author = plan.author
             item.job.thumbnail = plan.thumbnail
             item.job.state = .downloading
-            item.isStreaming = false
             if item.job.kind != .images { activeTransfer = JobTransferProgress(item: item, tracks: plan.tracks) }
         case "galleryProgress":
             item.receivedBytes = event.bytes ?? item.receivedBytes
@@ -401,7 +400,7 @@ import WrathCore
         item.progressKnown = false
         item.job.warning = plan.warnings?.joined(separator: " · ")
         let name = try LibraryFiles.publishGallery(
-            directory.appendingPathComponent("gallery"), files: galleryFiles, to: documents,
+            directory.appendingPathComponent("gallery"), files: galleryFiles, to: AppDirectories.documents,
             title: plan.title, reservedNames: reservedNames)
         item.job.filename = name
         item.job.galleryFiles = galleryFiles
@@ -432,8 +431,9 @@ import WrathCore
         let size = try staged.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         guard size > 0 else { throw EngineFailure(message: "The processed file is empty.") }
         item.job.filename = try LibraryFiles.publish(
-            staged, to: documents, title: plan.title, reservedNames: reservedNames)
+            staged, to: AppDirectories.documents, title: plan.title, reservedNames: reservedNames)
         item.job.bytes = Int64(size)
+        if let cover { copyArtwork(cover, to: item) }
     }
 
     /// Downloads the thumbnail to embed. A failed download only adds a warning; cancellation propagates.
@@ -510,11 +510,63 @@ import WrathCore
         }
     }
 
+    // MARK: - Library artwork
+
+    /// Keeps the embedded cover as the library thumbnail, so it never needs downloading again.
+    private func copyArtwork(_ image: URL, to item: JobItem) {
+        let destination = AppDirectories.artwork(for: item.id)
+        let manager = FileManager.default
+        do {
+            try manager.createDirectory(
+                at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? manager.removeItem(at: destination)
+            try manager.copyItem(at: image, to: destination)
+            item.localArtwork = destination
+        } catch {
+            try? manager.removeItem(at: destination)
+        }
+    }
+
+    /// Saves local copies of library thumbnails one at a time. Social sites' image links expire,
+    /// so without a copy the library would lose its artwork. Failures are retried on the next launch.
+    private func keepArtwork(for candidates: [JobItem]) {
+        let missing = candidates.filter { item in
+            item.job.state == .completed && item.job.kind != .images && item.localArtwork == nil
+                && item.job.thumbnail != nil && !artworkQueue.contains { $0 === item }
+        }
+        artworkQueue += missing
+        guard artworkTask == nil else { return }
+        artworkTask = Task {
+            while !artworkQueue.isEmpty {
+                await downloadArtwork(for: artworkQueue.removeFirst())
+            }
+            artworkTask = nil
+        }
+    }
+
+    private func downloadArtwork(for item: JobItem) async {
+        guard item.localArtwork == nil, items.contains(where: { $0 === item }) else { return }
+        let destination = AppDirectories.artwork(for: item.id)
+        do {
+            try FileManager.default.createDirectory(
+                at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+            _ = try await EmbeddedArtwork.prepare(url: item.job.thumbnail, destination: destination)
+            // The download may have been deleted while its thumbnail loaded.
+            if items.contains(where: { $0 === item }) {
+                item.localArtwork = destination
+            } else {
+                try? FileManager.default.removeItem(at: destination)
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+        }
+    }
+
     private func finishRun(_ item: JobItem, directory: URL, background: DownloadBackgroundSession) async {
         item.isPaused = false
         activeTransfer = nil
         liveActivity.end(
-            progressSnapshot(item), cancelled: item.job.state == .cancelled,
+            progressSnapshot(item), outcome: item.job.state,
             inForeground: UIApplication.shared.applicationState == .active)
         DownloadNotifier.post(for: item.job, hideDetails: AppLockServices.controller.isEnabled)
         try? FileManager.default.removeItem(at: directory)

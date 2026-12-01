@@ -4,10 +4,17 @@ import WrathCore
 // Layout adapted from Quby’s AddTorrentView.
 // Copyright (c) 2026 Ammar Haseeb. MIT license: Resources/Licenses/Quby.txt.
 /// Takes a link, checks what it offers, then collects download options on a second page.
+///
+/// The format choices start from the saved ones, then adjust to what the link offers. Adjusting never
+/// changes the saved choices, so one link's limits (a 480p video, an audio-only source) don't carry over
+/// to the next link. Choices the user picks here are saved, as before.
 struct AddLinkSheet: View {
     @Bindable var store: DownloadStore
     private let initialLink: String
     private let preset: SharePreset
+    /// This link's format and quality from the share sheet, until the user picks others.
+    @State private var linkKind: MediaKind?
+    @State private var linkQuality: Quality?
     @State private var presetApplied = false
     @State private var editedLink: String?
     @State private var inspector = LinkInspector()
@@ -37,11 +44,48 @@ struct AddLinkSheet: View {
     }
     private var isYouTube: Bool { validURL.flatMap(YouTubeLink.videoID) != nil }
     private var availability: CodecAvailability? { inspector.sourceURL == validURL ? inspector.availability : nil }
+
+    // MARK: - This link's choices
+
+    private var kind: MediaKind {
+        let preferred = linkKind ?? store.kind
+        guard let availability, let first = availability.mediaKinds.first else { return preferred }
+        return availability.mediaKinds.contains(preferred) ? preferred : first
+    }
+    private var quality: Quality {
+        let preferred = linkQuality ?? store.quality
+        guard let availability, kind == .video else { return preferred }
+        return availability.resolvingQuality(preferred)
+    }
+    private var options: DownloadOptions {
+        guard let availability, availability.gallery == nil else { return store.options }
+        return availability.resolving(store.options, kind: kind, quality: quality)
+    }
+    private var kindChoice: Binding<MediaKind> {
+        Binding(
+            get: { kind },
+            set: {
+                linkKind = nil
+                store.kind = $0
+            })
+    }
+    private var qualityChoice: Binding<Quality> {
+        Binding(
+            get: { quality },
+            set: {
+                linkQuality = nil
+                store.quality = $0
+            })
+    }
+    private var optionsChoice: Binding<DownloadOptions> {
+        Binding(get: { options }, set: { store.options = store.options.merging(changesFrom: options, to: $0) })
+    }
+
     private var invalidOptions: Bool {
         guard let availability else { return false }
         if availability.gallery != nil { return false }
-        return !availability.supports(kind: store.kind, quality: store.quality, options: store.options)
-            || (isYouTube && store.options.sponsorMode != .off && store.options.sponsorCategories.isEmpty)
+        return !availability.supports(kind: kind, quality: quality, options: options)
+            || (isYouTube && options.sponsorMode != .off && options.sponsorCategories.isEmpty)
     }
     private var sourceReady: Bool { validURL != nil && availability?.mediaKinds.isEmpty == false }
     private var canDownload: Bool { sourceReady && !invalidOptions && store.canAddDownload }
@@ -86,7 +130,6 @@ struct AddLinkSheet: View {
             if store.options.audioTrack != nil { store.options.audioTrack = nil }
             await inspector.inspect(validURL, context: accessRevision)
             guard !Task.isCancelled else { return }
-            resolveOptions()
             if startsImmediately {
                 add()
             } else {
@@ -106,10 +149,6 @@ struct AddLinkSheet: View {
             keyboardVisible = false
         }
         .onChange(of: validURL) { _, _ in showingOptions = false }
-        .onChange(of: store.kind) { _, _ in resolveOptions() }
-        .onChange(of: store.quality) { _, _ in resolveOptions() }
-        .onChange(of: store.options.videoCodec) { _, _ in resolveOptions() }
-        .onChange(of: store.options.audioCodec) { _, _ in resolveOptions() }
     }
 
     /// Saved sign-ins change what a social link can return, so they are part of the inspection key.
@@ -118,18 +157,17 @@ struct AddLinkSheet: View {
     private var downloadPage: some View {
         AddLinkPage {
             if let availability, !availability.mediaKinds.isEmpty {
-                SourcePreview(availability: availability, kind: availability.gallery == nil ? store.kind : .images)
+                SourcePreview(availability: availability, kind: availability.gallery == nil ? kind : .images)
                     .modifier(MediaCardStyle(padding: 12))
                 if let gallery = availability.gallery {
                     GalleryCard(gallery: gallery)
                 } else {
                     FormatCard(
-                        availability: availability, kind: $store.kind, quality: $store.quality,
-                        options: $store.options)
+                        availability: availability, kind: kindChoice, quality: qualityChoice, options: optionsChoice)
                     DetailCardSection(title: "Options") {
                         SourceOptions(
-                            availability: availability, kind: store.kind, quality: store.quality,
-                            isYouTube: isYouTube, options: $store.options, cardLayout: true
+                            availability: availability, kind: kind, quality: quality,
+                            isYouTube: isYouTube, options: optionsChoice, cardLayout: true
                         )
                         .font(.subheadline).modifier(MediaCardStyle(padding: 16))
                     }
@@ -145,12 +183,12 @@ struct AddLinkSheet: View {
         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Cancel") { dismiss() } } }
     }
 
-    /// Applies the share sheet's format and quality once, before the link is checked.
+    /// Applies the share sheet's format and quality to this link once, before it is checked.
     private func applyPreset() {
         guard !presetApplied else { return }
         presetApplied = true
-        if let kind = preset.kind { store.kind = kind }
-        if let quality = preset.quality { store.quality = quality }
+        linkKind = preset.kind
+        linkQuality = preset.quality
     }
 
     /// "Download Now" from the share sheet skips the options page when the link and choices are valid.
@@ -175,20 +213,11 @@ struct AddLinkSheet: View {
         .foregroundStyle(.primary)
     }
 
-    private func resolveOptions() {
-        guard let availability, let firstKind = availability.mediaKinds.first else { return }
-        guard availability.gallery == nil else { return }
-        let kind = availability.mediaKinds.contains(store.kind) ? store.kind : firstKind
-        let quality = kind == .video ? availability.resolvingQuality(store.quality) : store.quality
-        if store.kind != kind { store.kind = kind }
-        if store.quality != quality { store.quality = quality }
-        let resolved = availability.resolving(store.options, kind: kind, quality: quality)
-        if resolved != store.options { store.options = resolved }
-    }
-
     private func add() {
         guard canDownload, let url = validURL else { return }
-        guard store.add(url, availability: availability) else { return }
+        guard store.add(url, availability: availability, kind: kind, quality: quality, options: options) else {
+            return
+        }
         added()
         dismiss()
     }

@@ -29,18 +29,41 @@ public struct StorageSnapshot: Sendable {
 
 public enum CacheMaintenance {
     public static func clearExtractor(in support: URL) throws {
-        let cache = support.appendingPathComponent("ExtractorCache", isDirectory: true)
+        let cache = support.appendingPathComponent(LibraryFiles.extractorCacheFolder, isDirectory: true)
         if FileManager.default.fileExists(atPath: cache.path) { try FileManager.default.removeItem(at: cache) }
     }
 }
 
 /// Library scans and maintenance run on this actor's executor.
 public actor LibraryFiles {
+    /// Folders inside Wrath's Application Support directory.
+    public static let workingFolder = "Working"
+    public static let extractorCacheFolder = "ExtractorCache"
+    /// Local copies of saved downloads' thumbnails, which outlive the source's expiring image links.
+    public static let artworkFolder = "Artwork"
+
     private let documents: URL
     private let support: URL
     public init(documents: URL, support: URL) {
         self.documents = documents
         self.support = support
+    }
+
+    /// Where the library keeps the thumbnail for one saved download.
+    public static func artworkURL(for id: UUID, support: URL) -> URL {
+        support.appendingPathComponent(artworkFolder, isDirectory: true)
+            .appendingPathComponent(id.uuidString + ".jpg")
+    }
+
+    /// Removes saved thumbnails for downloads that are no longer in the library.
+    public func pruneArtwork(keeping ids: Set<UUID>) {
+        let folder = support.appendingPathComponent(Self.artworkFolder, isDirectory: true)
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        for name in names {
+            let stem = (name as NSString).deletingPathExtension
+            if let id = UUID(uuidString: stem), ids.contains(id), name == stem + ".jpg" { continue }
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        }
     }
 
     /// Publish without copying media bytes or overwriting an existing file.
@@ -193,8 +216,9 @@ public actor LibraryFiles {
     public func storage(thumbnailBytes: Int64) -> StorageSnapshot {
         let attributes = try? FileManager.default.attributesOfFileSystem(forPath: documents.path)
         return StorageSnapshot(
-            savedBytes: bytes(in: documents), temporaryBytes: bytes(in: support.appendingPathComponent("Working")),
-            cacheBytes: bytes(in: support.appendingPathComponent("ExtractorCache")) + thumbnailBytes,
+            savedBytes: bytes(in: documents) + bytes(in: support.appendingPathComponent(Self.artworkFolder)),
+            temporaryBytes: bytes(in: support.appendingPathComponent(Self.workingFolder)),
+            cacheBytes: bytes(in: support.appendingPathComponent(Self.extractorCacheFolder)) + thumbnailBytes,
             availableBytes: (attributes?[.systemFreeSize] as? NSNumber)?.int64Value)
     }
 }

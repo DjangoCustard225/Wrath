@@ -8,6 +8,7 @@ import WrathCore
 @MainActor final class DownloadLiveActivityController {
     private typealias State = DownloadActivityAttributes.ContentState
     private var activity: Activity<DownloadActivityAttributes>?
+    /// Set when this download's activity could not start, so it isn't requested on every update.
     private var unavailable = false
     private var latest: State?
     private var lastUpdate: TimeInterval = 0
@@ -26,12 +27,15 @@ import WrathCore
     }
 
     /// Ends the activity, leaving the result visible for a while if Wrath is in the background.
-    func end(_ progress: BackgroundDownloadProgress, cancelled: Bool, inForeground: Bool) {
+    func end(_ progress: BackgroundDownloadProgress, outcome: JobState, inForeground: Bool) {
+        // The next download tries again, for example after Live Activities are turned on in Settings.
+        unavailable = false
         guard let activity else { return }
         self.activity = nil
         latest = nil
-        let state = Self.state(progress, finished: true)
-        let policy: ActivityUIDismissalPolicy = cancelled || inForeground ? .immediate : .after(.now + 15 * 60)
+        let state = Self.state(progress, outcome: outcome)
+        let policy: ActivityUIDismissalPolicy =
+            outcome == .cancelled || inForeground ? .immediate : .after(.now + 15 * 60)
         Task { await activity.end(ActivityContent(state: state, staleDate: nil), dismissalPolicy: policy) }
     }
 
@@ -51,10 +55,10 @@ import WrathCore
         }
     }
 
-    private static func state(_ progress: BackgroundDownloadProgress, finished: Bool = false) -> State {
+    private static func state(_ progress: BackgroundDownloadProgress, outcome: JobState? = nil) -> State {
         State(
             title: progress.title, status: progress.subtitle,
             fraction: progress.total > 0 ? Double(progress.completed) / Double(progress.total) : nil,
-            finished: finished && progress.completed == progress.total && progress.total > 0)
+            finished: outcome == .completed, failed: outcome == .failed)
     }
 }

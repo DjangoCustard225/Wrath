@@ -8,8 +8,7 @@ struct DownloadProgressView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var streaming: Bool { item.job.state == .processing && item.isStreaming && item.phase == .copying }
-    private var transferring: Bool { item.job.state == .downloading || streaming }
+    private var transferring: Bool { item.job.state == .downloading }
     private var status: String {
         if item.isPaused { return "Paused" }
         if transferring { return "Downloading" }
@@ -18,7 +17,7 @@ struct DownloadProgressView: View {
     private var stage: String {
         if item.isPaused { return "Download paused" }
         if item.job.state == .resolving { return item.preparationLabel }
-        return streaming ? "Downloading stream" : item.phase.label
+        return item.phase.label
     }
 
     var body: some View {
@@ -202,8 +201,13 @@ extension JobItem {
     }
     var downloadArtwork: URL? { job.thumbnail ?? job.codecAvailability?.thumbnail }
     var downloadFormat: String {
-        if job.kind == .images { return "Photos · Original quality" }
-        return job.kind == .video ? "Video · \(job.quality.label)" : "Audio · Original quality"
+        switch job.kind {
+        case .images: return "Photos · Original quality"
+        case .video: return "Video · \(job.quality.label)"
+        case .audio:
+            let track = job.codecAvailability?.effectiveAudioTrack(job.effectiveOptions)
+            return "Audio · " + (track?.label(showingLanguage: false) ?? "Original quality")
+        }
     }
 }
 

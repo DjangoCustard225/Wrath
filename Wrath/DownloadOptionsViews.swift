@@ -224,8 +224,3 @@ private struct OptionDivider: View {
     let shown: Bool
     var body: some View { if shown { Divider() } }
 }
-
-struct SponsorOptions: View {
-    @Binding var options: DownloadOptions
-    var body: some View { Section("YouTube") { SponsorControls(options: $options) } }
-}

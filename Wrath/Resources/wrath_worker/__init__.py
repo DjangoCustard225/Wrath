@@ -204,7 +204,9 @@ def download(request):
             formats = selected_formats(info)
             if any(not supported_format(fmt) for fmt in formats):
                 raise ValueError('This format requires an external downloader that is unavailable on iOS.')
-            report(context, {'type': 'resolved', 'plan': plan})
+            # The app reads only the title, artwork and tracks from this event; captions can be megabytes.
+            summary = {key: value for key, value in plan.items() if key not in ('subtitle', 'sponsorSegments')}
+            report(context, {'type': 'resolved', 'plan': summary})
             progress = _TrackProgress(context)
             ydl.add_progress_hook(progress)
             tracks = []
