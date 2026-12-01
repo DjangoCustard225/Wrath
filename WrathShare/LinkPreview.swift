@@ -31,11 +31,11 @@ struct LinkPreview: Sendable {
     }
 
     @MainActor private static func fetch(_ url: URL, completion: @escaping @Sendable (LinkPreview) -> Void) {
-        let provider = LPMetadataProvider()
-        provider.timeout = 6
+        let provider = Fetcher()
+        provider.metadata.timeout = 6
         // LinkPresentation calls back on background queues. @Sendable keeps these closures off the main actor,
         // which Swift 6 would otherwise enforce by stopping the extension.
-        provider.startFetchingMetadata(for: url) { @Sendable metadata, _ in
+        provider.metadata.startFetchingMetadata(for: url) { @Sendable metadata, _ in
             withExtendedLifetime(provider) {}
             let title = metadata?.title?.trimmingCharacters(in: .whitespacesAndNewlines)
             let shownTitle = title?.isEmpty == false ? title : nil
@@ -47,5 +47,10 @@ struct LinkPreview: Sendable {
                 completion(LinkPreview(title: shownTitle, imageData: data))
             }
         }
+    }
+
+    /// Keeps the provider alive until it calls back. It is only used by that one request.
+    private final class Fetcher: @unchecked Sendable {
+        let metadata = LPMetadataProvider()
     }
 }
