@@ -160,7 +160,8 @@ struct GalleryCard: View {
     }
 }
 
-/// Lists the source's separate audio tracks with their real codec, bitrate, and sample rate.
+/// Picks one of the source's separate audio tracks. The row shows just the codec and bitrate; the menu adds
+/// each track's sample rate and channels underneath.
 struct AudioQualityRows: View {
     let availability: CodecAvailability
     @Binding var options: DownloadOptions
@@ -169,18 +170,35 @@ struct AudioQualityRows: View {
         let tracks = availability.audioTracks(codec: options.audioCodec)
         if let best = tracks.first {
             let languages = availability.hasMultipleAudioLanguages
+            let current = availability.selectedAudioTrack(options) ?? best
             Divider()
-            LabeledContent("Audio quality") {
-                Picker("Audio quality", selection: $options.audioTrack) {
-                    Text("Best · " + best.label(showingLanguage: languages)).tag(String?.none)
-                    ForEach(tracks) { track in
-                        Text(track.label(showingLanguage: languages)).tag(String?.some(track.id))
+            LabeledContent("Audio") {
+                Menu {
+                    Picker("Audio", selection: $options.audioTrack) {
+                        item("Best", detail: best, languages: languages).tag(String?.none)
+                        ForEach(tracks) { track in
+                            item(track.label(showingLanguage: languages), detail: track, languages: false)
+                                .tag(String?.some(track.id))
+                        }
                     }
-                }.labelsHidden().pickerStyle(.menu)
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(current.label(showingLanguage: languages)).lineLimit(1)
+                        Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold))
+                    }
+                    .foregroundStyle(.tint)
+                }
+                .fixedSize()
             }
-            if let details = (availability.selectedAudioTrack(options) ?? best).details {
-                LabeledContent("Audio format", value: details).foregroundStyle(.secondary)
-            }
+        }
+    }
+
+    /// A menu row: the choice, with the track's details as its subtitle.
+    private func item(_ title: String, detail track: AudioTrackChoice, languages: Bool) -> some View {
+        let parts = [title == "Best" ? track.label(showingLanguage: languages) : nil, track.details]
+        return VStack {
+            Text(title)
+            Text(parts.compactMap { $0 }.joined(separator: " · "))
         }
     }
 }
