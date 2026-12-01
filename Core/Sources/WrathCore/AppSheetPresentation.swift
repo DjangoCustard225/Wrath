@@ -43,12 +43,15 @@ public struct AppSheetPresentation: Sendable {
         sheet = pending
         pending = nil
     }
-    public mutating func downloadChanged(_ id: UUID?) {
+    /// Follows the running download. A download the user just started opens its progress; one that started
+    /// from Up Next doesn't interrupt whatever is on screen.
+    public mutating func downloadChanged(_ id: UUID?, presenting: Bool = true) {
         guard id != activeDownload else { return }
         activeDownload = id
-        if let id {
+        if let id, presenting {
             present(.download(id))
         } else {
+            // Any progress sheet showing or waiting belongs to the previous download.
             if case .download = pending { pending = nil }
             if case .download = sheet { dismiss() }
         }

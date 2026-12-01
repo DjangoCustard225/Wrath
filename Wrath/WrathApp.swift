@@ -23,6 +23,7 @@ private enum AppTab { case downloads, library, settings }
 struct WrathRoot: View {
     @Bindable var store: DownloadStore
     @Environment(AppLockController.self) private var lock
+    @Environment(\.scenePhase) private var phase
     @State private var tab = AppTab.downloads
     @State private var presentation = AppSheetPresentation()
     @State private var handoff = LinkHandoff.shared
@@ -70,6 +71,10 @@ struct WrathRoot: View {
             }
         }
         .onChange(of: activeDownloadID, initial: true) { _, id in activeDownloadChanged(id) }
+        // Up Next waits while Wrath is in the background, and after a relaunch.
+        .onChange(of: phase, initial: true) { _, phase in
+            if phase == .active { store.startNextIfReady() }
+        }
         .onOpenURL { url in
             if url == DownloadActivityAttributes.progressURL {
                 showActiveProgress()
@@ -136,8 +141,11 @@ struct WrathRoot: View {
     }
 
     private func activeDownloadChanged(_ id: UUID?) {
-        if let id { progressItem = store.items.first(where: { $0.id == id }) }
-        if lock.isUnlocked || id == nil { presentation.downloadChanged(id) }
+        let item = id.flatMap { id in store.items.first { $0.id == id } }
+        if let item { progressItem = item }
+        if lock.isUnlocked || id == nil {
+            presentation.downloadChanged(id, presenting: item?.startedFromUpNext != true)
+        }
     }
 
     private func sheetDismissed() {
@@ -162,14 +170,15 @@ struct WrathRoot: View {
         presentLink(link)
     }
 
+    /// Download Now starts the download straight away, or adds it to Up Next; other links open the
+    /// add-link screen on their options.
     private func presentLink(_ link: SharedLink) {
-        guard !store.isDownloadOccupied else {
-            tab = .downloads
-            store.message = DownloadStore.busyMessage
-            return
-        }
         tab = .downloads
-        presentation.present(.prefilledLink(link))
+        if link.preset.startNow {
+            store.add(link.url, kind: link.preset.kind, quality: link.preset.quality)
+        } else {
+            presentation.present(.prefilledLink(link))
+        }
     }
 }
 

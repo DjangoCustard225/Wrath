@@ -5,25 +5,36 @@ struct DownloadsView: View {
     @Bindable var store: DownloadStore
     let add: () -> Void
     let showProgress: (UUID) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var busy: Bool { store.isDownloadOccupied || !store.upNext.isEmpty }
+
     var body: some View {
         NavigationStack {
             Group {
-                if let item = store.activeItem {
+                if busy {
                     ScrollView {
-                        Button {
-                            showProgress(item.id)
-                        } label: {
-                            ActiveDownloadRow(item: item)
+                        VStack(alignment: .leading, spacing: 24) {
+                            if let item = store.activeItem {
+                                Button {
+                                    showProgress(item.id)
+                                } label: {
+                                    ActiveDownloadRow(item: item)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("open-download-progress")
+                                .accessibilityHint("Show download details and controls")
+                            } else if store.isDownloadOccupied {
+                                ProgressView("Finishing up…").frame(maxWidth: .infinity).padding(.vertical, 24)
+                            }
+                            if !store.upNext.isEmpty {
+                                UpNextSection(items: store.upNext) { store.removeFromUpNext($0) }
+                            }
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("open-download-progress")
-                        .accessibilityHint("Show download details and controls")
-                        .padding(.horizontal, 18).padding(.top, 12)
+                        .padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 24)
+                        .animation(reduceMotion ? nil : .smooth, value: store.upNext.map(\.id))
                     }
                     .wrathSoftScrollEdges()
-                } else if store.isDownloadOccupied {
-                    ProgressView("Finishing up…")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     LiquidPlusButton(diameter: 104, action: add)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -34,6 +45,57 @@ struct DownloadsView: View {
             .navigationTitle("Wrath")
             .navigationBarTitleDisplayMode(.large)
             .toolbar(.visible, for: .navigationBar)
+            .toolbar {
+                if busy {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Add a link", systemImage: "plus", action: add)
+                            .accessibilityHint("Adds a link to Up Next")
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Links waiting for the current download. Each starts on its own when the one before it finishes.
+private struct UpNextSection: View {
+    let items: [JobItem]
+    let remove: (JobItem) -> Void
+
+    var body: some View {
+        DetailCardSection(title: "Up Next") {
+            VStack(spacing: 12) {
+                ForEach(items) { item in
+                    UpNextRow(item: item) { remove(item) }
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+            }
+        }
+    }
+}
+
+private struct UpNextRow: View {
+    let item: JobItem
+    let remove: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            MediaArtwork(url: item.downloadArtwork, kind: item.job.kind, maxPixelSize: 256)
+                .frame(width: 72, height: 54).clipped()
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.downloadTitle).font(.subheadline.weight(.semibold)).lineLimit(2)
+                Text(item.downloadFormat).font(.caption).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            Button("Remove from Up Next", systemImage: "xmark.circle.fill", action: remove)
+                .labelStyle(.iconOnly).font(.title3).buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+        }
+        .modifier(MediaCardStyle())
+        .contextMenu {
+            Button("Remove from Up Next", systemImage: "xmark", role: .destructive, action: remove)
         }
     }
 }

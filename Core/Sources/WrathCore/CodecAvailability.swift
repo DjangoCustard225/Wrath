@@ -95,6 +95,18 @@ public struct AudioTrackChoice: Codable, Equatable, Hashable, Sendable, Identifi
     }
 }
 
+/// What to save from a link: the format, the video quality and the other options.
+public struct DownloadChoices: Equatable, Sendable {
+    public var kind: MediaKind
+    public var quality: Quality
+    public var options: DownloadOptions
+    public init(kind: MediaKind, quality: Quality, options: DownloadOptions) {
+        self.kind = kind
+        self.quality = quality
+        self.options = options
+    }
+}
+
 public struct CodecChoice: Codable, Equatable, Sendable {
     public let kind: MediaKind
     public let quality: Quality
@@ -244,6 +256,18 @@ public struct CodecAvailability: Codable, Equatable, Sendable {
         if !subtitles.contains(where: { $0.id == resolved.subtitleTrack }) { resolved.subtitleTrack = "automatic" }
         if selectedAudioTrack(resolved) == nil { resolved.audioTrack = nil }
         return resolved
+    }
+    /// The preferred choices adjusted to what this source offers: galleries save as photos, a missing format
+    /// falls back to one the source has, video takes the closest quality, and options keep only what exists.
+    public func adjusting(_ preferred: DownloadChoices) -> DownloadChoices {
+        if gallery != nil {
+            return DownloadChoices(kind: .images, quality: preferred.quality, options: preferred.options)
+        }
+        let kinds = mediaKinds
+        let kind = kinds.contains(preferred.kind) ? preferred.kind : kinds.first ?? preferred.kind
+        let quality = kind == .video ? resolvingQuality(preferred.quality) : preferred.quality
+        return DownloadChoices(
+            kind: kind, quality: quality, options: resolving(preferred.options, kind: kind, quality: quality))
     }
     public func optionsForDownload(_ options: DownloadOptions, kind: MediaKind, quality: Quality) -> DownloadOptions {
         var resolved = resolving(options, kind: kind, quality: quality)

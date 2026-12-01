@@ -25,6 +25,15 @@ import Testing
         #expect(LinkInput.parse("https://youtu.be/a and https://youtu.be/b") == nil)
     }
 
+    @Test func findsEveryLinkInSharedText() {
+        let text = "Watch https://vimeo.com/1, then (https://youtu.be/dQw4w9WgXcQ). Again: https://vimeo.com/1"
+        #expect(
+            LinkInput.links(in: text).map(\.absoluteString) == ["https://vimeo.com/1", "https://youtu.be/dQw4w9WgXcQ"])
+        #expect(LinkInput.links(in: "vimeo.com/2").map(\.absoluteString) == ["https://vimeo.com/2"])
+        #expect(LinkInput.links(in: "no links here").isEmpty)
+        #expect(LinkInput.links(in: "https://user:pw@example.com/a and more").isEmpty)
+    }
+
     @Test func buildsSafeFilenames() {
         #expect(LinkInput.filename(title: "a/b:c?", extension: "mp4") == "a_b_c_.mp4")
         #expect(LinkInput.filename(title: "  ...  ", extension: "mp4") == "Download.mp4")
@@ -52,6 +61,18 @@ import Testing
     ])
     func rejectsOtherLinks(_ link: String) throws {
         #expect(YouTubeLink.videoID(try #require(URL(string: link))) == nil)
+    }
+
+    @Test func namesPlaylistsAndChannels() throws {
+        func message(_ link: String) throws -> String? {
+            YouTubeLink.collectionMessage(try #require(URL(string: link)))
+        }
+        #expect(try message("https://www.youtube.com/playlist?list=PL123")?.contains("playlist") == true)
+        #expect(try message("https://music.youtube.com/watch?list=PL123")?.contains("playlist") == true)
+        #expect(try message("https://m.youtube.com/@creator/videos")?.contains("channel") == true)
+        #expect(try message("https://www.youtube.com/channel/UC123")?.contains("channel") == true)
+        #expect(try message("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123") == nil)
+        #expect(try message("https://vimeo.com/channels/staffpicks") == nil)
     }
 }
 

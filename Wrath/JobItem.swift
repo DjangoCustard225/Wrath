@@ -17,6 +17,8 @@ import WrathCore
     var backgroundNotice: String?
     /// The library's own copy of the source thumbnail, once saved.
     var localArtwork: URL?
+    /// Started on its own from Up Next, rather than when the user added it.
+    var startedFromUpNext = false
     @ObservationIgnored var processingAttempt: UUID?
     nonisolated let id: UUID
     /// `progress` limited to 0...1 for progress bars and percentages.

@@ -107,6 +107,22 @@ public struct DownloadOptions: Codable, Equatable, Sendable {
     }
 }
 public enum YouTubeLink {
+    /// Why a YouTube link can't be saved as one video, or nil. Playlists and channels fail only after
+    /// Wrath opens and checks them, so the share sheet says so first.
+    public static func collectionMessage(_ url: URL) -> String? {
+        let host = url.host?.lowercased() ?? ""
+        guard videoID(url) == nil, host == "youtube.com" || host.hasSuffix(".youtube.com") else { return nil }
+        let parts = url.pathComponents.filter { $0 != "/" }
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        if parts.first == "playlist" || (parts == ["watch"] && query.contains { $0.name == "list" }) {
+            return "This is a YouTube playlist. Share one of its videos instead."
+        }
+        if let first = parts.first, first.hasPrefix("@") || ["channel", "c", "user"].contains(first) {
+            return "This is a YouTube channel. Share one of its videos instead."
+        }
+        return nil
+    }
+
     public static func videoID(_ url: URL) -> String? {
         let host = url.host?.lowercased() ?? ""
         let parts = url.pathComponents.filter { $0 != "/" }

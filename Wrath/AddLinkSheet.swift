@@ -3,24 +3,28 @@ import WrathCore
 
 // Layout adapted from Quby’s AddTorrentView.
 // Copyright (c) 2026 Ammar Haseeb. MIT license: Resources/Licenses/Quby.txt.
-/// Takes a link, checks what it offers, then collects download options on a second page.
+/// Takes a link, checks what it offers, then collects download options on a second page. A link that
+/// arrives complete, from the share sheet or Shortcuts, opens straight on the options page.
 ///
 /// The format choices start from the saved ones, then adjust to what the link offers. Adjusting never
 /// changes the saved choices, so one link's limits (a 480p video, an audio-only source) don't carry over
-/// to the next link. Choices the user picks here are saved, as before.
+/// to the next link. Choices the user picks here are saved, except the audio track, which belongs to this link.
 struct AddLinkSheet: View {
+    private enum Page: Hashable { case options }
+
     @Bindable var store: DownloadStore
     private let initialLink: String
     private let preset: SharePreset
     /// This link's format and quality from the share sheet, until the user picks others.
     @State private var linkKind: MediaKind?
     @State private var linkQuality: Quality?
+    @State private var linkAudioTrack: String?
     @State private var presetApplied = false
     @State private var editedLink: String?
     @State private var inspector = LinkInspector()
     @State private var socialAccess = SocialAccessStore.shared
     @State private var keyboardVisible = false
-    @State private var showingOptions = false
+    @State private var path: [Page]
     @State private var loginSite: SocialPlatform?
     let added: () -> Void
     @Environment(\.dismiss) private var dismiss
@@ -31,6 +35,8 @@ struct AddLinkSheet: View {
         initialLink = link
         self.preset = preset
         self.added = added
+        // A complete link starts on its options; the link page stays one step back for editing.
+        _path = State(initialValue: link.isEmpty ? [] : [.options])
     }
 
     private var link: String {
@@ -39,6 +45,8 @@ struct AddLinkSheet: View {
     }
 
     private var validURL: URL? { LinkInput.parse(link) }
+    /// The link arrived complete rather than being typed, so it can be checked without waiting.
+    private var linkIsComplete: Bool { editedLink == nil && !initialLink.isEmpty }
     private var socialSite: SocialPlatform? {
         validURL.flatMap(SocialPlatform.forURL).flatMap { $0.supportsCookies ? $0 : nil }
     }
@@ -47,23 +55,16 @@ struct AddLinkSheet: View {
 
     // MARK: - This link's choices
 
-    private var kind: MediaKind {
-        let preferred = linkKind ?? store.kind
-        guard let availability, let first = availability.mediaKinds.first else { return preferred }
-        return availability.mediaKinds.contains(preferred) ? preferred : first
-    }
-    private var quality: Quality {
-        let preferred = linkQuality ?? store.quality
-        guard let availability, kind == .video else { return preferred }
-        return availability.resolvingQuality(preferred)
-    }
-    private var options: DownloadOptions {
-        guard let availability, availability.gallery == nil else { return store.options }
-        return availability.resolving(store.options, kind: kind, quality: quality)
+    private var choices: DownloadChoices {
+        var options = store.options
+        options.audioTrack = linkAudioTrack
+        let preferred = DownloadChoices(
+            kind: linkKind ?? store.kind, quality: linkQuality ?? store.quality, options: options)
+        return availability?.adjusting(preferred) ?? preferred
     }
     private var kindChoice: Binding<MediaKind> {
         Binding(
-            get: { kind },
+            get: { choices.kind },
             set: {
                 linkKind = nil
                 store.kind = $0
@@ -71,27 +72,33 @@ struct AddLinkSheet: View {
     }
     private var qualityChoice: Binding<Quality> {
         Binding(
-            get: { quality },
+            get: { choices.quality },
             set: {
                 linkQuality = nil
                 store.quality = $0
             })
     }
     private var optionsChoice: Binding<DownloadOptions> {
-        Binding(get: { options }, set: { store.options = store.options.merging(changesFrom: options, to: $0) })
+        Binding(
+            get: { choices.options },
+            set: { edited in
+                let previous = choices.options
+                linkAudioTrack = edited.audioTrack
+                store.options = store.options.merging(changesFrom: previous, to: edited).asDefaults
+            })
     }
 
     private var invalidOptions: Bool {
-        guard let availability else { return false }
-        if availability.gallery != nil { return false }
-        return !availability.supports(kind: kind, quality: quality, options: options)
-            || (isYouTube && options.sponsorMode != .off && options.sponsorCategories.isEmpty)
+        guard let availability, availability.gallery == nil else { return false }
+        let current = choices
+        return !availability.supports(kind: current.kind, quality: current.quality, options: current.options)
+            || (isYouTube && current.options.sponsorMode != .off && current.options.sponsorCategories.isEmpty)
     }
     private var sourceReady: Bool { validURL != nil && availability?.mediaKinds.isEmpty == false }
     private var canDownload: Bool { sourceReady && !invalidOptions && store.canAddDownload }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             AddLinkPage {
                 LinkSourceCard(
                     link: Binding(get: { link }, set: { link = $0 }), url: validURL, checked: sourceReady,
@@ -121,20 +128,16 @@ struct AddLinkSheet: View {
             .wrathHideBottomEdge(focused || keyboardVisible)
             .navigationTitle("Add a link").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
-            .navigationDestination(isPresented: $showingOptions) { downloadPage }
+            .navigationDestination(for: Page.self) { _ in downloadPage }
         }
         // The sheet owns inspection so navigation never cancels or restarts it.
         .task(id: LinkInspectionRequest(url: validURL, revision: inspector.revision, accessRevision: accessRevision)) {
             applyPreset()
             // Track IDs belong to one source, so each link starts from the best track.
-            if store.options.audioTrack != nil { store.options.audioTrack = nil }
-            await inspector.inspect(validURL, context: accessRevision)
+            linkAudioTrack = nil
+            await inspector.inspect(validURL, context: accessRevision, immediately: linkIsComplete)
             guard !Task.isCancelled else { return }
-            if startsImmediately {
-                add()
-            } else {
-                continueToOptions()
-            }
+            continueToOptions()
         }
         .sensoryFeedback(.success, trigger: sourceReady) { _, ready in ready }
         .sheet(item: $loginSite) { site in
@@ -148,7 +151,7 @@ struct AddLinkSheet: View {
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
             keyboardVisible = false
         }
-        .onChange(of: validURL) { _, _ in showingOptions = false }
+        .onChange(of: validURL) { _, _ in path = [] }
     }
 
     /// Saved sign-ins change what a social link can return, so they are part of the inspection key.
@@ -157,7 +160,8 @@ struct AddLinkSheet: View {
     private var downloadPage: some View {
         AddLinkPage {
             if let availability, !availability.mediaKinds.isEmpty {
-                SourcePreview(availability: availability, kind: availability.gallery == nil ? kind : .images)
+                let current = choices
+                SourcePreview(availability: availability, kind: current.kind)
                     .modifier(MediaCardStyle(padding: 12))
                 if let gallery = availability.gallery {
                     GalleryCard(gallery: gallery)
@@ -166,17 +170,30 @@ struct AddLinkSheet: View {
                         availability: availability, kind: kindChoice, quality: qualityChoice, options: optionsChoice)
                     DetailCardSection(title: "Options") {
                         SourceOptions(
-                            availability: availability, kind: kind, quality: quality,
+                            availability: availability, kind: current.kind, quality: current.quality,
                             isYouTube: isYouTube, options: optionsChoice, cardLayout: true
                         )
                         .font(.subheadline).modifier(MediaCardStyle(padding: 16))
                     }
                 }
+            } else {
+                // A shared link opens here while it is checked; the back button edits it.
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(validURL?.host() ?? "Link").font(.headline)
+                    SourceInspectionStatus(inspector: inspector, url: validURL)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .modifier(MediaCardStyle(padding: 20))
             }
         }
         .wrathBottomBar {
-            BottomBarActionButton(
-                title: "Download", systemImage: "arrow.down.circle", enabled: canDownload, action: add)
+            if store.isDownloadOccupied {
+                BottomBarActionButton(
+                    title: "Add to Up Next", systemImage: "text.badge.plus", enabled: canDownload, action: add)
+            } else {
+                BottomBarActionButton(
+                    title: "Download", systemImage: "arrow.down.circle", enabled: canDownload, action: add)
+            }
         }
         .wrathHideBottomEdge(focused || keyboardVisible)
         .navigationTitle("Download options").navigationBarTitleDisplayMode(.inline)
@@ -191,15 +208,10 @@ struct AddLinkSheet: View {
         linkQuality = preset.quality
     }
 
-    /// "Download Now" from the share sheet skips the options page when the link and choices are valid.
-    private var startsImmediately: Bool {
-        preset.startNow && validURL?.absoluteString == initialLink && editedLink == nil && canDownload
-    }
-
     private func continueToOptions() {
         guard sourceReady else { return }
         focused = false
-        showingOptions = true
+        if path.isEmpty { path = [.options] }
     }
 
     private var clearLinkButton: some View {
@@ -215,9 +227,12 @@ struct AddLinkSheet: View {
 
     private func add() {
         guard canDownload, let url = validURL else { return }
-        guard store.add(url, availability: availability, kind: kind, quality: quality, options: options) else {
-            return
-        }
+        let current = choices
+        guard
+            store.add(
+                url, availability: availability, kind: current.kind, quality: current.quality,
+                options: current.options)
+        else { return }
         added()
         dismiss()
     }

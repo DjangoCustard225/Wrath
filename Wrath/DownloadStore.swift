@@ -85,11 +85,12 @@ import WrathCore
     @ObservationIgnored private var storageRefreshPending = false
     @ObservationIgnored private var artworkQueue: [JobItem] = []
     @ObservationIgnored private var artworkTask: Task<Void, Never>?
-    static let busyMessage = "A download is already in progress. Wait for it to finish before adding another link."
     var library: [JobItem] { items.filter { $0.job.state == .completed } }
     /// The one download that is resolving, downloading or processing, if any.
     var activeItem: JobItem? { items.first { $0.job.state.isActive } }
-    var canAddDownload: Bool { !isDownloadOccupied && !clearingCache }
+    /// Links waiting for the current download, in the order they were added. Downloads run one at a time.
+    var upNext: [JobItem] { items.filter { $0.job.state == .queued } }
+    var canAddDownload: Bool { !clearingCache }
 
     init() {
         kind = MediaKind(rawValue: UserDefaults.standard.string(forKey: PreferenceKey.mediaKind) ?? "video") ?? .video
@@ -121,8 +122,9 @@ import WrathCore
         try fm.createDirectory(at: AppDirectories.documents, withIntermediateDirectories: true)
         if fm.fileExists(atPath: AppDirectories.history.path) {
             let jobs = try JSONDecoder().decode([DownloadJob].self, from: Data(contentsOf: AppDirectories.history))
-            // Discard legacy pending/failed records and missing saved files.
+            // Keep saved files that still exist and links waiting in Up Next; discard interrupted downloads.
             items = jobs.filter { job in
+                if job.state == .queued { return true }
                 guard job.state == .completed else { return false }
                 guard job.filename != nil else { return true }
                 return AppDirectories.saved(job.filename).map { fm.fileExists(atPath: $0.path) } ?? false
@@ -132,37 +134,68 @@ import WrathCore
         if fm.fileExists(atPath: AppDirectories.working.path) { try fm.removeItem(at: AppDirectories.working) }
         try fm.createDirectory(at: AppDirectories.working, withIntermediateDirectories: true)
     }
-    /// Starts downloading `url` with this link's choices, which default to the saved ones.
+    /// Downloads `url` with this link's choices, which default to the saved ones, or adds it to Up Next while
+    /// another download runs. Without `availability`, the download checks the link first: that is how the share
+    /// sheet's Download Now starts at once and keeps going if you leave Wrath.
     @discardableResult func add(
         _ url: URL, availability: CodecAvailability? = nil, kind: MediaKind? = nil, quality: Quality? = nil,
         options: DownloadOptions? = nil
     ) -> Bool {
-        let kind = kind ?? self.kind
-        let quality = quality ?? self.quality
-        let options = options ?? self.options
         guard canAddDownload else {
-            if clearingCache {
-                message = "Wrath is clearing its cache. Try adding the link again shortly."
-            } else {
-                message = Self.busyMessage
-            }
+            message = "Wrath is clearing its cache. Try adding the link again shortly."
             return false
         }
         failedSocialLink = nil
-        let captured = (availability?.optionsForDownload(options, kind: kind, quality: quality) ?? options).forSource(
-            url)
         var job = DownloadJob(
-            url: url, kind: availability?.gallery != nil ? .images : kind, quality: quality, options: captured)
-        job.codecAvailability = availability
-        job.state = .resolving
+            url: url, kind: kind ?? self.kind, quality: quality ?? self.quality,
+            options: (options ?? self.options).forSource(url))
+        if let availability { Self.configure(&job, with: availability) }
+        // Links already waiting go first, so a new one joins the end of Up Next.
+        let waits = isDownloadOccupied || !upNext.isEmpty
+        job.state = waits ? .queued : .resolving
         let item = JobItem(job)
         items.append(item)
-        isDownloadOccupied = true
         save()
         Haptics.started()
         DownloadNotifier.requestPermissionIfNeeded()
-        start(item)
+        if waits {
+            toast = "Added to Up Next"
+            startNextIfReady()
+        } else {
+            isDownloadOccupied = true
+            start(item)
+        }
         return true
+    }
+
+    /// Adjusts a download's choices to what its link offers, as the add-link screen does.
+    private static func configure(_ job: inout DownloadJob, with availability: CodecAvailability) {
+        let choices = availability.adjusting(
+            DownloadChoices(kind: job.kind, quality: job.quality, options: job.effectiveOptions))
+        job.kind = choices.kind
+        job.quality = choices.quality
+        job.options = availability.optionsForDownload(choices.options, kind: choices.kind, quality: choices.quality)
+            .forSource(job.sourceURL)
+        job.codecAvailability = availability
+    }
+
+    /// Starts the first link in Up Next once nothing is running. Waits while Wrath is in the background, where
+    /// iOS may not allow a new download to finish; opening Wrath starts it.
+    func startNextIfReady() {
+        guard !isDownloadOccupied, !clearingCache, UIApplication.shared.applicationState != .background,
+            let next = upNext.first
+        else { return }
+        next.job.state = .resolving
+        next.startedFromUpNext = true
+        isDownloadOccupied = true
+        save()
+        start(next)
+    }
+
+    func removeFromUpNext(_ item: JobItem) {
+        guard item.job.state == .queued else { return }
+        items.removeAll { $0 === item }
+        save()
     }
     func toggleDownloadPause(_ item: JobItem) {
         guard item.job.state == .downloading else { return }
@@ -173,6 +206,7 @@ import WrathCore
         token?.setPaused(item.isPaused)
     }
     func cancel(_ item: JobItem) {
+        if item.job.state == .queued { return removeFromUpNext(item) }
         guard item.job.state.isActive else { return }
         token?.cancel()
         runner?.cancel()
@@ -236,12 +270,14 @@ import WrathCore
     func clearCaches() async {
         guard !clearingCache else { return }
         clearingCache = true
-        defer { clearingCache = false }
         await ThumbnailCache.shared.clear()
         do { try await MediaEngine.shared.clearExtractorCache(in: AppDirectories.support) } catch {
             message = "Could not clear the extractor cache: \(error.localizedDescription)"
         }
         await refreshStorage()
+        clearingCache = false
+        // A download that finished meanwhile couldn't start the next one.
+        startNextIfReady()
     }
     func loadFileDetails(_ item: JobItem) async {
         guard item.job.kind != .images, item.job.state == .completed, item.job.savedMediaInfo == nil,
@@ -303,10 +339,14 @@ import WrathCore
             item.backgroundNotice = notice
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             item.job.state = .resolving
-            item.preparationLabel = "Finding media"
+            item.preparationLabel = item.job.codecAvailability == nil ? "Checking link" : "Finding media"
             save()
             let ticker = startProgressTicker(for: item, background: background)
             defer { ticker.cancel() }
+            if item.job.codecAvailability == nil {
+                try await checkLink(item, token: token)
+                item.preparationLabel = "Finding media"
+            }
             let plan = try await MediaEngine.shared.download(
                 job: item.job, cache: AppDirectories.extractorCache, directory: directory, token: token
             ) { [weak self, weak item] event in
@@ -328,6 +368,18 @@ import WrathCore
             recordFailure(error, for: item)
         }
         await finishRun(item, directory: directory, background: background)
+    }
+
+    /// Reads what a link added without the add-link screen offers, then adjusts its choices to match.
+    private func checkLink(_ item: JobItem, token: OperationToken) async throws {
+        let availability = try await MediaEngine.shared.inspect(
+            url: item.job.sourceURL, cache: AppDirectories.extractorCache, token: token)
+        try Task.checkCancellation()
+        guard !availability.mediaKinds.isEmpty else {
+            throw EngineFailure(message: "No compatible formats were found for this link.")
+        }
+        Self.configure(&item.job, with: availability)
+        save()
     }
 
     /// iOS expired the background task, or the user stopped it from the system progress UI.
@@ -582,5 +634,6 @@ import WrathCore
         isDownloadOccupied = false
         backgroundSession = nil
         background.finish(success: item.job.state == .completed)
+        startNextIfReady()
     }
 }

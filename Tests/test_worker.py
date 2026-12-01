@@ -131,6 +131,14 @@ class CookieTests(unittest.TestCase):
 
 
 class GalleryTests(unittest.TestCase):
+    def test_accepts_the_short_links_apps_share(self):
+        for url in ('https://www.reddit.com/r/pics/s/abc456GHIJ', 'https://pin.it/AbCdEf123',
+                    'https://vm.tiktok.com/ZMabc123/', 'https://www.tiktok.com/t/ZTabc123/', 'https://flic.kr/p/2abcDE'):
+            self.assertIsNotNone(gallery.gallery_extractor(url), url)
+        # Profiles and feeds stay out, whatever the link looks like.
+        for url in ('https://www.reddit.com/r/pics/', 'https://www.tiktok.com/@someone'):
+            self.assertIsNone(gallery.gallery_extractor(url), url)
+
     def test_names_images_by_their_contents(self):
         self.assertEqual(gallery.image_extension(b'\xff\xd8\xff\xe0'), 'jpg')
         self.assertEqual(gallery.image_extension(b'RIFF1234WEBPVP8 '), 'webp')

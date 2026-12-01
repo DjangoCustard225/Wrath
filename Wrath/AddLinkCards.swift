@@ -96,13 +96,6 @@ private struct SocialAccessRow: View {
     private var connected: Bool { access.cookieCounts[site, default: 0] > 0 }
 
     var body: some View {
-        if site == .reddit {
-            Text(
-                "Copy the full Reddit post URL from your browser’s address bar, not the Reddit app. Use a link containing /comments/."
-            )
-            .font(.caption).foregroundStyle(.secondary)
-            .accessibilityIdentifier("reddit-browser-link-note")
-        }
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text(site.name + " access").font(.subheadline.weight(.medium))

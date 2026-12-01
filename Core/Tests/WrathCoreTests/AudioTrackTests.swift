@@ -65,6 +65,19 @@ import Testing
         #expect(saved.merging(changesFrom: adjusted, to: edited).videoCodec == .h264)
     }
 
+    @Test func adjustsChoicesToTheSource() {
+        var options = DownloadOptions()
+        options.audioTrack = "999"
+        let audioOnly = CodecAvailability(
+            choices: [CodecChoice(kind: .audio, quality: .best, videoCodec: .automatic, audioCodec: .automatic)])
+        let adjusted = audioOnly.adjusting(DownloadChoices(kind: .video, quality: .fullHD, options: options))
+        #expect(adjusted.kind == .audio)
+        #expect(adjusted.quality == .fullHD)
+        #expect(adjusted.options.audioTrack == nil)
+        let gallery = CodecAvailability(choices: [], gallery: GalleryInfo(count: 3))
+        #expect(gallery.adjusting(DownloadChoices(kind: .audio, quality: .best, options: options)).kind == .images)
+    }
+
     @Test func estimatesWithTheChosenTrack() {
         var options = DownloadOptions()
         #expect(availability.estimatedSize(kind: .audio, quality: .best, options: options) == 3000)

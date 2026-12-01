@@ -13,10 +13,14 @@ from .urls import domain_matches
 
 GALLERY_EXTENSIONS = frozenset(('jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'heic'))
 GALLERY_DOMAINS = ('reddit.com', 'redd.it', 'imgur.com', 'instagram.com', 'twitter.com', 'x.com', 'pixiv.net',
-                   'flickr.com', 'deviantart.com', 'tumblr.com', 'bsky.app', 'pinterest.com', 'tiktok.com')
+                   'flickr.com', 'flic.kr', 'deviantart.com', 'tumblr.com', 'bsky.app', 'pinterest.com', 'pin.it',
+                   'tiktok.com')
 ALLOWED_EXTRACTORS = ('PostExtractor', 'ImageExtractor', 'GalleryExtractor', 'AlbumExtractor',
                       'SubmissionExtractor', 'TweetExtractor', 'StatusExtractor', 'WorkExtractor',
                       'DeviationExtractor', 'PinExtractor', 'PhotoExtractor')
+# The short links apps share (reddit.com/r/…/s/…, pin.it, vm.tiktok.com). Each resolves one redirect, and the
+# post it leads to must pass the same checks as any other link.
+SHARE_LINK_EXTRACTORS = ('RedditRedirectExtractor', 'PinterestPinitExtractor', 'TiktokVmpostExtractor')
 GALLERY_LIMIT = 200
 GALLERY_IMAGE_LIMIT = 100 * 1024 * 1024
 GALLERY_TOTAL_LIMIT = 2 * 1024 * 1024 * 1024
@@ -46,7 +50,8 @@ def gallery_extractor(url):
     if not instance or instance.subcategory == 'reel':
         return None
     name = instance.__class__.__name__
-    return instance if name.endswith(ALLOWED_EXTRACTORS) or name == 'DirectlinkExtractor' else None
+    allowed = name.endswith(ALLOWED_EXTRACTORS) or name in SHARE_LINK_EXTRACTORS or name == 'DirectlinkExtractor'
+    return instance if allowed else None
 
 
 def close_gallery(catalog):

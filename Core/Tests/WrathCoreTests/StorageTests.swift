@@ -160,6 +160,14 @@ import Testing
         #expect(!inspector.loading)
     }
 
+    @Test func skipsTheTypingPauseForCompleteLinks() async {
+        let inspector = LinkInspector(debounce: .seconds(5)) { _ in CodecAvailability(choices: []) }
+        let started = ContinuousClock.now
+        await inspector.inspect(url, immediately: true)
+        #expect(inspector.availability != nil)
+        #expect(ContinuousClock.now - started < .seconds(1))
+    }
+
     @Test func timesOutSlowInspections() async {
         let inspector = LinkInspector(debounce: .zero, timeout: .milliseconds(30)) { _ in
             try await Task.sleep(for: .seconds(5))

@@ -16,6 +16,20 @@ import Testing
         #expect(!presentation.isDismissing)
     }
 
+    @Test func downloadsFromUpNextDoNotInterrupt() {
+        let first = UUID()
+        var presentation = AppSheetPresentation()
+        presentation.downloadChanged(first)
+        presentation.downloadChanged(UUID(), presenting: false)
+        // The first download's progress closes rather than showing another download's details.
+        #expect(presentation.sheet == nil)
+        presentation.didDismiss()
+        #expect(presentation.sheet == nil)
+        presentation.present(.addLink)
+        presentation.downloadChanged(UUID(), presenting: false)
+        #expect(presentation.sheet == .addLink)
+    }
+
     @Test func followsTheActiveDownload() {
         let id = UUID()
         var presentation = AppSheetPresentation()

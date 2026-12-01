@@ -6,7 +6,7 @@ public struct SharePreset: Equatable, Hashable, Sendable {
     /// Video or audio; galleries are detected after the link is checked.
     public var kind: MediaKind?
     public var quality: Quality?
-    /// Start downloading once the link is checked, instead of showing the options page.
+    /// Start downloading straight away, checking the link as part of the download, instead of showing options.
     public var startNow: Bool
 
     public init(kind: MediaKind? = nil, quality: Quality? = nil, startNow: Bool = false) {

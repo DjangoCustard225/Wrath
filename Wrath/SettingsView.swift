@@ -250,7 +250,11 @@ private struct DownloadHelpView: View {
                 Text("Choose quality, audio, and other options after checking a link. Choices match what it offers.")
             }
             Section("Downloads") {
-                Text("One active download at a time.")
+                Text("One download runs at a time. Links you add meanwhile wait in Up Next and start on their own.")
+                Text("If Wrath is in the background when one finishes, the next starts when you open Wrath.")
+            }
+            Section("Share sheet") {
+                Text("Share a link to Wrath from any app. Download Now starts at once; More Options opens Wrath.")
             }
             Section("Photo galleries") {
                 Text("Paste a post, album, or image link. Up to 200 images; profiles and feeds aren't supported.")

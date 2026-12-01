@@ -31,7 +31,8 @@ import Observation
         self.load = load
     }
 
-    public func inspect(_ url: URL?, context: UUID? = nil) async {
+    /// Checks `url`, after a short pause unless `immediately`: typing pauses, but a shared link is already complete.
+    public func inspect(_ url: URL?, context: UUID? = nil, immediately: Bool = false) async {
         let key = Request(url: url, revision: revision, context: context)
         // A result/error must survive view reappearance. Only a new URL or an
         // explicit Retry may clear it and start another extraction.
@@ -55,9 +56,9 @@ import Observation
         }
 
         let load = load
-        let debounce = debounce
+        let debounce = immediately ? Duration.zero : debounce
         let work = Task {
-            try await Task.sleep(for: debounce)
+            if debounce > .zero { try await Task.sleep(for: debounce) }
             try Task.checkCancellation()
             return try await load(url)
         }

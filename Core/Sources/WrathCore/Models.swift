@@ -160,8 +160,7 @@ public enum LinkInput {
             guard matches.count == 1, let match = matches.first,
                 let swiftRange = Range(match.range, in: value)
             else { return nil }
-            candidate = String(value[swiftRange]).trimmingCharacters(
-                in: CharacterSet(charactersIn: ".,;!)]}”’"))
+            candidate = String(value[swiftRange]).trimmingCharacters(in: trailingPunctuation)
             guard let sharedURL = URL(string: candidate),
                 SocialPlatform.forURL(sharedURL) != nil
                     || ["youtube.com", "youtu.be", "youtube-nocookie.com"].contains(where: {
@@ -170,6 +169,31 @@ public enum LinkInput {
                     })
             else { return nil }
         }
+        return webURL(candidate)
+    }
+
+    /// Every web link in text shared to Wrath, in order and without repeats. Unlike `parse`, which guards
+    /// pasting against stray links in a message, this accepts links to any site: sharing is a deliberate choice.
+    public static func links(in text: String, limit: Int = 20) -> [URL] {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !value.contains(where: \.isWhitespace) { return parse(value).map { [$0] } ?? [] }
+        var seen = Set<String>()
+        var result: [URL] = []
+        for match in sharedLink.matches(in: value, range: NSRange(value.startIndex..<value.endIndex, in: value)) {
+            guard result.count < limit, let range = Range(match.range, in: value),
+                let url = webURL(String(value[range]).trimmingCharacters(in: trailingPunctuation)),
+                seen.insert(url.absoluteString).inserted
+            else { continue }
+            result.append(url)
+        }
+        return result
+    }
+
+    /// Punctuation that ends a sentence around a link rather than belonging to it.
+    private static let trailingPunctuation = CharacterSet(charactersIn: ".,;!)]}”’")
+
+    /// An http(s) link with a host and no embedded credentials, assuming https when the scheme is missing.
+    private static func webURL(_ candidate: String) -> URL? {
         let normalized = candidate.contains("://") ? candidate : "https://" + candidate
         guard let url = URL(string: normalized), ["https", "http"].contains(url.scheme?.lowercased() ?? ""),
             let host = url.host, !host.isEmpty, url.user == nil, url.password == nil

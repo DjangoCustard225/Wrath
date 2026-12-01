@@ -41,12 +41,6 @@ private struct SocialSiteSettingsView: View {
 
     var body: some View {
         Form {
-            if site == .reddit {
-                Section("Reddit links") {
-                    Text("Open the post in a browser and copy its full /comments/ URL. Reddit app links may fail.")
-                        .accessibilityIdentifier("reddit-browser-link-note")
-                }
-            }
             Section {
                 LabeledContent(
                     "Saved cookies",
