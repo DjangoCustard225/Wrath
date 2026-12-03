@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="AppIcon.png" width="112" alt="Wrath app icon">
+  <img src="docs/app-icon.png" width="112" alt="Wrath app icon">
 </p>
 
 <h1 align="center">Wrath</h1>
@@ -11,8 +11,8 @@ Download the unsigned IPA from [the latest release](https://github.com/DjangoCus
 ## Screenshots
 
 <picture>
-  <source media="(max-width: 600px)" srcset="docs/screenshots/readme-mobile.png">
-  <img src="docs/screenshots/readme-desktop.png" width="1050" alt="Wrath’s Downloads, media preview, options, download progress, and Library screens">
+  <source media="(max-width: 600px)" srcset="docs/screenshots/wrath-phone.png">
+  <img src="docs/screenshots/wrath-wide.png" width="100%" alt="Wrath's Downloads, download options, download progress and Settings screens">
 </picture>
 
 ## About
