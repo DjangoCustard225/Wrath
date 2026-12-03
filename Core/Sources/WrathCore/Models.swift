@@ -86,7 +86,6 @@ public struct MediaPlan: Codable, Sendable {
     public let duration: Double?
     public let thumbnail: URL?
     public let tracks: [MediaTrack]
-    public let fileExtension: String
     public let quality: String
     public let sponsorSegments: [SponsorSegment]?
     public let subtitle: MediaSubtitle?

@@ -312,7 +312,7 @@ def download_gallery(data, context):
     if catalog is None:
         raise ValueError('No supported images were found. Check the post link again.')
     plan = dict(title=catalog['title'], author=catalog['author'], source=data['url'],
-                thumbnail=catalog['files'][0]['url'], tracks=[], fileExtension='gallery',
+                thumbnail=catalog['files'][0]['url'], tracks=[],
                 quality='Original images', galleryFiles=[], warnings=[])
     if catalog['skippedVideos']:
         plan['warnings'].append('Saved images only; video or unsupported linked attachments were not included.')

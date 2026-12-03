@@ -81,19 +81,6 @@ def track_role(fmt):
     return 'audio' if fmt.get('vcodec') == 'none' else 'video'
 
 
-def _file_extension(kind, formats, info):
-    audio_codec = next((f.get('acodec', '') for f in formats if f.get('acodec') not in (None, 'none')), '')
-    video_codec = next((f.get('vcodec', '') for f in formats if f.get('vcodec') not in (None, 'none')), '')
-    apple_audio = audio_codec.startswith(('mp4a', 'aac', 'alac'))
-    if kind == 'audio':
-        if apple_audio:
-            return 'm4a'
-        return 'opus' if 'opus' in audio_codec else ('mp3' if 'mp3' in audio_codec else 'ogg')
-    compatible_video = (video_codec.startswith(('avc', 'h264', 'hev', 'hvc', 'hevc', 'av01'))
-                        or (not video_codec and info.get('ext') == 'mp4'))
-    return 'mp4' if compatible_video and (not audio_codec or apple_audio) else 'mkv'
-
-
 def _plan_track(fmt, info):
     url = fmt.get('url', '')
     if urllib.parse.urlparse(url).scheme not in ('https', 'http'):
@@ -117,7 +104,7 @@ def make_plan(info, kind):
     return dict(title=info.get('title') or info.get('id') or 'Download',
                 author=info.get('uploader') or info.get('channel') or '',
                 source=info.get('extractor_key') or 'Web', duration=info.get('duration'),
-                thumbnail=thumbnail_url(info), tracks=tracks, fileExtension=_file_extension(kind, formats, info),
+                thumbnail=thumbnail_url(info), tracks=tracks,
                 quality=(f'{height}p' if height else 'Video') if kind == 'video' else _audio_label(formats))
 
 
