@@ -71,6 +71,8 @@ struct WrathRoot: View {
             }
         }
         .onChange(of: activeDownloadID, initial: true) { _, id in activeDownloadChanged(id) }
+        // After the first screen is up, so launching never waits for Python.
+        .task { await Task.detached(priority: .utility) { await MediaEngine.shared.prewarm() }.value }
         // Up Next waits while Wrath is in the background, and after a relaunch.
         .onChange(of: phase, initial: true) { _, phase in
             if phase == .active { store.startNextIfReady() }

@@ -12,6 +12,10 @@ void wrath_free(void *pointer);
 typedef void (*WrathEvent)(const char *json, void *context);
 char *wrath_download(const char *root, const char *request, WrathToken *token, WrathEvent event, void *context);
 char *wrath_extract(const char *root, const char *request, WrathToken *token);
+// Starts the interpreter and loads the extraction engine ahead of the first request. Release the result with wrath_free.
+char *wrath_prewarm(const char *root);
+// Where compiled Python modules are cached. Call before the first request; later calls have no effect.
+void wrath_set_bytecode_cache(const char *path);
 const char *wrath_ffmpeg_version(void);
 typedef void (*WrathStatus)(int phase, double progress, void *context);
 // Read local media only. Result is JSON owned by the caller; release with wrath_free.

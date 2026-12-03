@@ -8,9 +8,24 @@ enum AppDirectories {
         .appendingPathComponent("Wrath", isDirectory: true)
     /// Per-download working folders, emptied on every launch.
     static let working = support.appendingPathComponent(LibraryFiles.workingFolder, isDirectory: true)
+    private static let discardedPrefix = "discarded-"
     static let extractorCache = support.appendingPathComponent(LibraryFiles.extractorCacheFolder, isDirectory: true)
     /// The library's records.
     static let history = support.appendingPathComponent("queue.json")
+
+    /// A new place to move the previous run's working folder to, until it is deleted.
+    static func discardedWorking() -> URL {
+        support.appendingPathComponent(discardedPrefix + UUID().uuidString, isDirectory: true)
+    }
+
+    /// Deletes working folders set aside by earlier launches.
+    static func removeDiscardedWorking() {
+        let files = FileManager.default
+        let names = (try? files.contentsOfDirectory(atPath: support.path)) ?? []
+        for name in names where name.hasPrefix(discardedPrefix) {
+            try? files.removeItem(at: support.appendingPathComponent(name))
+        }
+    }
 
     static func artwork(for id: UUID) -> URL { LibraryFiles.artworkURL(for: id, support: support) }
 

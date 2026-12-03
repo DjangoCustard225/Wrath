@@ -72,6 +72,7 @@ static PyObject *PyInit_wrath_native(void) { return PyModule_Create(&module); }
 static int initialized;
 static int module_registered;
 static char *startup_error;
+static char *bytecode_cache;
 
 // Startup failures happen before json (or even encodings) can be imported.
 static char *error_json(const char *message) {
@@ -135,7 +136,9 @@ static char *initialize(const char *root) {
     PyStatus status=Py_PreInitialize(&preconfig);
     if(PyStatus_Exception(status)) goto preinit_failed;
     PyConfig config; PyConfig_InitIsolatedConfig(&config);
-    config.write_bytecode=0; config.install_signal_handlers=0;
+    // Compiled modules are cached outside the read-only app bundle, so only the first run after an install
+    // compiles yt-dlp and the standard library from source.
+    config.write_bytecode=bytecode_cache ? 1 : 0; config.install_signal_handlers=0;
     config.parse_argv=0; config.site_import=0; config.configure_c_stdio=0;
     // Set the complete path configuration before Python imports encodings.
     // iOS framework builds must not discover paths from desktop build prefixes.
@@ -148,6 +151,7 @@ static char *initialize(const char *root) {
     SET_CONFIG(program_name,executable);
     SET_CONFIG(filesystem_encoding,"utf-8"); SET_CONFIG(filesystem_errors,"surrogateescape");
     SET_CONFIG(stdio_encoding,"utf-8"); SET_CONFIG(stdio_errors,"backslashreplace");
+    if(bytecode_cache) SET_CONFIG(pycache_prefix,bytecode_cache);
 #undef SET_CONFIG
     const char *paths[]={stdlib,dynamic,packages,root};
     for(size_t i=0;i<sizeof(paths)/sizeof(paths[0]);i++) {
@@ -208,6 +212,15 @@ static char *invoke_worker(const char *root,const char *request,WrathToken *toke
     current_operation=NULL;
     PyGILState_Release(gil);
     return result;
+}
+void wrath_set_bytecode_cache(const char *path) {
+    pthread_mutex_lock(&initialization_lock);
+    // Only meaningful before the interpreter starts.
+    if(!initialized && path && *path) { free(bytecode_cache); bytecode_cache=strdup(path); }
+    pthread_mutex_unlock(&initialization_lock);
+}
+char *wrath_prewarm(const char *root) {
+    return invoke_worker(root,"{}",NULL,"prewarm",NULL,NULL);
 }
 char *wrath_extract(const char *root,const char *request,WrathToken *token) {
     return invoke_worker(root,request,token,"extract",NULL,NULL);

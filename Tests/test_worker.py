@@ -15,7 +15,14 @@ native.cancelled = lambda context=None: False
 native.checkpoint = lambda context=None: False
 sys.modules.setdefault('wrath_native', native)
 
+import wrath_worker  # noqa: E402
 from wrath_worker import formats, gallery, social, sponsorblock, subtitles, urls  # noqa: E402
+
+
+class PrewarmTests(unittest.TestCase):
+    def test_prewarm_replies_with_an_empty_result_and_loads_the_engine(self):
+        self.assertEqual(wrath_worker.prewarm('{}'), '{}')
+        self.assertIn('gallery_dl.extractor', sys.modules)
 
 
 class SubtitleTests(unittest.TestCase):

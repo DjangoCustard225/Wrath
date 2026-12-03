@@ -110,6 +110,7 @@ import WrathCore
             return
         }
         // Only after a complete restore, so an unreadable record never discards saved thumbnails.
+        Task.detached(priority: .utility) { AppDirectories.removeDiscardedWorking() }
         Task {
             await files.pruneArtwork(keeping: Set(items.map(\.id)))
             keepArtwork(for: items)
@@ -131,7 +132,11 @@ import WrathCore
             }.map(JobItem.init)
             if items.count != jobs.count { save() }
         }
-        if fm.fileExists(atPath: AppDirectories.working.path) { try fm.removeItem(at: AppDirectories.working) }
+        // Leftovers from an interrupted download can be large. Setting them aside is instant; deleting them
+        // happens off the main thread, so launching never waits for it.
+        if fm.fileExists(atPath: AppDirectories.working.path) {
+            try fm.moveItem(at: AppDirectories.working, to: AppDirectories.discardedWorking())
+        }
         try fm.createDirectory(at: AppDirectories.working, withIntermediateDirectories: true)
     }
     /// Downloads `url` with this link's choices, which default to the saved ones, or adds it to Up Next while

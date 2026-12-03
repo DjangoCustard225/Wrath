@@ -42,6 +42,37 @@ struct DownloadEvent: Decodable, Sendable {
 
 final class MediaEngine: @unchecked Sendable {
     static let shared = MediaEngine()
+
+    private init() {
+        wrath_set_bytecode_cache(Self.bytecodeCache().path)
+    }
+
+    /// Python's compiled modules, kept for this install of this build. A new build or a new install location
+    /// starts clean, so nothing compiled for other files is ever used.
+    private static func bytecodeCache() -> URL {
+        let files = FileManager.default
+        let root = files.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("WrathBytecode", isDirectory: true)
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
+        let folder = root.appendingPathComponent(build, isDirectory: true)
+        let marker = folder.appendingPathComponent("bundle-path")
+        let bundlePath = Bundle.main.bundlePath
+        if (try? String(contentsOf: marker, encoding: .utf8)) != bundlePath {
+            try? files.removeItem(at: root)
+            try? files.createDirectory(at: folder, withIntermediateDirectories: true)
+            try? bundlePath.write(to: marker, atomically: true, encoding: .utf8)
+        }
+        return folder
+    }
+
+    /// Starts Python and loads the extraction engine, so the first link check doesn't wait for them. Runs after
+    /// the first screen is up, behind any check already waiting.
+    func prewarm() async {
+        _ = try? await perform {
+            guard let raw = wrath_prewarm(Bundle.main.bundlePath) else { return }
+            wrath_free(raw)
+        }
+    }
     // Inspections are serialized separately from long-running upstream downloads.
     private let condition = NSCondition()
     private var work: [() -> Void] = []

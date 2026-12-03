@@ -4,12 +4,13 @@ The native bridge (Sources/WrathBridge/Runtime.c) calls extract() and download()
 request and expects a JSON reply holding a plan, an availability, or an error message.
 """
 import copy
+import importlib
 import json
 import math
 import os
 import re
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 import certifi
@@ -32,7 +33,7 @@ from .sponsorblock import sponsor_segments
 from .subtitles import download_subtitle
 from .urls import is_youtube_url
 
-__all__ = ['extract', 'download']
+__all__ = ['extract', 'download', 'prewarm']
 
 
 class InspectionYoutubeDL(yt_dlp.YoutubeDL):
@@ -107,6 +108,15 @@ def _inspect_gallery(data):
         # existing yt-dlp path when gallery-dl cannot find its images.
         check_cancelled()
         return None
+
+
+def prewarm(_request):
+    """Loads what a first link check needs, so it finds the engine already warm. Importing this module has
+    already loaded yt-dlp; gallery-dl is the other large package."""
+    # Best effort: a real request reports real failures.
+    with suppress(Exception):
+        importlib.import_module('gallery_dl.extractor')
+    return '{}'
 
 
 def extract(request):
