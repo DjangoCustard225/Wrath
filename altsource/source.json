@@ -1,0 +1,70 @@
+{
+  "name": "Wrath",
+  "identifier": "app.wrath.source",
+  "subtitle": "Download video, audio and photos",
+  "description": "Wrath is a native media downloader for iOS, powered by yt-dlp, FFmpeg and gallery-dl.",
+  "iconURL": "https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/docs/app-icon.png",
+  "website": "https://github.com/DjangoCustard225/Wrath",
+  "tintColor": "F2994A",
+  "apps": [
+    {
+      "name": "Wrath",
+      "bundleIdentifier": "app.wrath.downloader",
+      "developerName": "DjangoCustard225",
+      "subtitle": "Download video, audio and photos",
+      "localizedDescription": "Wrath is a native media downloader for iOS, powered by yt-dlp, FFmpeg and gallery-dl.\n\n• Paste a link, choose video or audio, pick the quality and save the file.\n• Share links to Wrath from any app, or use the Download with Wrath shortcut.\n• Choose the audio track, video codec, SponsorBlock categories and more.\n• Download photo galleries, including Instagram posts.\n• Sign in to Reddit and Instagram inside the app for posts that need it.\n• Keep downloads going in the background, with notifications and a Live Activity.\n• Lock the app with a passcode or Face ID.\n\nWrath doesn't host or provide any content. Downloads come from the links you provide. Requires iOS 17 or later.",
+      "iconURL": "https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/docs/app-icon.png",
+      "tintColor": "F2994A",
+      "category": "utilities",
+      "screenshotURLs": [
+        "https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/altsource/screenshots/01-downloads.jpg",
+        "https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/altsource/screenshots/02-options.jpg",
+        "https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/altsource/screenshots/03-more-options.jpg",
+        "https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/altsource/screenshots/04-progress.jpg",
+        "https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/altsource/screenshots/05-settings.jpg"
+      ],
+      "screenshots": [
+        {
+          "imageURL": "https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/altsource/screenshots/01-downloads.jpg",
+          "width": 1179,
+          "height": 2556
+        },
+        {
+          "imageURL": "https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/altsource/screenshots/02-options.jpg",
+          "width": 1179,
+          "height": 2556
+        },
+        {
+          "imageURL": "https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/altsource/screenshots/03-more-options.jpg",
+          "width": 1179,
+          "height": 2556
+        },
+        {
+          "imageURL": "https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/altsource/screenshots/04-progress.jpg",
+          "width": 1179,
+          "height": 2556
+        },
+        {
+          "imageURL": "https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/altsource/screenshots/05-settings.jpg",
+          "width": 1179,
+          "height": 2556
+        }
+      ],
+      "version": "0.1.4",
+      "versionDate": "2026-12-03",
+      "versionDescription": "• Share sheet extension and a Download with Wrath shortcut.\n• Up Next queue for links added during a download.\n• Audio track picker.\n• Notifications and a Live Activity for download progress.\n• Save to Photos and multi-select in Library.\n• Faster launch.",
+      "downloadURL": "https://github.com/DjangoCustard225/Wrath/releases/download/v0.1.4/Wrath-0.1.4-ios17%2B.ipa",
+      "size": 25099716,
+      "minOSVersion": "17.0",
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSFaceIDUsageDescription": "Use Face ID to unlock Wrath and verify your identity when resetting your app PIN.",
+          "NSLocalNetworkUsageDescription": "Download media from links on your local network.",
+          "NSPhotoLibraryAddUsageDescription": "Save photos or videos to your photo library when you choose Save from the share sheet."
+        }
+      }
+    }
+  ],
+  "news": []
+}

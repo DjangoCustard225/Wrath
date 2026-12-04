@@ -4,9 +4,17 @@
 
 <h1 align="center">Wrath</h1>
 
+<p align="center">
+  <a href="https://intradeus.github.io/http-protocol-redirector?r=altstore://source?url=https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/altsource/source.json"><img src="docs/buttons/altstore.svg" height="54" alt="Add to AltStore"></a>
+  <a href="https://intradeus.github.io/http-protocol-redirector?r=sidestore://source?url=https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/altsource/source.json"><img src="docs/buttons/sidestore.svg" height="54" alt="Add to SideStore"></a>
+  <a href="https://intradeus.github.io/http-protocol-redirector?r=feather://source/https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/altsource/source.json"><img src="docs/buttons/feather.svg" height="54" alt="Add to Feather"></a>
+</p>
+
 Wrath is a native media downloader for iOS, powered by yt-dlp, FFmpeg and gallery-dl. Paste a link, choose your options and save the file to your device.
 
-Download the unsigned IPA from [the latest release](https://github.com/DjangoCustard225/Wrath/releases/latest) and sign it with your preferred sideloading tool. Choose `ios17+` for iOS 17 or later, or `ios26+` for the Liquid Glass interface on iOS 26 or later. Both versions use the same app ID, so installing one replaces the other.
+Add the source above to AltStore, SideStore or Feather and install Wrath from it. The source installs the `ios17+` build, which runs on iOS 17 or later.
+
+Or download an unsigned IPA from [the latest release](https://github.com/DjangoCustard225/Wrath/releases/latest) and sign it with your preferred sideloading tool. Choose `ios17+` for iOS 17 or later, or `ios26+` for the Liquid Glass interface on iOS 26 or later. Both versions use the same app ID, so installing one replaces the other.
 
 ## Screenshots
 
