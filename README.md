@@ -5,9 +5,9 @@
 <h1 align="center">Wrath</h1>
 
 <p align="center">
-  <a href="https://intradeus.github.io/http-protocol-redirector?r=altstore://source?url=https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/altsource/source.json"><img src="docs/buttons/altstore.svg" height="54" alt="Add to AltStore"></a>
-  <a href="https://intradeus.github.io/http-protocol-redirector?r=sidestore://source?url=https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/altsource/source.json"><img src="docs/buttons/sidestore.svg" height="54" alt="Add to SideStore"></a>
-  <a href="https://intradeus.github.io/http-protocol-redirector?r=feather://source/https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/altsource/source.json"><img src="docs/buttons/feather.svg" height="54" alt="Add to Feather"></a>
+  <a href="https://intradeus.github.io/http-protocol-redirector?r=altstore://source?url=https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/altsource/source.json"><img src="docs/buttons/altstore.svg" height="38" alt="Add to AltStore"></a>
+  <a href="https://intradeus.github.io/http-protocol-redirector?r=sidestore://source?url=https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/altsource/source.json"><img src="docs/buttons/sidestore.svg" height="38" alt="Add to SideStore"></a>
+  <a href="https://intradeus.github.io/http-protocol-redirector?r=feather://source/https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/altsource/source.json"><img src="docs/buttons/feather.svg" height="38" alt="Add to Feather"></a>
 </p>
 
 Wrath is a native media downloader for iOS, powered by yt-dlp, FFmpeg and gallery-dl. Paste a link, choose your options and save the file to your device.
