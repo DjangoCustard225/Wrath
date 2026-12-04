@@ -12,7 +12,7 @@
 
 Wrath is a native media downloader for iOS, powered by yt-dlp, FFmpeg and gallery-dl. Paste a link, choose your options and save the file to your device.
 
-Add the source above to AltStore, SideStore or Feather and install Wrath from it. The source installs the `ios17+` build, which runs on iOS 17 or later.
+Add the source above to AltStore, SideStore or Feather and install Wrath from it. The source installs the `ios26+` build, which needs iOS 26 or later. On iOS 17 to 25, install the `ios17+` IPA below.
 
 Or download an unsigned IPA from [the latest release](https://github.com/DjangoCustard225/Wrath/releases/latest) and sign it with your preferred sideloading tool. Choose `ios17+` for iOS 17 or later, or `ios26+` for the Liquid Glass interface on iOS 26 or later. Both versions use the same app ID, so installing one replaces the other.
 
