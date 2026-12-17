@@ -50,11 +50,11 @@
           "height": 2556
         }
       ],
-      "version": "0.1.4",
-      "versionDate": "2026-12-03",
-      "versionDescription": "• Share sheet extension and a Download with Wrath shortcut.\n• Up Next queue for links added during a download.\n• Audio track picker.\n• Notifications and a Live Activity for download progress.\n• Save to Photos and multi-select in Library.\n• Faster launch.",
-      "downloadURL": "https://github.com/DjangoCustard225/Wrath/releases/download/v0.1.4/Wrath-0.1.4-ios26%2B.ipa",
-      "size": 25079664,
+      "version": "0.1.5",
+      "versionDate": "2026-12-17",
+      "versionDescription": "• yt-dlp 2026.12.12\n• yt-dlp-ejs 0.9.0\n• gallery-dl 1.32.22\n• FFmpeg 9.1\n• Python 3.13 runtime b19\n• urllib3 2.8.1, idna 3.22, charset-normalizer 3.5.3",
+      "downloadURL": "https://github.com/DjangoCustard225/Wrath/releases/download/v0.1.5/Wrath-0.1.5-ios26%2B.ipa",
+      "size": 25276288,
       "minOSVersion": "26.0",
       "appPermissions": {
         "entitlements": [],
