@@ -11,10 +11,10 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
 CACHE = Path(os.environ.get('WRATH_DEPENDENCY_CACHE', '/tmp/wrath-dependencies'))
-PYTHON_URL = 'https://github.com/beeware/Python-Apple-support/releases/download/3.13-b18/Python-3.13-iOS-support.b18.tar.gz'
-PYTHON_SHA = 'd06acf2a9c7964a8689566353a0e707402eff822037de5e29ba0e16040f7047d'
-FFMPEG_URL = 'https://codeload.github.com/superuser404notfound/FFmpegBuild/tar.gz/refs/tags/3.19.0'
-FFMPEG_SHA = '87d15f2b9cb932e4f13aa5789007ff28e93c9680fefcd006814e3b36ccf213b7'
+PYTHON_URL = 'https://github.com/beeware/Python-Apple-support/releases/download/3.13-b19/Python-3.13-iOS-support.b19.tar.gz'
+PYTHON_SHA = 'f1d27dc103e12726381d23e564dca490ebd5ded1ef3d207dce8cdd2deff1dbb7'
+FFMPEG_URL = 'https://codeload.github.com/superuser404notfound/FFmpegBuild/tar.gz/refs/tags/4.1.4'
+FFMPEG_SHA = 'fb8b5b241568eba9b62199b476860911b2f22e2054d0e18790b9d62c06139871'
 
 
 def download(url, sha, filename):
