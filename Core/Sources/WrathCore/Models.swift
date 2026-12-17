@@ -33,8 +33,6 @@ public struct Quality: RawRepresentable, Codable, Hashable, Sendable {
     }
     public static let best = Quality(rawValue: 0)!
     public static let fullHD = Quality(rawValue: 1080)!
-    public static let hd = Quality(rawValue: 720)!
-    public static let compact = Quality(rawValue: 480)!
     public var label: String { self == .best ? "Best available" : "\(rawValue)p" }
     // Keep the integer encoding used by existing queue/preferences records.
     public init(from decoder: Decoder) throws {

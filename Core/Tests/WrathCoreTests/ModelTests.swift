@@ -126,3 +126,8 @@ import Testing
         #expect(DownloadWarnings.visible("Extractor noise", for: .video) == "Extractor noise")
     }
 }
+
+extension Quality {
+    static let hd = Quality(rawValue: 720)!
+    static let compact = Quality(rawValue: 480)!
+}
