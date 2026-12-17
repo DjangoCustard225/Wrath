@@ -1,5 +1,4 @@
 """Restore pinned runtime binaries and pure Python packages. No device-side installs."""
-from pathlib import Path
 import hashlib
 import json
 import os
@@ -8,6 +7,7 @@ import subprocess
 import tarfile
 import tempfile
 import zipfile
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CACHE = Path(os.environ.get('WRATH_DEPENDENCY_CACHE', '/tmp/wrath-dependencies'))
@@ -35,41 +35,64 @@ def download(url, sha, filename):
     return target
 
 
-def prepare():
-    dependencies = ROOT / 'Dependencies'
+def is_current(marker, sha):
+    """Whether the files next to `marker` came from the archive with this checksum."""
+    return marker.is_file() and marker.read_text() == sha
+
+
+def prepare_python(dependencies):
     python = dependencies / 'Python.xcframework'
-    if not (python / 'ios-arm64/Python.framework/Python').exists():
+    if not is_current(python / '.prepared-sha256', PYTHON_SHA):
+        shutil.rmtree(python, ignore_errors=True)
         archive = download(PYTHON_URL, PYTHON_SHA, 'Python.tar.gz')
         with tarfile.open(archive) as source:
-            source.extractall(dependencies, members=(item for item in source if item.name.startswith('Python.xcframework/')), filter='data')
+            members = (item for item in source if item.name.startswith('Python.xcframework/'))
+            source.extractall(dependencies, members=members, filter='data')
+        (python / '.prepared-sha256').write_text(PYTHON_SHA)
+    return python
+
+
+def prepare_ffmpeg(dependencies):
     ffmpeg = dependencies / 'FFmpegBuild'
-    if not (ffmpeg / 'Sources/AetherLibavformat.xcframework/ios-arm64').exists():
-        archive = download(FFMPEG_URL, FFMPEG_SHA, 'FFmpeg.tar.gz')
-        with tempfile.TemporaryDirectory() as staging, tarfile.open(archive) as source:
-            top = source.getmembers()[0].name.split('/')[0] + '/'
-            for member in source:
-                if not member.name.startswith(top):
-                    continue
-                relative = member.name[len(top):]
-                if not relative.startswith(('Sources/', 'LICENSE', 'NOTICE')):
-                    continue
-                # The local manifest links iOS slices only; retain upstream framework metadata.
-                if '.dSYM' in relative or '/dSYMs/' in relative:
-                    continue
-                member.name = relative
-                source.extract(member, staging, filter='data')
-            for entry in Path(staging).iterdir():
-                destination = ffmpeg / entry.name
-                if destination.exists():
-                    shutil.rmtree(destination) if destination.is_dir() else destination.unlink()
-                shutil.move(entry, destination)
+    if is_current(ffmpeg / '.prepared-sha256', FFMPEG_SHA):
+        return ffmpeg
+    archive = download(FFMPEG_URL, FFMPEG_SHA, 'FFmpeg.tar.gz')
+    with tempfile.TemporaryDirectory() as staging, tarfile.open(archive) as source:
+        top = source.getmembers()[0].name.split('/')[0] + '/'
+        for member in source:
+            if not member.name.startswith(top):
+                continue
+            relative = member.name[len(top):]
+            if not relative.startswith(('Sources/', 'LICENSE', 'NOTICE')):
+                continue
+            # The local manifest links iOS slices only; retain upstream framework metadata.
+            if '.dSYM' in relative or '/dSYMs/' in relative:
+                continue
+            member.name = relative
+            source.extract(member, staging, filter='data')
+        for entry in Path(staging).iterdir():
+            destination = ffmpeg / entry.name
+            if destination.exists():
+                shutil.rmtree(destination) if destination.is_dir() else destination.unlink()
+            shutil.move(entry, destination)
+    (ffmpeg / '.prepared-sha256').write_text(FFMPEG_SHA)
+    return ffmpeg
+
+
+def prepare_packages(dependencies):
     packages = ROOT / 'Wrath/Resources/packages'
-    packages.mkdir(parents=True, exist_ok=True)
+    # Start empty, so files from an earlier version of a package never ship.
+    shutil.rmtree(packages, ignore_errors=True)
+    packages.mkdir(parents=True)
     manifest = json.loads((dependencies / 'python-packages.json').read_text())
     for name, artifact in manifest.items():
         archive = download(artifact['url'], artifact['sha256'], f'{name}-{artifact["version"]}.whl')
         with zipfile.ZipFile(archive) as source:
             source.extractall(packages)
+    return packages
+
+
+def copy_licenses(python, ffmpeg, packages):
     licenses = ROOT / 'Wrath/Resources/Licenses'
     licenses.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(ffmpeg / 'LICENSE', licenses / 'FFmpeg.txt')
@@ -82,6 +105,14 @@ def prepare():
         for file in folder.rglob('*'):
             if file.is_file() and file.name.upper().startswith(('LICENSE', 'COPYING')):
                 shutil.copyfile(file, licenses / (folder.name.split('-')[0] + '-' + file.name + '.txt'))
+
+
+def prepare():
+    dependencies = ROOT / 'Dependencies'
+    python = prepare_python(dependencies)
+    ffmpeg = prepare_ffmpeg(dependencies)
+    packages = prepare_packages(dependencies)
+    copy_licenses(python, ffmpeg, packages)
     print('Pinned dependencies prepared.', flush=True)
 
 
