@@ -64,7 +64,8 @@ struct WrathRoot: View {
             case .download(let id):
                 if let item = progressItem, item.id == id {
                     DownloadProgressSheet(
-                        item: item, cancel: { store.cancel(item) }, togglePause: { store.toggleDownloadPause(item) })
+                        item: item, cancel: { store.cancel(item) }, togglePause: { store.toggleDownloadPause(item) },
+                        openWindow: store.hasProgressWindow ? { store.openProgressWindow() } : nil)
                 }
             case .redditLogin:
                 SocialLoginView(site: .reddit)
@@ -75,7 +76,7 @@ struct WrathRoot: View {
         .task { await Task.detached(priority: .utility) { await MediaEngine.shared.prewarm() }.value }
         // Up Next waits while Wrath is in the background, and after a relaunch.
         .onChange(of: phase, initial: true) { _, phase in
-            if phase == .active { store.startNextIfReady() }
+            if phase == .active { store.startNextIfReady() } else { store.prepareForBackground() }
         }
         .onOpenURL { url in
             if url == DownloadActivityAttributes.progressURL {

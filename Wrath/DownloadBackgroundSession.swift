@@ -125,7 +125,8 @@ import WrathCore
     }
 
     private func useForegroundFallback(
-        notice: String = "Background downloading is unavailable. Keep Wrath open for this download."
+        notice: String =
+            "Background downloading is unavailable. Keep Wrath open for this download, or choose Silent audio in Settings › Background Downloads for the next one."
     ) {
         guard !finished, waiting != nil else { return }
         launchTimeout?.cancel()

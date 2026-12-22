@@ -64,6 +64,42 @@ import Testing
 }
 
 @Suite struct BackgroundDownloadProgressTests {
+    private func downloading(known: Bool = true, paused: Bool = false, hide: Bool = false) -> BackgroundDownloadProgress
+    {
+        BackgroundDownloadProgress(
+            title: "Clip", state: .downloading, fraction: 0.42, known: known, phase: .preparing, paused: paused,
+            receivedBytes: 42_000_000, expectedBytes: known ? 100_000_000 : 0, speed: 2_000_000, eta: 80,
+            hideDetails: hide)
+    }
+
+    @Test func describesATransferInParts() throws {
+        let progress = downloading()
+        #expect(progress.fraction == 0.42)
+        #expect(try #require(progress.transferred).contains(" of "))
+        #expect(try #require(progress.rate).hasSuffix("/s"))
+        #expect(progress.remaining == "1m 20s left")
+        // The system's own progress keeps the last tenth for processing.
+        #expect(progress.completed == 378 && progress.total == 1_000)
+    }
+
+    @Test func leavesOutWhatIsUnknownOrStopped() throws {
+        let unknown = downloading(known: false)
+        #expect(unknown.fraction == nil && unknown.remaining == nil)
+        #expect(try !#require(unknown.transferred).contains(" of "))
+        let paused = downloading(paused: true)
+        #expect(paused.rate == nil && paused.remaining == nil && paused.fraction == 0.42)
+    }
+
+    @Test func limitsTextByBytesWithoutSplittingCharacters() {
+        #expect("Short".limited(toBytes: 240) == "Short")
+        #expect("👨‍👩‍👧‍👦👨‍👩‍👧‍👦".limited(toBytes: 30) == "👨‍👩‍👧‍👦")
+    }
+
+    @Test func hidesTheTitleWithAppLock() {
+        let hidden = downloading(hide: true)
+        #expect(hidden.title == BackgroundDownloadProgress.privateTitle && hidden.hidesDetails)
+    }
+
     @Test func mapsStatesToSystemProgress() {
         let resolving = BackgroundDownloadProgress(
             title: "Clip", state: .resolving, fraction: 0, known: false, phase: .preparing, paused: false,

@@ -5,8 +5,10 @@ import WrathCore
 struct SettingsView: View {
     @Bindable var store: DownloadStore
     @AppStorage(PreferenceKey.notifyWhenFinished) private var notifyWhenFinished = true
+    @AppStorage(PreferenceKey.backgroundMode) private var backgroundMode = BackgroundMode.initial
     @State private var notificationsDenied = false
     @Environment(\.scenePhase) private var scenePhase
+    private var backgroundNeedsFix: Bool { backgroundMode == .standard && BackgroundTaskSetup.needsFix }
     private var usage: String? {
         store.storage.map { MediaLabels.bytes($0.savedBytes + $0.temporaryBytes + $0.cacheBytes) }
     }
@@ -45,16 +47,20 @@ struct SettingsView: View {
                 } footer: {
                     Text("Wrath uses the closest quality each video offers.")
                 }
-                if BackgroundTaskSetup.needsFix {
-                    Section {
-                        NavigationLink {
-                            BackgroundDownloadFixView()
+                Section {
+                    NavigationLink {
+                        BackgroundSettingsView()
+                    } label: {
+                        LabeledContent {
+                            Text(backgroundMode.title).foregroundStyle(.secondary)
                         } label: {
-                            Label("Background Downloads", systemImage: "exclamationmark.triangle")
+                            Label(
+                                "Background Downloads",
+                                systemImage: backgroundNeedsFix ? "exclamationmark.triangle" : "arrow.down.app")
                         }
-                    } footer: {
-                        Text("Downloads stop when you leave Wrath until this is fixed.")
                     }
+                } footer: {
+                    if backgroundNeedsFix { Text("Downloads stop when you leave Wrath until this is fixed.") }
                 }
                 Section {
                     NavigationLink {
@@ -103,61 +109,6 @@ struct SettingsView: View {
 
     private func refreshNotificationStatus() async {
         notificationsDenied = await DownloadNotifier.isDenied()
-    }
-}
-
-private struct BackgroundDownloadFixView: View {
-    @State private var exporting = false
-    @State private var exported: URL?
-    @State private var failure: String?
-    var body: some View {
-        Form {
-            Section {
-                Text(
-                    "Your sideloading tool changed Wrath's bundle ID to \(Bundle.main.bundleIdentifier ?? "an unknown ID"), so iOS won't let downloads continue in the background."
-                )
-            } footer: {
-                Text(
-                    "Export a fixed copy of this version, then install it with the same sideloading tool, replacing the current app. Your Library and settings are kept."
-                )
-            }
-            Section {
-                if let exported {
-                    ShareLink(item: exported) { Label("Share Wrath.ipa", systemImage: "square.and.arrow.up") }
-                } else {
-                    Button {
-                        export()
-                    } label: {
-                        HStack {
-                            Text(exporting ? "Exporting…" : "Export Fixed Copy")
-                            if exporting {
-                                Spacer()
-                                ProgressView().controlSize(.small)
-                            }
-                        }
-                    }.disabled(exporting)
-                }
-            } footer: {
-                if let failure { Text(failure).foregroundStyle(.red) }
-            }
-        }.navigationTitle("Background Downloads").navigationBarTitleDisplayMode(.inline)
-    }
-
-    private func export() {
-        exporting = true
-        failure = nil
-        let running = Bundle.main.bundleIdentifier ?? BackgroundTaskIdentity.originalBundleIdentifier
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("Fixed App", isDirectory: true)
-        Task {
-            let result = await Task.detached(priority: .userInitiated) {
-                Result { try BackgroundTaskSetup.exportFixedApp(running: running, to: directory) }
-            }.value
-            exporting = false
-            switch result {
-            case .success(let url): exported = url
-            case .failure(let error): failure = "Could not export the app: \(error.localizedDescription)"
-            }
-        }
     }
 }
 
@@ -251,7 +202,9 @@ private struct DownloadHelpView: View {
             }
             Section("Downloads") {
                 Text("One download runs at a time. Links you add meanwhile wait in Up Next and start on their own.")
-                Text("If Wrath is in the background when one finishes, the next starts when you open Wrath.")
+                Text(
+                    "If Wrath is in the background when one finishes, the next starts when you open Wrath, or right away with silent audio or Picture in Picture."
+                )
             }
             Section("Failed downloads") {
                 Text("Downloads that stop early stay on the Downloads screen. Retry continues where they stopped.")
@@ -268,6 +221,9 @@ private struct DownloadHelpView: View {
                 } else {
                     Text("Keep Wrath open for long downloads.")
                 }
+                Text(
+                    "Choose silent audio or Picture in Picture in Settings › Background Downloads to keep going longer."
+                )
             }
             Section("Saved files") {
                 Text("In Library, long-press a download to share, save to Photos, rename, select, or delete it.")

@@ -92,6 +92,7 @@ def verify(path, require_adaptive_icon=False):
         assert info['CADisableMinimumFrameDurationOnPhone']
         assert info['UIFileSharingEnabled']
         assert 'processing' in info.get('UIBackgroundModes', []), 'Missing background processing mode'
+        assert 'audio' in info.get('UIBackgroundModes', []), 'Missing background audio mode'
         assert 'app.wrath.downloader.download.*' in info.get('BGTaskSchedulerPermittedIdentifiers', []), 'Missing continued download identifiers'
         assert info.get('NSFaceIDUsageDescription'), 'Missing Face ID permission description'
         assert info.get('NSPhotoLibraryAddUsageDescription'), 'Missing photo saving permission description'

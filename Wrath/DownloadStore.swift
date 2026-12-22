@@ -66,7 +66,11 @@ import WrathCore
             }
         }
     }
+    /// The running app's store, for the Live Activity's buttons.
+    private(set) static weak var current: DownloadStore?
     var isDownloadOccupied = false
+    /// Whether this download can show its progress in Picture in Picture.
+    private(set) var hasProgressWindow = false
     /// The download whose work hasn't finished, including one that already failed but is still stopping.
     private(set) var runningID: UUID?
     var libraryBusyIDs: Set<UUID> = []
@@ -81,6 +85,8 @@ import WrathCore
     @ObservationIgnored private var backgroundSession: DownloadBackgroundSession?
     @ObservationIgnored private var activeTransfer: JobTransferProgress?
     @ObservationIgnored private let liveActivity = DownloadLiveActivityController()
+    @ObservationIgnored private let keepAlive = BackgroundKeepAlive()
+    @ObservationIgnored private let artwork = GlanceArtwork()
     @ObservationIgnored private let persistence = DispatchQueue(label: "Wrath.Persistence", qos: .utility)
     private let files = LibraryFiles(documents: AppDirectories.documents, support: AppDirectories.support)
     private let history = LibraryHistory(file: AppDirectories.history)
@@ -110,6 +116,8 @@ import WrathCore
         // Enabled SponsorBlock preferences now always remove segments.
         if restoredOptions.sponsorMode != .off { restoredOptions.sponsorMode = .remove }
         options = restoredOptions.asDefaults
+        Self.current = self
+        DownloadLiveActivityController.removeLeftovers()
         let complete: Bool
         do {
             complete = try restoreLibrary()
@@ -239,12 +247,16 @@ import WrathCore
         job.codecAvailability = availability
     }
 
-    /// Starts the first link in Up Next once nothing is running. Waits while Wrath is in the background, where
-    /// iOS may not allow a new download to finish; opening Wrath starts it.
+    /// Whether Up Next can move on. In the background that needs silent audio or Picture in Picture; otherwise
+    /// iOS may not allow a new download to finish, and opening Wrath starts it.
+    private var canContinueUpNext: Bool {
+        !clearingCache && !upNext.isEmpty
+            && (UIApplication.shared.applicationState != .background || keepAlive.isActive)
+    }
+
+    /// Starts the first link in Up Next once nothing is running.
     func startNextIfReady() {
-        guard !isDownloadOccupied, !clearingCache, UIApplication.shared.applicationState != .background,
-            let next = upNext.first
-        else { return }
+        guard !isDownloadOccupied, canContinueUpNext, let next = upNext.first else { return }
         next.job.state = .resolving
         next.startedFromUpNext = true
         isDownloadOccupied = true
@@ -384,6 +396,17 @@ import WrathCore
         runningID = item.id
         runner = Task { await run(item, token: token) }
     }
+    /// Call when Wrath leaves the foreground.
+    func prepareForBackground() { keepAlive.resume() }
+
+    func openProgressWindow() { keepAlive.openWindow() }
+
+    /// The running download if a Live Activity button may control it, which App Lock prevents.
+    func controllableItem(id: String) -> JobItem? {
+        guard !AppLockServices.controller.isEnabled, let item = activeItem, item.id.uuidString == id else { return nil }
+        return item
+    }
+
     func redactSystemProgress() { backgroundSession?.redactMediaDetails() }
     // MARK: - Running a download
 
@@ -392,10 +415,7 @@ import WrathCore
         backgroundSession = background
         let directory = AppDirectories.working(for: item.id)
         do {
-            let notice = try await background.begin(id: item.id, title: item.job.title) { [weak self, weak item] in
-                guard let self, let item else { return }
-                self.stopForSystem(item, token: token)
-            }
+            let notice = try await beginBackgroundWork(background, for: item, token: token)
             try Task.checkCancellation()
             item.backgroundNotice = notice
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -431,6 +451,25 @@ import WrathCore
         await finishRun(item, directory: directory, background: background)
     }
 
+    /// Keeps the download running after you leave Wrath, in the way chosen in Settings. Returns a notice when
+    /// that isn't possible.
+    private func beginBackgroundWork(
+        _ background: DownloadBackgroundSession, for item: JobItem, token: OperationToken
+    ) async throws -> String? {
+        let mode = BackgroundMode.current
+        let awake = keepAlive.start(mode) { [weak self] playing in
+            guard let self, let item = activeItem, item.isPaused == playing else { return }
+            toggleDownloadPause(item)
+        }
+        hasProgressWindow = keepAlive.hasWindow
+        if awake { return nil }
+        let notice = try await background.begin(id: item.id, title: item.job.title) { [weak self, weak item] in
+            guard let self, let item else { return }
+            self.stopForSystem(item, token: token)
+        }
+        return notice ?? (mode.staysAwake ? "Silent audio couldn’t start, so iOS may stop this download early." : nil)
+    }
+
     /// Reads what a link added without the add-link screen offers, then adjusts its choices to match.
     private func checkLink(_ item: JobItem, token: OperationToken) async throws {
         let availability = try await MediaEngine.shared.inspect(
@@ -461,9 +500,10 @@ import WrathCore
                 do { try await Task.sleep(for: .milliseconds(250)) } catch { break }
                 guard let self else { break }
                 activeTransfer?.refresh()
-                let snapshot = progressSnapshot(item)
-                background.update(snapshot)
-                if !background.showsSystemProgress { liveActivity.update(snapshot) }
+                let glance = glance(at: item)
+                background.update(glance.progress)
+                keepAlive.show(glance)
+                if background.showsSystemProgress { liveActivity.dismiss() } else { liveActivity.update(glance) }
             }
         }
     }
@@ -472,8 +512,18 @@ import WrathCore
         BackgroundDownloadProgress(
             title: item.job.title, state: item.job.state, fraction: item.progress,
             known: item.progressKnown, phase: item.phase, paused: item.isPaused,
-            receivedBytes: item.receivedBytes, speed: item.speed, eta: item.eta,
+            receivedBytes: item.receivedBytes, expectedBytes: item.expectedBytes, speed: item.speed, eta: item.eta,
             hideDetails: AppLockServices.controller.isEnabled)
+    }
+
+    private func glance(at item: JobItem) -> DownloadGlance {
+        let progress = progressSnapshot(item)
+        artwork.show(progress.hidesDetails ? nil : item.downloadArtwork)
+        let source = item.job.author.isEmpty ? item.job.sourceURL.host() : item.job.author
+        return DownloadGlance(
+            id: item.id, progress: progress, state: item.job.state, paused: item.isPaused,
+            source: progress.hidesDetails ? nil : source, picture: artwork.picture, thumbnail: artwork.thumbnail,
+            waiting: upNext.count)
     }
 
     private func apply(_ event: DownloadEvent, to item: JobItem) {
@@ -682,9 +732,12 @@ import WrathCore
     private func finishRun(_ item: JobItem, directory: URL, background: DownloadBackgroundSession) async {
         item.isPaused = false
         activeTransfer = nil
-        liveActivity.end(
-            progressSnapshot(item), outcome: item.job.state,
-            inForeground: UIApplication.shared.applicationState == .active)
+        let glance = glance(at: item)
+        // The activity stays for the next download, which couldn't start a new one from the background.
+        let continuing = canContinueUpNext
+        if !continuing {
+            liveActivity.end(glance, inForeground: UIApplication.shared.applicationState == .active)
+        }
         DownloadNotifier.post(for: item.job, hideDetails: AppLockServices.controller.isEnabled)
         // A failed download keeps its files and its place on the Downloads screen for Retry.
         if item.job.state != .failed { try? FileManager.default.removeItem(at: directory) }
@@ -702,5 +755,9 @@ import WrathCore
         backgroundSession = nil
         background.finish(success: item.job.state == .completed)
         startNextIfReady()
+        guard runner == nil else { return }
+        if continuing { liveActivity.end(glance, inForeground: UIApplication.shared.applicationState == .active) }
+        keepAlive.stop()
+        hasProgressWindow = false
     }
 }
