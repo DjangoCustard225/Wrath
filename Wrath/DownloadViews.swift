@@ -8,11 +8,12 @@ struct DownloadsView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var busy: Bool { store.isDownloadOccupied || !store.upNext.isEmpty }
+    private var showsList: Bool { busy || !store.failed.isEmpty }
 
     var body: some View {
         NavigationStack {
             Group {
-                if busy {
+                if showsList {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 24) {
                             if let item = store.activeItem {
@@ -30,9 +31,12 @@ struct DownloadsView: View {
                             if !store.upNext.isEmpty {
                                 UpNextSection(items: store.upNext) { store.removeFromUpNext($0) }
                             }
+                            if !store.failed.isEmpty {
+                                FailedSection(store: store)
+                            }
                         }
                         .padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 24)
-                        .animation(reduceMotion ? nil : .smooth, value: store.upNext.map(\.id))
+                        .animation(reduceMotion ? nil : .smooth, value: store.upNext.map(\.id) + store.failed.map(\.id))
                     }
                     .wrathSoftScrollEdges()
                 } else {
@@ -46,10 +50,10 @@ struct DownloadsView: View {
             .navigationBarTitleDisplayMode(.large)
             .toolbar(.visible, for: .navigationBar)
             .toolbar {
-                if busy {
+                if showsList {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("Add a link", systemImage: "plus", action: add)
-                            .accessibilityHint("Adds a link to Up Next")
+                            .accessibilityHint(busy ? "Adds a link to Up Next" : "Choose a link to download")
                     }
                 }
             }
@@ -96,6 +100,63 @@ private struct UpNextRow: View {
         .modifier(MediaCardStyle())
         .contextMenu {
             Button("Remove from Up Next", systemImage: "xmark", role: .destructive, action: remove)
+        }
+    }
+}
+
+/// Downloads that stopped early, with why and a way to continue them.
+private struct FailedSection: View {
+    let store: DownloadStore
+
+    var body: some View {
+        DetailCardSection(title: "Failed") {
+            VStack(spacing: 12) {
+                ForEach(store.failed) { item in
+                    FailedRow(item: item, retry: { store.retry(item) }, remove: { store.removeFailed(item) })
+                        .disabled(item.id == store.runningID)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+            }
+        }
+    }
+}
+
+private struct FailedRow: View {
+    let item: JobItem
+    let retry: () -> Void
+    let remove: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                MediaArtwork(url: item.downloadArtwork, kind: item.job.kind, maxPixelSize: 256)
+                    .frame(width: 72, height: 54).clipped()
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(item.downloadTitle).font(.subheadline.weight(.semibold)).lineLimit(2)
+                    Text(item.downloadFormat).font(.caption).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+                Button("Remove failed download", systemImage: "xmark.circle.fill", action: remove)
+                    .labelStyle(.iconOnly).font(.title3).buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+            }
+            if let error = item.job.error {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(4)
+            }
+            Button(action: retry) {
+                CapsuleButtonTitle(title: "Retry", systemImage: "arrow.clockwise")
+            }
+            .wrathGlassButton().buttonBorderShape(.capsule).controlSize(.regular)
+            .accessibilityIdentifier("retry-download")
+        }
+        .modifier(MediaCardStyle())
+        .contextMenu {
+            Button("Retry", systemImage: "arrow.clockwise", action: retry)
+            Button("Copy link", systemImage: "doc.on.doc") { UIPasteboard.general.url = item.job.sourceURL }
+            Button("Remove", systemImage: "xmark", role: .destructive, action: remove)
         }
     }
 }

@@ -253,6 +253,9 @@ private struct DownloadHelpView: View {
                 Text("One download runs at a time. Links you add meanwhile wait in Up Next and start on their own.")
                 Text("If Wrath is in the background when one finishes, the next starts when you open Wrath.")
             }
+            Section("Failed downloads") {
+                Text("Downloads that stop early stay on the Downloads screen. Retry continues where they stopped.")
+            }
             Section("Share sheet") {
                 Text("Share a link to Wrath from any app. Download Now starts at once; More Options opens Wrath.")
             }
@@ -261,9 +264,9 @@ private struct DownloadHelpView: View {
             }
             Section("Background downloads") {
                 if #available(iOS 26, *) {
-                    Text("iOS may pause background work. Force-closing Wrath stops downloads; retry interrupted links.")
+                    Text("iOS may pause background work. Force-closing Wrath stops downloads.")
                 } else {
-                    Text("Keep Wrath open for long downloads. Retry links interrupted by iOS.")
+                    Text("Keep Wrath open for long downloads.")
                 }
             }
             Section("Saved files") {

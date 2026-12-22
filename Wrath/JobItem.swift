@@ -31,6 +31,23 @@ import WrathCore
         if job.state == .completed, FileManager.default.fileExists(atPath: artwork.path) { localArtwork = artwork }
     }
 
+    /// Clears the last attempt's progress and error, keeping the link's choices.
+    func prepareForRetry() {
+        job.error = nil
+        job.warning = nil
+        progress = 0
+        progressKnown = false
+        receivedBytes = 0
+        expectedBytes = 0
+        speed = 0
+        eta = nil
+        phase = .preparing
+        isPaused = false
+        preparationLabel = "Finding media"
+        backgroundNotice = nil
+        startedFromUpNext = false
+    }
+
     /// The saved file, or a gallery's folder.
     var fileURL: URL? { AppDirectories.saved(job.filename, isDirectory: job.kind == .images) }
 

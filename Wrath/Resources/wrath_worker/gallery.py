@@ -3,6 +3,7 @@ import copy
 import hashlib
 import json
 import logging
+import shutil
 import time
 import urllib.parse
 from pathlib import Path
@@ -263,7 +264,7 @@ def _fetch_image(media, target, context, progress):
         if content_type and not (content_type.startswith('image/') or content_type == 'application/octet-stream'):
             raise ValueError('The website returned a page instead of an image. Check access to this post.')
         total = int(response.headers.get('Content-Length') or 0)
-        with target.open('xb') as output:
+        with target.open('wb') as output:
             for chunk in response.iter_content(64 * 1024):
                 checkpoint(context)
                 output.write(chunk)
@@ -277,7 +278,7 @@ def _fetch_image(media, target, context, progress):
                     last_report = now
     checkpoint(context)
     if received == 0 or (total > 0 and received != total and not response.headers.get('Content-Encoding')):
-        raise ValueError('An image download was incomplete. Add the link again to retry.')
+        raise ValueError('An image download was incomplete. Retry to continue.')
     return received
 
 
@@ -307,6 +308,18 @@ class _GalleryProgress:
                                   imageIndex=self.index + 1, imageCount=self.count))
 
 
+def _stored_image(media, index, folder, context, progress):
+    """The downloaded image file, reusing one a failed attempt already finished."""
+    # Signed links change between attempts, so only the image's place and path identify it.
+    path = urllib.parse.urlsplit(media['url']).path
+    stored = folder / hashlib.sha256(f'{index}|{path}'.encode()).hexdigest()
+    if not stored.is_file():
+        partial = stored.with_suffix('.part')
+        _fetch_image(media, partial, context, progress)
+        partial.rename(stored)
+    return stored
+
+
 def download_gallery(data, context):
     catalog = gallery_catalog(data, context, consume=True)
     if catalog is None:
@@ -316,25 +329,31 @@ def download_gallery(data, context):
                 quality='Original images', galleryFiles=[], warnings=[])
     if catalog['skippedVideos']:
         plan['warnings'].append('Saved images only; video or unsupported linked attachments were not included.')
-    directory = Path(data['directory']) / 'gallery'
+    # Images collect in one folder, which survives a failed attempt, then move to the finished gallery.
+    directory, downloads = Path(data['directory']) / 'gallery', Path(data['directory']) / 'images'
     progress = _GalleryProgress(context, len(catalog['files']))
     try:
-        directory.mkdir(parents=True, exist_ok=False)
+        shutil.rmtree(directory, ignore_errors=True)
+        directory.mkdir(parents=True)
+        downloads.mkdir(exist_ok=True)
+        stored = []
         report(context, {'type': 'resolved', 'plan': plan})
         for index, media in enumerate(catalog['files']):
             checkpoint(context)
             progress.index = index
-            target = directory / f'{index + 1:03d}.{media["extension"]}'
-            received = _fetch_image(media, target, context, progress)
-            with target.open('rb') as image:
-                actual = image_extension(image.read(64))
-            if actual is None:
-                raise ValueError('The website did not return a supported image. Add the link again to retry.')
-            # Sites often serve a different format than the URL suggests; name the file after its contents.
-            if actual != media['extension']:
-                target = target.rename(directory / f'{index + 1:03d}.{actual}')
-            progress.finish_image(received)
-            plan['galleryFiles'].append(dict(filename=target.name, bytes=received))
+            image = _stored_image(media, index, downloads, context, progress)
+            with image.open('rb') as content:
+                # Sites often serve a different format than the URL suggests; name the file after its contents.
+                extension = image_extension(content.read(64))
+            if extension is None:
+                image.unlink()
+                raise ValueError('The website did not return a supported image. Retry, or check the post link.')
+            size = image.stat().st_size
+            progress.finish_image(size)
+            stored.append((image, dict(filename=f'{index + 1:03d}.{extension}', bytes=size)))
+        for image, file in stored:
+            image.rename(directory / file['filename'])
+            plan['galleryFiles'].append(file)
         return plan
     finally:
         close_gallery(catalog)

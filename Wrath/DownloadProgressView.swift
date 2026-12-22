@@ -194,7 +194,8 @@ private struct IndeterminateDownloadBar: View {
 
 extension JobItem {
     var downloadTitle: String {
-        if job.state == .resolving || job.state == .queued, let title = job.codecAvailability?.title, !title.isEmpty {
+        if [.resolving, .queued, .failed].contains(job.state), let title = job.codecAvailability?.title, !title.isEmpty
+        {
             return title
         }
         return job.title

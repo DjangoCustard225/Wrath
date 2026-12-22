@@ -67,6 +67,8 @@ import WrathCore
         }
     }
     var isDownloadOccupied = false
+    /// The download whose work hasn't finished, including one that already failed but is still stopping.
+    private(set) var runningID: UUID?
     var libraryBusyIDs: Set<UUID> = []
     var storage: StorageSnapshot?
     var measuringStorage = false
@@ -81,6 +83,9 @@ import WrathCore
     @ObservationIgnored private let liveActivity = DownloadLiveActivityController()
     @ObservationIgnored private let persistence = DispatchQueue(label: "Wrath.Persistence", qos: .utility)
     private let files = LibraryFiles(documents: AppDirectories.documents, support: AppDirectories.support)
+    private let history = LibraryHistory(file: AppDirectories.history)
+    /// Off until the saved records are read, so a failed launch never replaces them.
+    @ObservationIgnored private var canSaveHistory = false
     @ObservationIgnored private var probingIDs: Set<UUID> = []
     @ObservationIgnored private var storageRefreshPending = false
     @ObservationIgnored private var artworkQueue: [JobItem] = []
@@ -90,6 +95,8 @@ import WrathCore
     var activeItem: JobItem? { items.first { $0.job.state.isActive } }
     /// Links waiting for the current download, in the order they were added. Downloads run one at a time.
     var upNext: [JobItem] { items.filter { $0.job.state == .queued } }
+    /// Downloads that stopped before finishing. Retry continues them from what they already saved.
+    var failed: [JobItem] { items.filter { $0.job.state == .failed } }
     var canAddDownload: Bool { !clearingCache }
 
     init() {
@@ -103,41 +110,56 @@ import WrathCore
         // Enabled SponsorBlock preferences now always remove segments.
         if restoredOptions.sponsorMode != .off { restoredOptions.sponsorMode = .remove }
         options = restoredOptions.asDefaults
+        let complete: Bool
         do {
-            try restoreLibrary()
+            complete = try restoreLibrary()
         } catch {
             message = "Could not restore downloads: \(error.localizedDescription)"
             return
         }
-        // Only after a complete restore, so an unreadable record never discards saved thumbnails.
         Task.detached(priority: .utility) { AppDirectories.removeDiscardedWorking() }
         Task {
-            await files.pruneArtwork(keeping: Set(items.map(\.id)))
+            // Only after a complete restore, so an unreadable record never discards saved thumbnails.
+            if complete { await files.pruneArtwork(keeping: Set(items.map(\.id))) }
             keepArtwork(for: items)
         }
     }
 
-    private func restoreLibrary() throws {
+    /// Returns whether every saved record was read.
+    private func restoreLibrary() throws -> Bool {
         let fm = FileManager.default
         try fm.createDirectory(at: AppDirectories.support, withIntermediateDirectories: true)
         try fm.createDirectory(at: AppDirectories.documents, withIntermediateDirectories: true)
-        if fm.fileExists(atPath: AppDirectories.history.path) {
-            let jobs = try JSONDecoder().decode([DownloadJob].self, from: Data(contentsOf: AppDirectories.history))
-            // Keep saved files that still exist and links waiting in Up Next; discard interrupted downloads.
-            items = jobs.filter { job in
-                if job.state == .queued { return true }
-                guard job.state == .completed else { return false }
-                guard job.filename != nil else { return true }
-                return AppDirectories.saved(job.filename).map { fm.fileExists(atPath: $0.path) } ?? false
-            }.map(JobItem.init)
-            if items.count != jobs.count { save() }
+        let restored = history.restore()
+        message = restored.problem
+        canSaveHistory = restored.canSave
+        if restored.problem == nil {
+            // Queued before any save, so the backup is always the file that was just read.
+            let history = history
+            persistence.async { if FileManager.default.fileExists(atPath: history.file.path) { try? history.backUp() } }
         }
-        // Leftovers from an interrupted download can be large. Setting them aside is instant; deleting them
-        // happens off the main thread, so launching never waits for it.
-        if fm.fileExists(atPath: AppDirectories.working.path) {
-            try fm.moveItem(at: AppDirectories.working, to: AppDirectories.discardedWorking())
+        // Keep saved files that still exist, links waiting in Up Next, and downloads that can be retried.
+        items = restored.jobs.compactMap { job in
+            var job = job
+            switch job.state {
+            case .queued, .failed: break
+            case .resolving, .downloading, .processing:
+                job.state = .failed
+                job.error = "Wrath closed before this download finished. Retry to continue."
+            case .completed:
+                if job.filename != nil,
+                    AppDirectories.saved(job.filename).map({ fm.fileExists(atPath: $0.path) }) != true
+                {
+                    return nil
+                }
+            case .cancelled: return nil
+            }
+            return JobItem(job)
         }
-        try fm.createDirectory(at: AppDirectories.working, withIntermediateDirectories: true)
+        if restored.problem != nil || items.count != restored.jobs.count { save() }
+        // A retried download waiting in Up Next still has what it saved before.
+        try AppDirectories.discardWorking(keeping: Set((failed + upNext).map(\.id)))
+        return restored.problem == nil
     }
     /// Downloads `url` with this link's choices, which default to the saved ones, or adds it to Up Next while
     /// another download runs. Without `availability`, the download checks the link first: that is how the share
@@ -155,10 +177,44 @@ import WrathCore
             url: url, kind: kind ?? self.kind, quality: quality ?? self.quality,
             options: (options ?? self.options).forSource(url))
         if let availability { Self.configure(&job, with: availability) }
+        // Adding a failed link again, for example after signing in, replaces its failed entry.
+        for old in failed where old.job.sourceURL == job.sourceURL && old.job.kind == job.kind { removeFailed(old) }
+        enqueue(JobItem(job))
+        return true
+    }
+
+    /// Runs a failed download again. Whatever it already downloaded is still in its working folder, so yt-dlp
+    /// continues from there.
+    func retry(_ item: JobItem) {
+        guard item.job.state == .failed, item.id != runningID else { return }
+        guard canAddDownload else {
+            message = "Wrath is clearing its cache. Try again shortly."
+            return
+        }
+        failedSocialLink = nil
+        item.prepareForRetry()
+        items.removeAll { $0 === item }
+        enqueue(item)
+    }
+
+    /// Forgets a failed download and deletes what it had downloaded.
+    func removeFailed(_ item: JobItem) {
+        guard item.job.state == .failed, item.id != runningID else { return }
+        forget(item)
+    }
+
+    private func forget(_ item: JobItem) {
+        items.removeAll { $0 === item }
+        save()
+        let folder = AppDirectories.working(for: item.id)
+        Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: folder) }
+    }
+
+    /// Starts `item`, or adds it to Up Next while another download runs.
+    private func enqueue(_ item: JobItem) {
         // Links already waiting go first, so a new one joins the end of Up Next.
         let waits = isDownloadOccupied || !upNext.isEmpty
-        job.state = waits ? .queued : .resolving
-        let item = JobItem(job)
+        item.job.state = waits ? .queued : .resolving
         items.append(item)
         save()
         Haptics.started()
@@ -170,7 +226,6 @@ import WrathCore
             isDownloadOccupied = true
             start(item)
         }
-        return true
     }
 
     /// Adjusts a download's choices to what its link offers, as the add-link screen does.
@@ -199,8 +254,7 @@ import WrathCore
 
     func removeFromUpNext(_ item: JobItem) {
         guard item.job.state == .queued else { return }
-        items.removeAll { $0 === item }
-        save()
+        forget(item)
     }
     func toggleDownloadPause(_ item: JobItem) {
         guard item.job.state == .downloading else { return }
@@ -313,10 +367,11 @@ import WrathCore
     }
 
     private func save() {
+        guard canSaveHistory else { return }
         let snapshot = items.map(\.job)
-        let file = AppDirectories.history
+        let history = history
         persistence.async { [weak self] in
-            do { try JSONEncoder().encode(snapshot).write(to: file, options: .atomic) } catch {
+            do { try history.save(snapshot) } catch {
                 Task { @MainActor in self?.message = "Could not save download history: \(error.localizedDescription)" }
             }
         }
@@ -326,6 +381,7 @@ import WrathCore
         let token = OperationToken()
         pauseControl = DownloadPauseControl()
         self.token = token
+        runningID = item.id
         runner = Task { await run(item, token: token) }
     }
     func redactSystemProgress() { backgroundSession?.redactMediaDetails() }
@@ -334,7 +390,7 @@ import WrathCore
     private func run(_ item: JobItem, token: OperationToken) async {
         let background = DownloadBackgroundSession()
         backgroundSession = background
-        let directory = AppDirectories.working.appendingPathComponent(item.id.uuidString, isDirectory: true)
+        let directory = AppDirectories.working(for: item.id)
         do {
             let notice = try await background.begin(id: item.id, title: item.job.title) { [weak self, weak item] in
                 guard let self, let item else { return }
@@ -394,7 +450,7 @@ import WrathCore
         runner?.cancel()
         item.job.state = .failed
         item.job.error =
-            "Background download stopped by iOS or cancelled from system progress. Add the link again to retry."
+            "Background download stopped by iOS or cancelled from system progress. Retry to continue."
         message = item.job.error
         save()
     }
@@ -551,6 +607,10 @@ import WrathCore
     private func recordFailure(_ error: Error, for item: JobItem) {
         guard item.job.state.isActive else { return }
         let cancelled = Task.isCancelled
+        // The tracks downloaded but couldn't be processed, so retrying needs fresh ones.
+        if item.job.state == .processing {
+            try? FileManager.default.removeItem(at: AppDirectories.working(for: item.id))
+        }
         item.job.state = cancelled ? .cancelled : .failed
         item.job.error = cancelled ? nil : error.localizedDescription
         item.speed = 0
@@ -626,8 +686,9 @@ import WrathCore
             progressSnapshot(item), outcome: item.job.state,
             inForeground: UIApplication.shared.applicationState == .active)
         DownloadNotifier.post(for: item.job, hideDetails: AppLockServices.controller.isEnabled)
-        try? FileManager.default.removeItem(at: directory)
-        if item.job.state != .completed { items.removeAll { $0.id == item.id } }
+        // A failed download keeps its files and its place on the Downloads screen for Retry.
+        if item.job.state != .failed { try? FileManager.default.removeItem(at: directory) }
+        if item.job.state == .cancelled { items.removeAll { $0.id == item.id } }
         save()
         // Finishing the system task may suspend the app immediately. Wait for
         // the history write so a background completion survives the next launch.
@@ -636,6 +697,7 @@ import WrathCore
         }
         self.token = nil
         runner = nil
+        runningID = nil
         isDownloadOccupied = false
         backgroundSession = nil
         background.finish(success: item.job.state == .completed)

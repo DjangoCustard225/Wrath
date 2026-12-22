@@ -4,6 +4,7 @@ The native bridge (Sources/WrathBridge/Runtime.c) calls extract() and download()
 request and expects a JSON reply holding a plan, an availability, or an error message.
 """
 import copy
+import hashlib
 import importlib
 import json
 import math
@@ -26,6 +27,7 @@ from .runtime import (
     native_context,
     report,
     require_info,
+    retry_wait,
     safe_message,
 )
 from .social import social_cookie_jar, social_user_agent, user_error
@@ -57,6 +59,12 @@ def request_options(data, logger):
                                   exact_height=bool(data.get('exactQuality')), audio_track=options.get('audioTrack')))
     if inspecting:
         result['simulate'] = 'list_only'
+    else:
+        # A stream with a missing piece must fail rather than be saved with a gap.
+        result['skip_unavailable_fragments'] = False
+        # Ten retries each: about 45 seconds for a lost connection, and 17 for a piece the site refuses.
+        result['retry_sleep_functions'] = {'http': retry_wait(logger.context, 8),
+                                           'fragment': retry_wait(logger.context, 2)}
     cookies = []
     if not is_youtube_url(data.get('url')):
         social = data.get('socialAccess') or {}
@@ -178,6 +186,29 @@ class _TrackProgress:
         report(self.context, event)
 
 
+def _track_filename(directory, index, fmt):
+    """Where a track downloads to. Retrying a download finds its partial file by this name, so the name
+    changes whenever the site offers a different file for the track."""
+    identity = [fmt.get(key) for key in ('format_id', 'vcodec', 'acodec', 'width', 'height', 'fps', 'filesize')]
+    digest = hashlib.sha256(json.dumps(identity, default=str).encode()).hexdigest()[:12]
+    extension = re.sub(r'[^a-zA-Z0-9]', '', fmt.get('ext') or 'media')
+    return os.path.join(directory, f'track-{index}-{digest}.{extension}')
+
+
+def _transfer_failure(errors):
+    """Why yt-dlp gave up on a track, from the errors it logged."""
+    text = ' '.join(errors)
+    if re.search(r'fragment \d+ not found', text) and re.search(r'HTTP Error 4(?:04|10)\b', text):
+        return 'Part of this stream is missing from the site. Retry later, or choose another quality.'
+    if re.search(r'HTTP Error \d+', text):
+        return f'The site stopped the download. Retry to continue. ({errors[0]})'
+    if 'Giving up after' in text:
+        return 'The connection was lost. Retry to continue where the download stopped.'
+    if 'No space left' in text:
+        return 'There is not enough free space for this download. Free some space, then retry.'
+    return errors[0] if errors else 'The download stopped before it finished. Retry to continue.'
+
+
 def _download_track(ydl, info, fmt, filename, context):
     # Match upstream's per-track metadata merge before calling its
     # downloader. Keep original fragments, headers and options.
@@ -187,7 +218,7 @@ def _download_track(ydl, info, fmt, filename, context):
     track_info.update(fmt)
     success, _ = ydl.dl(filename, track_info)
     if not success:
-        raise ValueError('yt-dlp could not finish downloading the selected format.')
+        raise ValueError(_transfer_failure(ydl.params['logger'].errors))
     check_cancelled(context)
     if not os.path.isfile(filename) or os.path.getsize(filename) == 0:
         raise ValueError('The downloaded media track is empty.')
@@ -223,8 +254,7 @@ def download(request):
             for index, fmt in enumerate(formats):
                 checkpoint(context)
                 progress.start(index)
-                extension = re.sub(r'[^a-zA-Z0-9]', '', fmt.get('ext') or 'media')
-                filename = os.path.join(directory, f'track-{index}.{extension}')
+                filename = _track_filename(directory, index, fmt)
                 tracks.append(_download_track(ydl, info, fmt, filename, context))
             plan['tracks'] = tracks
             plan['warnings'] = logger.warnings

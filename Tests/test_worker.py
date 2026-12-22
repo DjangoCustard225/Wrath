@@ -2,10 +2,15 @@
 
 Run after `python3 Scripts/Prepare.py`:  python3 -m unittest discover -s Tests
 """
+import http.server
+import json
 import sys
+import tempfile
+import threading
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 RESOURCES = Path(__file__).resolve().parent.parent / 'Wrath' / 'Resources'
 sys.path[:0] = [str(RESOURCES), str(RESOURCES / 'packages')]
@@ -16,7 +21,7 @@ native.checkpoint = lambda context=None: False
 sys.modules.setdefault('wrath_native', native)
 
 import wrath_worker  # noqa: E402
-from wrath_worker import formats, gallery, social, sponsorblock, subtitles, urls  # noqa: E402
+from wrath_worker import formats, gallery, runtime, social, sponsorblock, subtitles, urls  # noqa: E402
 
 
 class PrewarmTests(unittest.TestCase):
@@ -153,6 +158,159 @@ class GalleryTests(unittest.TestCase):
         self.assertEqual(gallery.image_extension(b'0000ftypheic'), 'heic')
         self.assertIsNone(gallery.image_extension(b'0000ftypisom'))
         self.assertIsNone(gallery.image_extension(b'<!doctype html>'))
+
+
+class Site(http.server.BaseHTTPRequestHandler):
+    """A local site whose routes fail on request, to exercise real yt-dlp and gallery downloads."""
+    SEGMENTS = [bytes([number]) * 50_000 for number in range(1, 5)]
+    VIDEO = bytes(range(256)) * 4000
+    failing = {}
+    requests = []
+
+    def log_message(self, *_):
+        pass
+
+    def do_GET(self):
+        path = self.path.split('?')[0]
+        Site.requests.append((path, self.headers.get('Range')))
+        if path in Site.failing:
+            return self.reply(Site.failing[path], b'')
+        if path == '/video.m3u8':
+            parts = ''.join(f'#EXTINF:4,\n/{number}.ts\n' for number in range(4))
+            playlist = f'#EXTM3U\n#EXT-X-TARGETDURATION:4\n{parts}#EXT-X-ENDLIST\n'
+            return self.reply(200, playlist.encode(), 'application/vnd.apple.mpegurl')
+        if path.endswith('.ts'):
+            return self.reply(200, Site.SEGMENTS[int(path[1:-3])], 'video/mp2t')
+        if path.endswith('.jpg'):
+            return self.reply(200, b'\xff\xd8\xff' + path.encode() * 100, 'image/jpeg')
+        return self.send_video()
+
+    do_HEAD = do_GET
+
+    def send_video(self):
+        requested = self.headers.get('Range')
+        start = int(requested[6:].split('-')[0]) if requested else 0
+        total = len(Site.VIDEO)
+        self.send_response(206 if requested else 200)
+        self.send_header('Content-Type', 'video/mp4')
+        if requested:
+            self.send_header('Content-Range', f'bytes {start}-{total - 1}/{total}')
+        self.send_header('Content-Length', str(total - start))
+        self.end_headers()
+        if self.command == 'GET':
+            self.wfile.write(Site.VIDEO[start:])
+
+    def reply(self, status, body, kind='text/plain'):
+        self.send_response(status)
+        self.send_header('Content-Type', kind)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        if self.command == 'GET':
+            self.wfile.write(body)
+
+
+class TransferTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Site)
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        cls.base = f'http://127.0.0.1:{cls.server.server_port}'
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def setUp(self):
+        Site.failing, Site.requests = {}, []
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        # The waits themselves are tested separately.
+        patch = mock.patch.object(wrath_worker, 'retry_wait', lambda context, longest: lambda n: 0)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def download(self, path, kind='video'):
+        request = dict(url=self.base + path, kind=kind, quality=0, options={}, socialAccess={},
+                       cache=str(self.folder / 'cache'), directory=str(self.folder / 'job'))
+        with mock.patch.object(native, 'context', lambda: None, create=True), \
+                mock.patch.object(native, 'report', lambda *_: None, create=True):
+            return json.loads(wrath_worker.download(json.dumps(request)))
+
+    def saved(self, reply):
+        return Path(reply['plan']['tracks'][0]['url'].removeprefix('file://')).read_bytes()
+
+    def test_a_missing_piece_fails_and_retrying_continues_after_the_pieces_already_saved(self):
+        Site.failing = {'/2.ts': 404}
+        self.assertIn('missing from the site', self.download('/video.m3u8')['error'])
+        Site.failing, Site.requests = {}, []
+        self.assertEqual(self.saved(self.download('/video.m3u8')), b''.join(Site.SEGMENTS))
+        self.assertEqual({path for path, _ in Site.requests if path.endswith('.ts')}, {'/2.ts', '/3.ts'})
+
+    def test_explains_why_a_transfer_failed(self):
+        explain = wrath_worker._transfer_failure
+        self.assertIn('connection was lost', explain(['[download] Got error: timed out. Giving up after 10 retries']))
+        self.assertIn('free space', explain(['unable to write data: [Errno 28] No space left on device']))
+        self.assertIn('HTTP Error 403', explain(['[download] Got error: HTTP Error 403: Forbidden']))
+        self.assertEqual(explain(['Something else']), 'Something else')
+
+    def test_retrying_continues_a_partial_file(self):
+        reply = self.download('/video.mp4')
+        self.assertEqual(self.saved(reply), Site.VIDEO)
+        track = Path(reply['plan']['tracks'][0]['url'].removeprefix('file://'))
+        track.with_name(track.name + '.part').write_bytes(Site.VIDEO[:300_000])
+        track.unlink()
+        Site.requests = []
+        self.assertEqual(self.saved(self.download('/video.mp4')), Site.VIDEO)
+        self.assertIn(('/video.mp4', 'bytes=300000-'), Site.requests)
+
+    def test_a_different_file_never_continues_an_older_partial_one(self):
+        first = dict(format_id='137', height=1080, ext='mp4', filesize=100)
+        self.assertEqual(wrath_worker._track_filename('/d', 0, first), wrath_worker._track_filename('/d', 0, first))
+        self.assertNotEqual(wrath_worker._track_filename('/d', 0, first),
+                            wrath_worker._track_filename('/d', 0, first | dict(filesize=200)))
+
+    def test_retrying_a_gallery_keeps_the_images_already_saved(self):
+        import requests
+
+        def catalog(*_, **__):
+            session = requests.Session()
+            files = [dict(url=f'{self.base}/{name}.jpg?signature={len(Site.requests)}', extension='png',
+                          session=session, headers={}) for name in 'abc']
+            return dict(files=files, sessions=[session], title='Post', author='', skippedVideos=0, warnings=[])
+
+        with mock.patch.object(gallery, 'gallery_catalog', catalog):
+            Site.failing = {'/b.jpg': 503}
+            self.assertIn('error', self.download('/post', 'images'))
+            Site.failing, Site.requests = {}, []
+            plan = self.download('/post', 'images')['plan']
+        self.assertEqual([path for path, _ in Site.requests], ['/b.jpg', '/c.jpg'])
+        names = [file['filename'] for file in plan['galleryFiles']]
+        self.assertEqual(names, ['001.jpg', '002.jpg', '003.jpg'])
+        self.assertEqual(sorted(file.name for file in (self.folder / 'job/gallery').iterdir()), names)
+
+
+class RetryWaitTests(unittest.TestCase):
+    def test_waits_longer_each_time_up_to_a_limit(self):
+        clock = [0.0]
+
+        def sleep(seconds):
+            clock[0] += seconds
+
+        with mock.patch.object(runtime.time, 'monotonic', lambda: clock[0]), \
+                mock.patch.object(runtime.time, 'sleep', sleep):
+            waits = []
+            for attempt in range(6):
+                before = clock[0]
+                self.assertEqual(runtime.retry_wait(None, 8)(n=attempt), 0)
+                waits.append(round(clock[0] - before, 3))
+        self.assertEqual(waits, [0.5, 1, 2, 4, 8, 8])
+
+    def test_cancelling_ends_a_wait(self):
+        with mock.patch.object(native, 'checkpoint', lambda context=None: True), \
+                self.assertRaises(runtime.DownloadCancelled):
+            runtime.retry_wait(None, 8)(n=9)
 
 
 if __name__ == '__main__':

@@ -1,6 +1,7 @@
 """Cancellation, event reporting and log capture shared by every worker operation."""
 import json
 import re
+import time
 
 try:
     import wrath_native
@@ -21,6 +22,19 @@ def checkpoint(context):
     """Like check_cancelled, but also waits here while the download is paused."""
     if wrath_native and wrath_native.checkpoint(context):
         raise DownloadCancelled()
+
+
+def retry_wait(context, longest):
+    """A yt-dlp retry_sleep_functions entry. Waits 0.5, 1, 2… seconds, up to `longest`, so a short network
+    drop doesn't use up every retry at once. It waits here, rather than in yt-dlp, so Cancel still works."""
+    def wait(n):
+        deadline = time.monotonic() + min(longest, 0.5 * 2 ** min(n, 10))
+        checkpoint(context)
+        while (remaining := deadline - time.monotonic()) > 0:
+            time.sleep(min(0.1, remaining))
+            checkpoint(context)
+        return 0
+    return wait
 
 
 def native_context():
