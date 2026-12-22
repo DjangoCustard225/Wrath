@@ -69,8 +69,8 @@ struct WrathRoot: View {
                         item: item, cancel: { store.cancel(item) }, togglePause: { store.toggleDownloadPause(item) },
                         openWindow: store.hasProgressWindow ? { store.openProgressWindow() } : nil)
                 }
-            case .redditLogin:
-                SocialLoginView(site: .reddit)
+            case .login(let site):
+                SocialLoginView(site: site)
             }
         }
         .onChange(of: activeDownloadID, initial: true) { _, id in activeDownloadChanged(id) }
@@ -116,7 +116,7 @@ struct WrathRoot: View {
                     reconnectURL = url
                     reconnectRevision = SocialAccessStore.shared.revision
                     store.message = nil
-                    presentation.present(.redditLogin)
+                    presentation.present(.login(site))
                 }
             }
             Button("OK") {

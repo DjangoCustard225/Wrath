@@ -8,11 +8,11 @@ import Testing
         var presentation = AppSheetPresentation()
         presentation.present(.addLink)
         #expect(presentation.sheet == .addLink)
-        presentation.present(.redditLogin)
+        presentation.present(.login(.instagram))
         #expect(presentation.sheet == nil)
         #expect(presentation.isDismissing)
         presentation.didDismiss()
-        #expect(presentation.sheet == .redditLogin)
+        #expect(presentation.sheet == .login(.instagram))
         #expect(!presentation.isDismissing)
     }
 

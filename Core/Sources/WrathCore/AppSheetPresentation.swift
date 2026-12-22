@@ -5,13 +5,13 @@ public enum AppSheet: Equatable, Identifiable, Sendable {
     /// The add-link screen with a link filled in, from a reconnect retry or a shortcut.
     case prefilledLink(SharedLink)
     case download(UUID)
-    case redditLogin
+    case login(SocialPlatform)
     public var id: String {
         switch self {
         case .addLink: "add-link"
         case .prefilledLink(let link): "prefilled-link-" + link.url.absoluteString
         case .download(let id): "download-" + id.uuidString
-        case .redditLogin: "reddit-login"
+        case .login(let site): "login-" + site.rawValue
         }
     }
 }
