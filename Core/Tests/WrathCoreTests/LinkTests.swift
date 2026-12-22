@@ -87,4 +87,9 @@ import Testing
         #expect(SocialPlatform.reddit.acceptsCookieDomain(".reddit.com"))
         #expect(!SocialPlatform.reddit.acceptsCookieDomain(".accounts.google.com"))
     }
+
+    @Test func namesWebsitesWithoutTheirWWW() throws {
+        #expect(try #require(URL(string: "https://www.reddit.com/r/x")).siteName == "reddit.com")
+        #expect(try #require(URL(string: "https://m.youtube.com/watch")).siteName == "m.youtube.com")
+    }
 }

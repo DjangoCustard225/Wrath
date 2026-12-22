@@ -9,7 +9,7 @@ private struct ArtworkRequest: Hashable {
 struct MediaArtwork: View {
     let url: URL?
     let kind: MediaKind
-    var maxPixelSize = 192
+    let maxPixelSize: Int
     @State private var image: UIImage?
     var body: some View {
         // The image overlays a flexible rectangle so decoded dimensions never

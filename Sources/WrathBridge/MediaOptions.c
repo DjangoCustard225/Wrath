@@ -118,7 +118,7 @@ static int next_keyframe(AVFormatContext *format, int index, double wanted, doub
     return result;
 }
 int wrath_prepare_segments(AVFormatContext *video, int video_index, double duration,
-                          const WrathSegment *segments, int count, int align, WrathToken *token,
+                          const WrathSegment *segments, int count, WrathToken *token,
                           WrathCut **cuts, int *cut_count) {
     *cuts=NULL; *cut_count=0;
     if(!segments || count<=0) return 0;
@@ -131,13 +131,13 @@ int wrath_prepare_segments(AVFormatContext *video, int video_index, double durat
         if(!isfinite(start) || !isfinite(end) || start<0 || end<=start) continue;
         if(duration>0) end=fmin(end,duration);
         if(start>=end) continue;
-        result[used++]=(WrathCut){start,end,segments[i].category};
+        result[used++]=(WrathCut){start,end};
     }
     qsort(result,used,sizeof(WrathCut),compare_cuts);
     int merged=0;
     for(int i=0;i<used;i++) {
         WrathCut cut=result[i];
-        if(align && video) {
+        if(video) {
             int status=next_keyframe(video,video_index,cut.start,duration,token,&cut.start);
             if(status>=0) status=next_keyframe(video,video_index,cut.end,duration,token,&cut.end);
             if(status<0) { av_free(result); return status; }
@@ -146,14 +146,14 @@ int wrath_prepare_segments(AVFormatContext *video, int video_index, double durat
         if(merged && cut.start<=result[merged-1].end+0.000001) result[merged-1].end=fmax(result[merged-1].end,cut.end);
         else result[merged++]=cut;
     }
-    if(align && video) {
+    if(video) {
         AVStream *stream=video->streams[video_index];
         int64_t start=stream->start_time==AV_NOPTS_VALUE ? 0 : stream->start_time;
         int status=av_seek_frame(video,video_index,start,AVSEEK_FLAG_BACKWARD);
         if(status<0) { av_free(result); return status; }
         avformat_flush(video);
     }
-    if(align && duration>0 && merged==1 && result[0].start<0.000001 && result[0].end>=duration-0.001) {
+    if(duration>0 && merged==1 && result[0].start<0.000001 && result[0].end>=duration-0.001) {
         av_free(result); return AVERROR_INVALIDDATA;
     }
     *cuts=result; *cut_count=merged;
@@ -166,32 +166,6 @@ double wrath_removed_before(const WrathCut *cuts, int count, double time, int *s
         if(time+0.000001>=cuts[i].end) removed+=cuts[i].end-cuts[i].start;
     }
     return removed;
-}
-static int add_chapter(AVFormatContext *output, double start, double end, const char *title) {
-    if(end<=start) return 0;
-    AVChapter **chapters=av_realloc_array(output->chapters,output->nb_chapters+1,sizeof(AVChapter *));
-    if(!chapters) return AVERROR(ENOMEM);
-    output->chapters=chapters;
-    AVChapter *chapter=av_mallocz(sizeof(AVChapter));
-    if(!chapter) return AVERROR(ENOMEM);
-    chapter->id=output->nb_chapters; chapter->time_base=(AVRational){1,1000};
-    chapter->start=llround(start*1000); chapter->end=llround(end*1000);
-    av_dict_set(&chapter->metadata,"title",title,0);
-    output->chapters[output->nb_chapters++]=chapter;
-    return 0;
-}
-int wrath_add_chapters(AVFormatContext *output, const WrathCut *cuts, int count, double duration) {
-    static const char *titles[]={"Sponsor","Self-promotion","Subscribe & like reminder","Intro","Outro","Preview","Non-music section","Filler"};
-    double position=0;
-    for(int i=0;i<count;i++) {
-        int result=add_chapter(output,position,cuts[i].start,"Content");
-        if(result<0) return result;
-        const char *title=cuts[i].category>=0 && cuts[i].category<8 ? titles[cuts[i].category] : "SponsorBlock segment";
-        result=add_chapter(output,cuts[i].start,cuts[i].end,title);
-        if(result<0) return result;
-        position=cuts[i].end;
-    }
-    return add_chapter(output,position,duration,"Content");
 }
 // ImageIO already validates and converts artwork to JPEG on iOS. Read its bytes
 // directly: the bundled FFmpeg intentionally has no image demuxer or decoder.
@@ -269,7 +243,7 @@ int wrath_add_artwork(AVFormatContext *output, const char *path, const char *ext
             cover->codecpar->extradata=av_mallocz(packet->size+AV_INPUT_BUFFER_PADDING_SIZE);
             if(!cover->codecpar->extradata) { result=AVERROR(ENOMEM); goto done; }
             memcpy(cover->codecpar->extradata,packet->data,packet->size); cover->codecpar->extradata_size=packet->size;
-            av_dict_set(&cover->metadata,"filename",parameters->codec_id==AV_CODEC_ID_PNG ? "cover.png" : "cover.jpg",0);
+            av_dict_set(&cover->metadata,"filename","cover.jpg",0);
             av_dict_set(&cover->metadata,"mimetype",mime,0);
         } else {
             result=avcodec_parameters_copy(cover->codecpar,parameters); if(result<0) goto done;

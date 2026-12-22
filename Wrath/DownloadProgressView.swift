@@ -202,7 +202,7 @@ extension JobItem {
     /// Who published it, or the website when the source names nobody.
     var downloadSource: String? {
         let author = [job.author, job.codecAvailability?.author ?? ""].first { !$0.isEmpty }
-        return author ?? job.sourceURL.host()?.replacing(/^www\./, with: "")
+        return author ?? job.sourceURL.siteName
     }
     var downloadQuality: String {
         switch job.kind {

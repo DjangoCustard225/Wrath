@@ -34,7 +34,6 @@ struct DownloadEvent: Decodable, Sendable {
     let total: Int64?
     let speed: Double?
     let eta: Double?
-    let finished: Bool?
     let fraction: Double?
     let imageIndex: Int?
     let imageCount: Int?
@@ -197,9 +196,7 @@ final class MediaEngine: @unchecked Sendable {
                 // remux work. Drop it before entering the embedded interpreter.
                 guard !token.isCancelled else { throw CancellationError() }
                 let request: [String: Any] = [
-                    "url": url.absoluteString, "kind": "video", "quality": 0,
-                    "cache": cache.path, "operation": "inspect",
-                    "socialAccess": social,
+                    "url": url.absoluteString, "cache": cache.path, "operation": "inspect", "socialAccess": social,
                 ]
                 let data = try JSONSerialization.data(withJSONObject: request)
                 guard
@@ -251,18 +248,16 @@ final class MediaEngine: @unchecked Sendable {
             return try decodeBridgeReply(raw, as: SavedMediaInfo.self)
         }
     }
-    /// Combines up to two local or remote inputs into `output`, returning the file with its chosen extension.
+    /// Combines one or two local files into `output`, returning the file with its chosen extension.
     func remux(
-        inputs: [URL], headers: [String] = [], output: URL, audioOnly: Bool, token: OperationToken,
-        cover: URL? = nil, segments: [SponsorSegment] = [], sponsorMode: SponsorMode = .off,
-        subtitle: MediaSubtitle? = nil,
+        inputs: [URL], output: URL, audioOnly: Bool, token: OperationToken,
+        cover: URL?, segments: [SponsorSegment], subtitle: MediaSubtitle?,
         progress: @escaping @Sendable (ProcessingPhase, Double?) -> Void
     ) async throws -> URL {
         guard let first = inputs.first, inputs.count <= 2 else {
             throw EngineFailure(message: "Media processing needs one or two inputs.")
         }
         let second = inputs.dropFirst().first
-        @Sendable func location(_ url: URL) -> String { url.isFileURL ? url.path : url.absoluteString }
         /// Reads a NUL-terminated C string the bridge wrote into a fixed buffer.
         @Sendable func text(_ buffer: [CChar]) -> String {
             String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
@@ -276,9 +271,7 @@ final class MediaEngine: @unchecked Sendable {
             let context = Unmanaged.passUnretained(reporter).toOpaque()
             var error = [CChar](repeating: 0, count: 512)
             var ext = [CChar](repeating: 0, count: 16)
-            let nativeSegments = segments.map {
-                WrathSegment(start: $0.start, end: $0.end, category: Int32($0.category.index))
-            }
+            let nativeSegments = segments.map { WrathSegment(start: $0.start, end: $0.end) }
             let texts = (subtitle?.cues ?? []).map { strdup($0.text) }
             defer {
                 for text in texts { free(text) }
@@ -289,12 +282,9 @@ final class MediaEngine: @unchecked Sendable {
             let result = nativeSegments.withUnsafeBufferPointer { buffer in
                 nativeCues.withUnsafeBufferPointer { captions in
                     wrath_remux(
-                        location(first), headers.first ?? "", second.map(location) ?? "",
-                        headers.dropFirst().first ?? "", output.path, audioOnly ? 1 : 0,
+                        first.path, second?.path ?? "", output.path, audioOnly ? 1 : 0,
                         token.pointer, context, &error, Int32(error.count), &ext, Int32(ext.count),
-                        cover?.path ?? "",
-                        buffer.baseAddress, Int32(buffer.count),
-                        sponsorMode == .remove ? 2 : (sponsorMode == .chapters ? 1 : 0),
+                        cover?.path ?? "", buffer.baseAddress, Int32(buffer.count),
                         captions.baseAddress, Int32(captions.count), subtitle?.language ?? "und",
                         subtitle?.name ?? "Subtitles",
                         { phase, value, context in

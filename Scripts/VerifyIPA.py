@@ -30,21 +30,18 @@ def macho(data):
     _, cpu, _, _kind, count, _, _, _ = struct.unpack_from('<IIIIIIII', data)
     assert cpu == 0x100000c, f'Unexpected CPU: {cpu:x}'
     offset = 32
-    dependencies, rpaths = [], []
+    dependencies = []
     minimum = None
     for _ in range(count):
         command, size = struct.unpack_from('<II', data, offset)
         if command in (0xc, 0x80000018, 0x8000001f):
             start = struct.unpack_from('<I', data, offset + 8)[0]
             dependencies.append(data[offset + start:offset + size].split(b'\0')[0].decode())
-        elif command == 0x8000001c:
-            start = struct.unpack_from('<I', data, offset + 8)[0]
-            rpaths.append(data[offset + start:offset + size].split(b'\0')[0].decode())
         elif command in (0x32, 0x25):
             version = struct.unpack_from('<I', data, offset + (12 if command == 0x32 else 8))[0]
             minimum = (version >> 16, (version >> 8) & 255, version & 255)
         offset += size
-    return dependencies, rpaths, minimum
+    return dependencies, minimum
 
 
 def component_versions():
@@ -131,7 +128,7 @@ def verify(path, require_adaptive_icon=False):
                 binaries.append(binary)
                 frameworks.append(binary)
         for binary in binaries:
-            dependencies, _rpaths, minimum = macho(archive.read(binary))
+            dependencies, minimum = macho(archive.read(binary))
             assert minimum is not None and minimum <= supported, f'{binary}: minimum OS {minimum} exceeds {supported}'
             for dependency in dependencies:
                 if dependency.startswith('@rpath/'):

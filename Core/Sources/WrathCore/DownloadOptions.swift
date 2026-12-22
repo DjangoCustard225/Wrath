@@ -16,15 +16,10 @@ public enum AudioCodec: String, Codable, CaseIterable, Sendable {
     case automatic, aac, opus
     public var label: String { self == .automatic ? "Automatic" : rawValue.uppercased() }
 }
-public enum SponsorMode: String, Codable, CaseIterable, Sendable {
-    case off, chapters, remove
-    public var label: String {
-        switch self {
-        case .off: "Off"
-        case .chapters: "Mark chapters"
-        case .remove: "Remove segments"
-        }
-    }
+public enum SponsorMode: String, Codable, Sendable {
+    case off, remove
+    /// Only in records from early builds, which could mark segments instead of removing them.
+    case chapters
 }
 public enum SponsorCategory: String, Codable, CaseIterable, Sendable {
     case sponsor, selfpromo, interaction, intro, outro, preview
@@ -42,12 +37,10 @@ public enum SponsorCategory: String, Codable, CaseIterable, Sendable {
         case .filler: "Filler"
         }
     }
-    public var index: Int { Self.allCases.firstIndex(of: self)! }
 }
 public struct SponsorSegment: Codable, Sendable {
     public let start: Double
     public let end: Double
-    public let category: SponsorCategory
 }
 public struct DownloadOptions: Codable, Equatable, Sendable {
     public var videoCodec: VideoCodec = .automatic

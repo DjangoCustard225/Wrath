@@ -10,12 +10,11 @@
 #include <libavutil/intreadwrite.h>
 #include <libavutil/mem.h>
 #endif
-typedef struct { double start, end; int category; } WrathCut;
+typedef struct { double start, end; } WrathCut;
 int wrath_prepare_segments(AVFormatContext *video, int video_index, double duration,
-                          const WrathSegment *segments, int count, int align, WrathToken *token,
+                          const WrathSegment *segments, int count, WrathToken *token,
                           WrathCut **cuts, int *cut_count);
 double wrath_removed_before(const WrathCut *cuts, int count, double time, int *skip);
-int wrath_add_chapters(AVFormatContext *output, const WrathCut *cuts, int count, double duration);
 int wrath_add_artwork(AVFormatContext *output, const char *path, const char *extension, WrathToken *token, AVPacket **picture);
 typedef struct {
     WrathSubtitleCue *cues;

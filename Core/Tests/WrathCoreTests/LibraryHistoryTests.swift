@@ -70,4 +70,20 @@ import Testing
         #expect(restored.jobs.isEmpty && restored.problem != nil && restored.canSave)
         #expect(try damaged.count == 1)
     }
+
+    @Test func readsRecordsWithFieldsLaterVersionsDropped() throws {
+        var job = DownloadJob(
+            url: try #require(URL(string: "https://youtu.be/abcdefghijk")), kind: .video, quality: .fullHD)
+        job.options?.sponsorMode = .chapters
+        job.codecAvailability = CodecAvailability(choices: [], title: "Saved")
+        var record = try #require(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(job)) as? [String: Any])
+        var availability = try #require(record["codecAvailability"] as? [String: Any])
+        availability.merge(["formatCount": 12, "maxHeight": 1080, "estimatedBytes": 5000]) { $1 }
+        record["codecAvailability"] = availability
+        let restored = try JSONDecoder().decode(
+            DownloadJob.self, from: JSONSerialization.data(withJSONObject: record))
+        #expect(restored.codecAvailability == job.codecAvailability)
+        #expect(restored.effectiveOptions.sponsorMode == .chapters)
+    }
 }

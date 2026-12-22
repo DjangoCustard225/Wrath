@@ -50,22 +50,7 @@ public struct Quality: RawRepresentable, Codable, Hashable, Sendable {
 }
 public struct MediaTrack: Codable, Sendable {
     public let url: URL
-    public let headers: [String: String]
-    public let role: String
-    public let streaming: Bool
     public let bytes: Int64?
-    public let chunkSize: Int64?
-    public init(
-        url: URL, headers: [String: String] = [:], role: String = "video", streaming: Bool = false, bytes: Int64? = nil,
-        chunkSize: Int64? = nil
-    ) {
-        self.url = url
-        self.headers = headers
-        self.role = role
-        self.streaming = streaming
-        self.bytes = bytes
-        self.chunkSize = chunkSize
-    }
 }
 public struct SubtitleCue: Codable, Sendable {
     public let start: Double
@@ -80,11 +65,8 @@ public struct MediaSubtitle: Codable, Sendable {
 public struct MediaPlan: Codable, Sendable {
     public let title: String
     public let author: String
-    public let source: String
-    public let duration: Double?
     public let thumbnail: URL?
     public let tracks: [MediaTrack]
-    public let quality: String
     public let sponsorSegments: [SponsorSegment]?
     public let subtitle: MediaSubtitle?
     public let subtitleWarning: String?
@@ -139,6 +121,10 @@ public struct DownloadJob: Identifiable, Codable, Sendable {
         title = url.host ?? "New download"
         self.options = options
     }
+}
+extension URL {
+    /// The website's name, such as "reddit.com".
+    public var siteName: String? { host().map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 } }
 }
 public enum LinkInput {
     // A constant, valid pattern, compiled once.

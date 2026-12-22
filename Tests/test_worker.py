@@ -52,7 +52,7 @@ class SponsorBlockTests(unittest.TestCase):
             {'segment': [3, 4], 'category': 'intro'},
         )
         segments = sponsorblock.parse_sponsor_segments(records, 'abc', ['sponsor'], 10)
-        self.assertEqual(segments, [{'start': 1.0, 'end': 2.0, 'category': 'sponsor'}])
+        self.assertEqual(segments, [{'start': 1.0, 'end': 2.0}])
 
     def test_clamps_to_the_video_and_skips_mismatched_records(self):
         records = self.records({'segment': [3, 20], 'category': 'intro'})

@@ -19,7 +19,7 @@ import yt_dlp
 from yt_dlp.networking.exceptions import HTTPError
 from yt_dlp.utils import update_url_query
 
-from .formats import codec_availability, make_plan, selected_formats, selector, supported_format, track_role
+from .formats import codec_availability, make_plan, selected_formats, selector, supported_format
 from .gallery import GalleryLimitError, clear_gallery_cache, download_gallery, gallery_availability, gallery_catalog
 from .runtime import (
     DownloadCancelled,
@@ -89,7 +89,7 @@ def request_options(data, logger):
 
 
 def prepare_plan(info, data, ydl):
-    plan = make_plan(info, data['kind'])
+    plan = make_plan(info)
     options = data.get('options') or {}
     if options.get('embedSubtitles') and data['kind'] == 'video':
         try:
@@ -141,27 +141,23 @@ def prewarm(_request):
 
 
 def extract(request):
-    """Inspects a link (operation 'inspect'), resolves a plan, or clears the inspection cache."""
+    """Checks what a link offers (operation 'inspect'), or clears the inspection cache."""
     data = None
     try:
         data = json.loads(request)
         check_cancelled()
-        operation = data.get('operation')
-        if operation == 'clearInspectionCache':
+        if data['operation'] == 'clearInspectionCache':
             clear_gallery_cache()
             return json.dumps({'cleared': True})
-        if operation == 'inspect':
-            availability = _inspect_gallery(data)
-            if availability:
-                return json.dumps({'availability': availability})
+        availability = _inspect_gallery(data)
+        if availability:
+            return json.dumps({'availability': availability})
         logger = QuietLogger()
         params, cookies = request_options(data, logger)
-        with _open(params, cookies, InspectionYoutubeDL if operation == 'inspect' else yt_dlp.YoutubeDL) as ydl:
+        with _open(params, cookies, InspectionYoutubeDL) as ydl:
             info = require_info(ydl.extract_info(data['url'], download=False), logger)
             check_cancelled()
-            if operation == 'inspect':
-                return json.dumps({'availability': codec_availability(info, ydl)})
-            return json.dumps({'plan': prepare_plan(info, data, ydl)})
+            return json.dumps({'availability': codec_availability(info, ydl)})
     except (DownloadCancelled, Exception) as error:
         return _error_reply(error, data)
 
@@ -190,7 +186,7 @@ class _TrackProgress:
         self.last_report = now
         event = dict(type='progress', index=self.index, bytes=status.get('downloaded_bytes') or 0,
                      total=self.total or status.get('total_bytes') or status.get('total_bytes_estimate') or 0,
-                     speed=status.get('speed'), eta=status.get('eta'), finished=finished)
+                     speed=status.get('speed'), eta=status.get('eta'))
         for key in ('bytes', 'total', 'speed', 'eta'):
             value = event[key]
             if value is not None and (not isinstance(value, (float, int)) or not math.isfinite(value) or value < 0):
@@ -278,8 +274,7 @@ def _download_track(ydl, info, fmt, filename, context):
     check_cancelled(context)
     if not os.path.isfile(filename) or os.path.getsize(filename) == 0:
         raise ValueError('The downloaded media track is empty.')
-    return dict(url=Path(filename).as_uri(), headers={}, role=track_role(fmt), streaming=False,
-                bytes=os.path.getsize(filename))
+    return dict(url=Path(filename).as_uri(), bytes=os.path.getsize(filename))
 
 
 def _download_tracks(connect, ydl, info, directory, progress):

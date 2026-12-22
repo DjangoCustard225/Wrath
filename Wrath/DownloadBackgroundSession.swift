@@ -22,14 +22,14 @@ import WrathCore
     var showsSystemProgress: Bool { continuedTask != nil }
 
     /// Returns a user-facing notice only when iOS 26 declines continued work.
-    func begin(id: UUID, title: String, onExpiration: @escaping () -> Void) async throws -> String? {
+    func begin(id: UUID, onExpiration: @escaping () -> Void) async throws -> String? {
         try Task.checkCancellation()
         expiration = onExpiration
         if #available(iOS 26, *) {
             return try await withTaskCancellationHandler {
                 try await withCheckedThrowingContinuation { continuation in
                     waiting = continuation
-                    submit(id: id, title: title)
+                    submit(id: id)
                 }
             } onCancel: {
                 Task { @MainActor in self.finish(success: false) }
@@ -40,7 +40,7 @@ import WrathCore
     }
 
     @available(iOS 26, *)
-    private func submit(id: UUID, title: String) {
+    private func submit(id: UUID) {
         // Never expose a media title while permission and privacy changes race.
         // The first progress update supplies a title only if app lock is off.
         let title = BackgroundDownloadProgress.privateTitle

@@ -134,16 +134,11 @@ public struct CodecAvailability: Codable, Equatable, Sendable {
     public let title: String?
     public let author: String?
     public let duration: Double?
-    public let formatCount: Int?
-    public let maxHeight: Int?
-    public let estimatedBytes: Int64?
     /// Separate audio streams, best first. Empty when the source only offers combined streams.
     public let audioTracks: [AudioTrackChoice]
     public init(
         choices: [CodecChoice], audioTracks: [AudioTrackChoice] = [], thumbnailAvailable: Bool = false,
-        title: String? = nil,
-        author: String? = nil, duration: Double? = nil, formatCount: Int? = nil,
-        maxHeight: Int? = nil, estimatedBytes: Int64? = nil, exactQualities: Bool = false,
+        title: String? = nil, author: String? = nil, duration: Double? = nil, exactQualities: Bool = false,
         subtitles: [SubtitleChoice] = [], thumbnail: URL? = nil, gallery: GalleryInfo? = nil
     ) {
         self.choices = choices
@@ -152,17 +147,14 @@ public struct CodecAvailability: Codable, Equatable, Sendable {
         self.title = title
         self.author = author
         self.duration = duration
-        self.formatCount = formatCount
-        self.maxHeight = maxHeight
-        self.estimatedBytes = estimatedBytes
         self.exactQualities = exactQualities
         self.subtitles = subtitles
         self.thumbnail = thumbnail
         self.gallery = gallery
     }
     private enum CodingKeys: String, CodingKey {
-        case choices, thumbnailAvailable, thumbnail, subtitles, exactQualities, title, author, duration, formatCount,
-            maxHeight, estimatedBytes, gallery, audioTracks
+        case choices, thumbnailAvailable, thumbnail, subtitles, exactQualities, title, author, duration, gallery,
+            audioTracks
     }
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -175,9 +167,6 @@ public struct CodecAvailability: Codable, Equatable, Sendable {
         title = try values.decodeIfPresent(String.self, forKey: .title)
         author = try values.decodeIfPresent(String.self, forKey: .author)
         duration = try values.decodeIfPresent(Double.self, forKey: .duration)
-        formatCount = try values.decodeIfPresent(Int.self, forKey: .formatCount)
-        maxHeight = try values.decodeIfPresent(Int.self, forKey: .maxHeight)
-        estimatedBytes = try values.decodeIfPresent(Int64.self, forKey: .estimatedBytes)
         gallery = try values.decodeIfPresent(GalleryInfo.self, forKey: .gallery)
     }
     private func matches(_ choice: CodecChoice, kind: MediaKind, quality: Quality) -> Bool {

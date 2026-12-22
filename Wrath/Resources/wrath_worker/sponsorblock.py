@@ -17,11 +17,10 @@ UNAVAILABLE = 'SponsorBlock is unavailable. Retry or turn SponsorBlock off.'
 
 
 def _segment(segment, categories, duration):
-    """A clamped (start, end, category), or None when the segment is unusable."""
+    """A clamped (start, end), or None when the segment is unusable."""
     if not isinstance(segment, dict):
         return None
-    category = segment.get('category')
-    if category not in categories or segment.get('actionType', 'skip') != 'skip':
+    if segment.get('category') not in categories or segment.get('actionType', 'skip') != 'skip':
         return None
     try:
         start, end = (float(x) for x in segment['segment'])
@@ -35,11 +34,11 @@ def _segment(segment, categories, duration):
         if reported_duration and abs(reported_duration - duration) > max(2, duration * .01):
             return None
         end = min(end, duration)
-    return (start, end, category) if start < end else None
+    return (start, end) if start < end else None
 
 
 def parse_sponsor_segments(records, video_id, categories, duration):
-    seen = {}  # Ordered, so segments that tie on time keep the server's order.
+    seen = set()
     for record in records:
         if not isinstance(record, dict) or record.get('videoID') != video_id:
             continue
@@ -48,9 +47,8 @@ def parse_sponsor_segments(records, video_id, categories, duration):
         for segment in record['segments']:
             key = _segment(segment, categories, duration)
             if key:
-                seen.setdefault(key)
-    result = [dict(start=start, end=end, category=category) for start, end, category in seen]
-    return sorted(result, key=lambda x: (x['start'], x['end']))[:500]
+                seen.add(key)
+    return [dict(start=start, end=end) for start, end in sorted(seen)][:500]
 
 
 def sponsor_segments(info, options):

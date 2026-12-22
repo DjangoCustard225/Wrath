@@ -214,10 +214,7 @@ private struct FormatChoices: View {
 }
 
 private enum ShareAddress {
-    static func host(_ link: URL) -> String {
-        let host = link.host() ?? link.absoluteString
-        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
-    }
+    static func host(_ link: URL) -> String { link.siteName ?? link.absoluteString }
 
     /// The link without its scheme, for showing rather than opening.
     static func display(_ link: URL) -> String {

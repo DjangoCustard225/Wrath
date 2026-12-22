@@ -9,15 +9,17 @@ import WrathCore
     private var totals: [Int64]
     private var lastTime = ProcessInfo.processInfo.systemUptime
     private var meter = TransferPresentationMeter()
+    private var upstreamSpeed: Double?
+    private var upstreamETA: Double?
+    private var lastProgressTime = ProcessInfo.processInfo.systemUptime
+
     init(item: JobItem, tracks: [MediaTrack]) {
         self.item = item
         bytes = Array(repeating: 0, count: tracks.count)
         // Use declared sizes until upstream supplies updated transfer totals.
         totals = tracks.map { max(0, $0.bytes ?? 0) }
     }
-    private var upstreamSpeed: Double?
-    private var upstreamETA: Double?
-    private var lastProgressTime = ProcessInfo.processInfo.systemUptime
+
     func update(index: Int, bytes: Int64, total: Int64, speed: Double?, eta: Double?) {
         guard item.job.state == .downloading, !item.isPaused else { return }
         guard self.bytes.indices.contains(index) else { return }
@@ -28,6 +30,7 @@ import WrathCore
         if total > 0 { totals[index] = total }
         refresh()
     }
+
     func refresh() {
         guard item.job.state == .downloading else { return }
         if item.isPaused {
@@ -408,6 +411,7 @@ import WrathCore
     }
 
     func redactSystemProgress() { backgroundSession?.redactMediaDetails() }
+
     // MARK: - Running a download
 
     private func run(_ item: JobItem, token: OperationToken) async {
@@ -463,7 +467,7 @@ import WrathCore
         }
         hasProgressWindow = keepAlive.hasWindow
         if awake { return nil }
-        let notice = try await background.begin(id: item.id, title: item.job.title) { [weak self, weak item] in
+        let notice = try await background.begin(id: item.id) { [weak self, weak item] in
             guard let self, let item else { return }
             self.stopForSystem(item, token: token)
         }
@@ -617,7 +621,6 @@ import WrathCore
     private func process(
         _ plan: MediaPlan, for item: JobItem, cover: URL?, in directory: URL, token: OperationToken
     ) async throws -> URL {
-        let options = item.job.effectiveOptions
         // Media bytes are already local; FFmpeg only processes local inputs.
         let inputs = plan.tracks.map(\.url)
         let processed = try await ArtworkRecovery.finish(cover: cover) { artwork in
@@ -628,8 +631,7 @@ import WrathCore
                 return try await MediaEngine.shared.remux(
                     inputs: inputs, output: directory.appendingPathComponent("finished"),
                     audioOnly: item.job.kind == .audio, token: token,
-                    cover: artwork, segments: plan.sponsorSegments ?? [], sponsorMode: options.sponsorMode,
-                    subtitle: subtitle
+                    cover: artwork, segments: plan.sponsorSegments ?? [], subtitle: subtitle
                 ) { [weak item] phase, progress in
                     Task { @MainActor in
                         guard let item, item.job.state == .processing, !item.isPaused,

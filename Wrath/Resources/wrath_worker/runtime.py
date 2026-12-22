@@ -9,6 +9,9 @@ except ImportError:  # Allows host-side integration tests.
     wrath_native = None
 
 
+NO_INFO = 'yt-dlp did not return media information for this link.'
+
+
 class DownloadCancelled(BaseException):
     """Leave upstream retry loops immediately without changing downloader code."""
 
@@ -82,4 +85,4 @@ def require_info(info, logger):
         return info
     if logger.errors:
         raise ValueError(logger.errors[-1])
-    raise ValueError('yt-dlp did not return media information for this link.')
+    raise ValueError(NO_INFO)

@@ -5,7 +5,7 @@ import urllib.parse
 
 import yt_dlp
 
-from .runtime import QuietLogger, check_cancelled
+from .runtime import NO_INFO, QuietLogger, check_cancelled
 from .subtitles import subtitle_catalog
 from .urls import thumbnail_url
 
@@ -13,7 +13,6 @@ from .urls import thumbnail_url
 VIDEO_CODECS = {'h264': ('avc1', 'h264'), 'hevc': ('hev1', 'hvc1', 'hevc', 'h265'),
                 'av1': ('av01', 'av1'), 'vp9': ('vp09', 'vp9')}
 AUDIO_CODECS = {'aac': ('mp4a', 'aac'), 'opus': ('opus',)}
-NO_INFO = 'yt-dlp did not return media information for this link.'
 
 
 def _codec_pattern(codecs, choice):
@@ -77,46 +76,24 @@ def require_single_video(info):
         raise ValueError('Live streams are not supported. Try again after the stream has ended.')
 
 
-def track_role(fmt):
-    return 'audio' if fmt.get('vcodec') == 'none' else 'video'
-
-
-def _plan_track(fmt, info):
+def _plan_track(fmt):
     url = fmt.get('url', '')
     if urllib.parse.urlparse(url).scheme not in ('https', 'http'):
         raise ValueError('This source did not provide a downloadable HTTP stream.')
     protocol = fmt.get('protocol') or 'https'
     if protocol not in ('https', 'http', 'm3u8', 'm3u8_native', 'http_dash_segments', 'file'):
         raise ValueError('This stream format is not supported yet.')
-    headers = {str(k): str(v) for k, v in (fmt.get('http_headers') or info.get('http_headers') or {}).items()
-               if '\r' not in str(k) + str(v) and '\n' not in str(k) + str(v)}
-    return dict(url=url, headers=headers, role=track_role(fmt), streaming=protocol.startswith('m3u8'),
-                bytes=fmt.get('filesize'), chunkSize=(fmt.get('downloader_options') or {}).get('http_chunk_size'))
+    return dict(url=url, bytes=fmt.get('filesize'))
 
 
-def make_plan(info, kind):
+def make_plan(info):
     require_single_video(info)
-    formats = [fmt for fmt in (info.get('requested_formats') or [info]) if isinstance(fmt, dict)]
-    tracks = [_plan_track(fmt, info) for fmt in formats]
+    tracks = [_plan_track(fmt) for fmt in selected_formats(info)]
     if not tracks or len(tracks) > 2:
         raise ValueError('No compatible media tracks were found.')
-    height = max((f.get('height') or 0 for f in formats), default=0)
     return dict(title=info.get('title') or info.get('id') or 'Download',
                 author=info.get('uploader') or info.get('channel') or '',
-                source=info.get('extractor_key') or 'Web', duration=info.get('duration'),
-                thumbnail=thumbnail_url(info), tracks=tracks,
-                quality=(f'{height}p' if height else 'Video') if kind == 'video' else _audio_label(formats))
-
-
-def _audio_label(formats):
-    audio = next((f for f in formats if f.get('acodec') not in (None, 'none')), None)
-    if audio is None:
-        return 'Original audio'
-    name = {'aac': 'AAC', 'opus': 'Opus'}.get(_audio_codec_name(str(audio['acodec'])), 'Audio')
-    # A combined stream's total bitrate includes video, so only its audio bitrate counts.
-    combined = audio.get('vcodec') != 'none'
-    bitrate = _whole(audio.get('abr') if combined else audio.get('abr') or audio.get('tbr'))
-    return f'{name} {bitrate} kbps' if bitrate else name
+                thumbnail=thumbnail_url(info), tracks=tracks)
 
 
 def _positive(value):
@@ -219,4 +196,4 @@ def codec_availability(info, ydl=None):
                 thumbnail=thumbnail, subtitles=[metadata for metadata, _ in subtitle_catalog(info)],
                 title=str(info.get('title') or info.get('id') or '')[:300],
                 author=str(info.get('uploader') or info.get('channel') or '')[:200],
-                duration=info.get('duration'), formatCount=len(formats), maxHeight=max(heights) if heights else None)
+                duration=info.get('duration'))

@@ -33,7 +33,7 @@ enum AppDirectories {
 
     /// Sets aside every working folder except those of `ids`. Moving is instant, however large the leftovers;
     /// `removeDiscardedWorking` deletes them later.
-    static func discardWorking(keeping ids: Set<UUID> = []) throws {
+    static func discardWorking(keeping ids: Set<UUID>) throws {
         let files = FileManager.default
         try files.createDirectory(at: working, withIntermediateDirectories: true)
         let kept = Set(ids.map(\.uuidString))
