@@ -519,11 +519,10 @@ import WrathCore
     private func glance(at item: JobItem) -> DownloadGlance {
         let progress = progressSnapshot(item)
         artwork.show(progress.hidesDetails ? nil : item.downloadArtwork)
-        let source = item.job.author.isEmpty ? item.job.sourceURL.host() : item.job.author
         return DownloadGlance(
             id: item.id, progress: progress, state: item.job.state, paused: item.isPaused,
-            source: progress.hidesDetails ? nil : source, picture: artwork.picture, thumbnail: artwork.thumbnail,
-            waiting: upNext.count)
+            source: progress.hidesDetails ? nil : item.downloadSource, picture: artwork.picture,
+            thumbnail: artwork.thumbnail, waiting: upNext.count)
     }
 
     private func apply(_ event: DownloadEvent, to item: JobItem) {

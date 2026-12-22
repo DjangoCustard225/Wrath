@@ -138,10 +138,8 @@ struct DownloadProgressView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 16))
             VStack(alignment: .leading, spacing: 6) {
                 Text(item.downloadTitle).font(.headline).fixedSize(horizontal: false, vertical: true)
-                Text(item.downloadFormat).font(.caption).foregroundStyle(.secondary)
-                if let source = item.job.sourceURL.host {
-                    Text(source).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
-                }
+                Text([item.downloadSource, item.downloadQuality].compactMap { $0 }.joined(separator: " · "))
+                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
             }.frame(maxWidth: .infinity, alignment: .leading)
         }.foregroundStyle(.primary)
     }
@@ -201,14 +199,22 @@ extension JobItem {
         return job.title
     }
     var downloadArtwork: URL? { job.thumbnail ?? job.codecAvailability?.thumbnail }
-    var downloadFormat: String {
+    /// Who published it, or the website when the source names nobody.
+    var downloadSource: String? {
+        let author = [job.author, job.codecAvailability?.author ?? ""].first { !$0.isEmpty }
+        return author ?? job.sourceURL.host()?.replacing(/^www\./, with: "")
+    }
+    var downloadQuality: String {
         switch job.kind {
-        case .images: return "Photos · Original quality"
-        case .video: return "Video · \(job.quality.label)"
+        case .images: return "Original quality"
+        case .video: return job.quality.label
         case .audio:
             let track = job.codecAvailability?.effectiveAudioTrack(job.effectiveOptions)
-            return "Audio · " + (track?.label(showingLanguage: false) ?? "Original quality")
+            return track?.label(showingLanguage: false) ?? "Original quality"
         }
+    }
+    var downloadFormat: String {
+        (job.kind == .images ? "Photos" : job.kind.rawValue.capitalized) + " · " + downloadQuality
     }
 }
 
