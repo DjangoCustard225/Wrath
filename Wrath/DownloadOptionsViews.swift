@@ -103,7 +103,7 @@ extension View {
     }
 }
 
-/// Video or audio, then the quality, audio track and codecs to save.
+/// Video or audio, then the quality, audio track and codecs to save, and the size they come to.
 struct FormatCard: View {
     let availability: CodecAvailability
     @Binding var kind: MediaKind
@@ -131,9 +131,28 @@ struct FormatCard: View {
                     kind: kind, quality: quality, availability: availability,
                     dividerAbove: kind == .video || !availability.audioTracks(codec: options.audioCodec).isEmpty,
                     options: $options)
+                if availability.supports(kind: kind, quality: quality, options: options) {
+                    Divider()
+                    SizeRow(bytes: availability.estimatedSize(kind: kind, quality: quality, options: options))
+                }
             }
             .optionCard()
         }
+    }
+}
+
+/// The result of the choices above it: about how much the site says will be downloaded.
+private struct SizeRow: View {
+    let bytes: Int64?
+
+    var body: some View {
+        LabeledContent("Estimated size") {
+            Text(bytes.map { "≈ " + MediaLabels.bytes($0) } ?? "Unknown")
+                .monospacedDigit().contentTransition(.numericText())
+        }
+        .animation(.snappy, value: bytes)
+        .accessibilityHint("Before cuts, artwork and subtitles")
+        .modifier(OptionRowStyle())
     }
 }
 

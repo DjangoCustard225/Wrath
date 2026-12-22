@@ -8,9 +8,11 @@ import re
 import urllib.parse
 
 from .runtime import safe_message
-from .urls import domain_matches, hostname
+from .urls import domain_matches, hostname, is_youtube_url
 
 SOCIAL_DOMAINS = {'reddit': ('reddit.com', 'redd.it'), 'instagram': ('instagram.com', 'instagr.am')}
+YOUTUBE_BOT_CHECK = ('YouTube is temporarily blocking this connection. '
+                     'Try mobile data, or wait and try again later.')
 INVALID_COOKIES = 'Could not read saved social-media cookies. Sign in again in Settings > Cookies.'
 
 
@@ -93,6 +95,9 @@ def social_cookie_jar(url, access):
 def user_error(error, url):
     """The message shown to the user. DownloadStore.recordFailure matches the account phrases below."""
     message = safe_message(error) or 'Unable to access this media.'
+    # yt-dlp's own text suggests command-line cookie options, which the app doesn't have.
+    if is_youtube_url(url) and re.search(r'confirm you.{1,2}re not a bot', message, re.I):
+        return YOUTUBE_BOT_CHECK
     host = hostname(url)
     site = next((name for name, domains in SOCIAL_DOMAINS.items() if host and domain_matches(host, domains)), None)
     if not site:

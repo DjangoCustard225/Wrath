@@ -121,6 +121,14 @@ class UserErrorTests(unittest.TestCase):
         denied = social.user_error(Exception('HTTP Error 403: Forbidden'), 'https://www.reddit.com/r/x')
         self.assertIn('denied access', denied)
 
+    def test_youtube_bot_check_says_what_to_do_in_the_app(self):
+        youtube = 'https://youtube.com/watch?v=x'
+        for apostrophe in "'\u2019":
+            error = Exception(f'[youtube] x: Sign in to confirm you{apostrophe}re not a bot. Use --cookies')
+            self.assertEqual(social.user_error(error, youtube), social.YOUTUBE_BOT_CHECK)
+        age = 'Sign in to confirm your age'
+        self.assertEqual(social.user_error(Exception(age), youtube), age)
+
     def test_other_sites_keep_the_original_message(self):
         self.assertEqual(social.user_error(Exception('Login required'), 'https://example.com/v'), 'Login required')
 

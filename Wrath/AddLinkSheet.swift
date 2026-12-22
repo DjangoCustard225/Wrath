@@ -184,24 +184,15 @@ struct AddLinkSheet: View {
         .wrathBottomBar {
             if store.isDownloadOccupied {
                 BottomBarActionButton(
-                    title: "Add to Up Next", systemImage: "text.badge.plus", detail: size, enabled: canDownload,
-                    action: add)
+                    title: "Add to Up Next", systemImage: "text.badge.plus", enabled: canDownload, action: add)
             } else {
                 BottomBarActionButton(
-                    title: "Download", systemImage: "arrow.down.circle", detail: size, enabled: canDownload, action: add
-                )
+                    title: "Download", systemImage: "arrow.down.circle", enabled: canDownload, action: add)
             }
         }
         .wrathHideBottomEdge(focused || keyboardVisible)
         .navigationTitle("Download options").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Cancel") { dismiss() }.tint(.primary) } }
-    }
-
-    /// The estimated size of these choices, before cuts, artwork and subtitles. Nil when the site doesn't say.
-    private var size: String? {
-        let current = choices
-        return availability?.estimatedSize(kind: current.kind, quality: current.quality, options: current.options)
-            .map { "≈ " + MediaLabels.bytes($0) }
     }
 
     /// Applies the share sheet's format and quality to this link once, before it is checked.

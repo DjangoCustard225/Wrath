@@ -24,19 +24,13 @@ struct AddLinkPage<Content: View>: View {
 struct BottomBarActionButton: View {
     let title: String
     let systemImage: String
-    /// A short note after the title, such as the download's size.
-    var detail: String?
     var enabled = true
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
-                Label(title, systemImage: systemImage).font(.headline)
-                if let detail { Text(detail).font(.subheadline).monospacedDigit() }
-            }
-            .lineLimit(1).minimumScaleFactor(0.8)
-            .frame(maxWidth: .infinity, minHeight: 28)
+            Label(title, systemImage: systemImage).font(.headline)
+                .frame(maxWidth: .infinity, minHeight: 28)
         }
         .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.large)
         .disabled(!enabled)
