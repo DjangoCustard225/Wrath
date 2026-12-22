@@ -4,6 +4,7 @@ Run after `python3 Scripts/Prepare.py`:  python3 -m unittest discover -s Tests
 """
 import http.server
 import json
+import random
 import sys
 import tempfile
 import threading
@@ -163,17 +164,26 @@ class GalleryTests(unittest.TestCase):
 class Site(http.server.BaseHTTPRequestHandler):
     """A local site whose routes fail on request, to exercise real yt-dlp and gallery downloads."""
     SEGMENTS = [bytes([number]) * 50_000 for number in range(1, 5)]
-    VIDEO = bytes(range(256)) * 4000
+    VIDEO = random.Random(1).randbytes(1_024_000)
     failing = {}
     refusals = {}
+    # The largest range answered, as when YouTube refuses its usual request size.
+    largest = None
     requests = []
 
     def log_message(self, *_):
         pass
 
     def do_GET(self):
-        path = self.path.split('?')[0]
-        Site.requests.append((path, self.headers.get('Range')))
+        path, _, query = self.path.partition('?')
+        piece = query.partition('range=')[2]
+        Site.requests.append((path, self.headers.get('Range') or piece or None))
+        if piece:
+            self.send_piece(*map(int, piece.split('-')))
+        else:
+            self.send_path(path)
+
+    def send_path(self, path):
         if path in Site.failing:
             return self.reply(Site.failing[path], b'')
         # A signed link that stops working after a while, as YouTube's do.
@@ -192,18 +202,26 @@ class Site(http.server.BaseHTTPRequestHandler):
 
     do_HEAD = do_GET
 
+    def send_piece(self, start, end):
+        if Site.failing.get(start):
+            return self.reply(Site.failing[start], b'')
+        return self.reply(200, Site.VIDEO[start:end + 1], 'video/mp4')
+
     def send_video(self):
         requested = self.headers.get('Range')
-        start = int(requested[6:].split('-')[0]) if requested else 0
-        total = len(Site.VIDEO)
+        start, _, end = requested[6:].partition('-') if requested else ('0', '', '')
+        start, total = int(start), len(Site.VIDEO)
+        end = min(int(end or total), total - 1)
+        if Site.largest and end - start >= Site.largest:
+            return self.reply(403, b'')
         self.send_response(206 if requested else 200)
         self.send_header('Content-Type', 'video/mp4')
         if requested:
-            self.send_header('Content-Range', f'bytes {start}-{total - 1}/{total}')
-        self.send_header('Content-Length', str(total - start))
+            self.send_header('Content-Range', f'bytes {start}-{end}/{total}')
+        self.send_header('Content-Length', str(end + 1 - start))
         self.end_headers()
         if self.command == 'GET':
-            self.wfile.write(Site.VIDEO[start:])
+            self.wfile.write(Site.VIDEO[start:end + 1])
 
     def reply(self, status, body, kind='text/plain'):
         self.send_response(status)
@@ -227,20 +245,21 @@ class TransferTests(unittest.TestCase):
         cls.server.server_close()
 
     def setUp(self):
-        Site.failing, Site.refusals, Site.requests = {}, {}, []
+        Site.failing, Site.refusals, Site.largest, Site.requests = {}, {}, None, []
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
+        self.events = []
         # The waits themselves are tested separately.
         patch = mock.patch.object(wrath_worker, 'retry_wait', lambda context, longest: lambda n: 0)
         patch.start()
         self.addCleanup(patch.stop)
 
-    def download(self, path, kind='video'):
-        request = dict(url=self.base + path, kind=kind, quality=0, options={}, socialAccess={},
+    def download(self, path, kind='video', parallel=1):
+        request = dict(parallel=parallel, url=self.base + path, kind=kind, quality=0, options={}, socialAccess={},
                        cache=str(self.folder / 'cache'), directory=str(self.folder / 'job'))
         with mock.patch.object(native, 'context', lambda: None, create=True), \
-                mock.patch.object(native, 'report', lambda *_: None, create=True):
+                mock.patch.object(native, 'report', lambda _, event: self.events.append(event), create=True):
             return json.loads(wrath_worker.download(json.dumps(request)))
 
     def saved(self, reply):
@@ -276,7 +295,7 @@ class TransferTests(unittest.TestCase):
 
         def extract_info(ydl, url, download=True):
             number = len(checks)
-            checks.append(url)
+            checks.append(ydl)
             path = f'/signed-{number}.mp4'
             Site.refusals[path] = refusals[number] if number < len(refusals) else 0
             info = dict(id='video', title='Video', ext='mp4', format_id='18', url=self.base + path, vcodec='avc1',
@@ -285,7 +304,10 @@ class TransferTests(unittest.TestCase):
             return ydl.process_ie_result(info, download=False)
 
         with mock.patch.object(wrath_worker.yt_dlp.YoutubeDL, 'extract_info', extract_info):
-            return self.download('/video.mp4'), len(checks)
+            reply = self.download('/video.mp4')
+        # New links from a session that was refused would be refused too.
+        self.assertEqual(len({id(ydl) for ydl in checks}), len(checks))
+        return reply, len(checks)
 
     def test_a_refused_link_is_replaced_and_the_download_continues(self):
         first, _ = self.download_with_expiring_links([])
@@ -308,6 +330,52 @@ class TransferTests(unittest.TestCase):
         reply, checks = self.download_with_expiring_links([99], sizes=(100, 200))
         self.assertIn('HTTP Error 403', reply['error'])
         self.assertEqual(checks, 2)
+
+    def download_from_youtube(self, parallel):
+        def extract_info(ydl, url, download=True):
+            info = dict(id='video', title='Video', ext='mp4', format_id='18', url=self.base + '/video.mp4', height=360,
+                        vcodec='avc1', acodec='mp4a', filesize=len(Site.VIDEO), extractor='test', extractor_key='Test',
+                        webpage_url=url, downloader_options={'http_chunk_size': 400_000})
+            return ydl.process_ie_result(info, download=False)
+
+        Site.requests, self.events = [], []
+        with mock.patch.object(wrath_worker.yt_dlp.YoutubeDL, 'extract_info', extract_info), \
+                mock.patch.object(wrath_worker, 'is_youtube_media', lambda _: True), \
+                mock.patch.object(wrath_worker, 'PIECE_SIZE', 100_000):
+            return self.download('/watch', parallel=parallel)
+
+    def test_downloads_pieces_in_parallel(self):
+        self.assertEqual(self.saved(self.download_from_youtube(4)), Site.VIDEO)
+        self.assertEqual(len(Site.requests), 11)
+        progress = [event for event in map(json.loads, self.events) if event['type'] == 'progress']
+        self.assertEqual({event['total'] for event in progress}, {len(Site.VIDEO)})
+        self.assertEqual(progress[-1]['bytes'], len(Site.VIDEO))
+
+    def test_a_download_can_stop_and_continue_with_or_without_parallel_pieces(self):
+        for first, second in ((4, 4), (4, 1), (1, 4)):
+            with self.subTest(first=first, second=second):
+                # Parallel stops at the piece from 500,000 bytes; one at a time stops at the third request.
+                Site.failing = {500_000: 404} if first > 1 else {}
+                if first > 1:
+                    self.assertIn('error', self.download_from_youtube(first))
+                else:
+                    track = Path(self.download_from_youtube(first)['plan']['tracks'][0]['url'].removeprefix('file://'))
+                    track.rename(track.with_name(track.name + '.part'))
+                    with open(track.with_name(track.name + '.part'), 'r+b') as partial:
+                        partial.truncate(345_678)
+                    # Records left by an earlier parallel attempt no longer match the partial file.
+                    track.with_name(track.name + '.ytdl').write_text(
+                        '{"downloader": {"current_fragment": {"index": 2}, "extra_state": {}}}')
+                    track.with_name(track.name + '.part-Frag3.part').write_bytes(b'stale')
+                Site.failing = {}
+                self.assertEqual(self.saved(self.download_from_youtube(second)), Site.VIDEO)
+                self.assertNotIn(Site.requests[0][1], ('0-99999', 'bytes=0-'))
+                for file in (self.folder / 'job').iterdir():
+                    file.unlink()
+
+    def test_a_site_that_refuses_large_requests_gets_smaller_ones(self):
+        Site.largest = 100_000
+        self.assertEqual(self.saved(self.download_from_youtube(1)), Site.VIDEO)
 
     def test_a_different_file_never_continues_an_older_partial_one(self):
         first = dict(format_id='137', height=1080, ext='mp4', filesize=100)

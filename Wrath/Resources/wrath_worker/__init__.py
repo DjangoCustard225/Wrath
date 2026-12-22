@@ -11,12 +11,13 @@ import math
 import os
 import re
 import time
-from contextlib import contextmanager, suppress
+from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path
 
 import certifi
 import yt_dlp
 from yt_dlp.networking.exceptions import HTTPError
+from yt_dlp.utils import update_url_query
 
 from .formats import codec_availability, make_plan, selected_formats, selector, supported_format, track_role
 from .gallery import GalleryLimitError, clear_gallery_cache, download_gallery, gallery_availability, gallery_catalog
@@ -34,12 +35,14 @@ from .runtime import (
 from .social import social_cookie_jar, social_user_agent, user_error
 from .sponsorblock import sponsor_segments
 from .subtitles import download_subtitle
-from .urls import is_youtube_url
+from .urls import is_youtube_media, is_youtube_url
 
 __all__ = ['extract', 'download', 'prewarm']
 
-# How often one track may ask the site for new links after its link is refused.
-LINK_REFRESHES = 3
+# How often one track may start a new session with the site after its link is refused.
+LINK_REFRESHES = 5
+# YouTube at times refuses requests for its usual 10 MB, while still answering ones this small.
+PIECE_SIZE = 1 << 20
 
 
 class LinkRefused(ValueError):
@@ -70,6 +73,8 @@ def request_options(data, logger):
     else:
         # A stream with a missing piece must fail rather than be saved with a gap.
         result['skip_unavailable_fragments'] = False
+        # Pieces of a split file or stream to fetch at once.
+        result['concurrent_fragment_downloads'] = min(8, max(1, int(data.get('parallel') or 1)))
         # Ten retries each: about 45 seconds for a lost connection, and 17 for a piece the site refuses.
         result['retry_sleep_functions'] = {'http': retry_wait(logger.context, 8),
                                            'fragment': retry_wait(logger.context, 2)}
@@ -167,10 +172,13 @@ class _TrackProgress:
     def __init__(self, context):
         self.context = context
         self.index = 0
+        self.total = None
         self.last_report = 0.0
 
-    def start(self, index):
+    def start(self, index, total=None):
+        """`total` is the track's size where yt-dlp could only estimate it."""
         self.index = index
+        self.total = total
         self.last_report = 0.0
 
     def __call__(self, status):
@@ -181,7 +189,7 @@ class _TrackProgress:
             return
         self.last_report = now
         event = dict(type='progress', index=self.index, bytes=status.get('downloaded_bytes') or 0,
-                     total=status.get('total_bytes') or status.get('total_bytes_estimate') or 0,
+                     total=self.total or status.get('total_bytes') or status.get('total_bytes_estimate') or 0,
                      speed=status.get('speed'), eta=status.get('eta'), finished=finished)
         for key in ('bytes', 'total', 'speed', 'eta'):
             value = event[key]
@@ -201,6 +209,38 @@ def _track_filename(directory, index, fmt):
     digest = hashlib.sha256(json.dumps(identity, default=str).encode()).hexdigest()[:12]
     extension = re.sub(r'[^a-zA-Z0-9]', '', fmt.get('ext') or 'media')
     return os.path.join(directory, f'track-{index}-{digest}.{extension}')
+
+
+def _takes_ranges(fmt):
+    """Whether the site serves this file a range at a time, as yt-dlp then downloads it."""
+    return (fmt.get('protocol') in ('https', 'http') and bool(fmt.get('filesize'))
+            and 'http_chunk_size' in (fmt.get('downloader_options') or {}))
+
+
+def _smaller_requests(fmt):
+    """The same file in requests small enough for a site that refused larger ones."""
+    if not _takes_ranges(fmt):
+        return fmt
+    return {**fmt, 'downloader_options': {**fmt['downloader_options'], 'http_chunk_size': PIECE_SIZE}}
+
+
+def _in_pieces(fmt, filename):
+    """A YouTube file as pieces that yt-dlp can fetch several at a time, or None for any other.
+
+    The pieces start where the partial file ends, however that part was downloaded. yt-dlp's own records count
+    pieces from the start of the file, and would add them to the wrong place, so they are removed."""
+    if not (_takes_ranges(fmt) and is_youtube_media(fmt['url'])):
+        return None
+    partial = Path(filename + '.part')
+    for file in partial.parent.iterdir():
+        if file.name == Path(filename).name + '.ytdl' or file.name.startswith(partial.name + '-Frag'):
+            file.unlink()
+    start, total = partial.stat().st_size if partial.exists() else 0, fmt['filesize']
+    if start >= total:
+        return None
+    pieces = [{'url': update_url_query(fmt['url'], {'range': f'{first}-{min(first + PIECE_SIZE, total) - 1}'})}
+              for first in range(start, total, PIECE_SIZE)]
+    return {**fmt, 'protocol': 'http_dash_segments', 'fragments': pieces}
 
 
 def _transfer_failure(errors):
@@ -242,26 +282,39 @@ def _download_track(ydl, info, fmt, filename, context):
                 bytes=os.path.getsize(filename))
 
 
-def _download_tracks(ydl, info, data, directory, progress):
-    """Downloads every selected track. Media links are signed and can stop working partway, so a refused one is
-    replaced by checking the page again, and the track continues from its partial file."""
-    context, logger = progress.context, ydl.params['logger']
+def _download_tracks(connect, ydl, info, directory, progress):
+    """Downloads every selected track. A site can refuse a media link partway: YouTube limits some sessions, and
+    links expire. A new session (`connect`) then checks the page again, because new links from the same session are
+    refused too. The track continues from its partial file, in smaller requests."""
+    context = progress.context
     wait = retry_wait(context, 8)
     formats = selected_formats(info)
     filenames = [_track_filename(directory, index, fmt) for index, fmt in enumerate(formats)]
+    parallel = ydl.params['concurrent_fragment_downloads'] > 1
+    refused = False
     tracks = []
     for index, filename in enumerate(filenames):
         for attempt in range(LINK_REFRESHES + 1):
             checkpoint(context)
-            progress.start(index)
+            fmt = formats[index]
+            pieces = _in_pieces(fmt, filename) if parallel else None
+            size = fmt['filesize'] if pieces else None
+            if refused:
+                fmt = _smaller_requests(fmt)
+            progress.start(index, size)
             try:
-                tracks.append(_download_track(ydl, info, formats[index], filename, context))
+                track = _download_track(ydl, info, pieces or fmt, filename, context)
+                if size and track['bytes'] != size:
+                    os.remove(filename)
+                    raise ValueError('The downloaded pieces did not add up to the whole file. Retry the download.')
+                tracks.append(track)
                 break
             except LinkRefused:
+                refused = True
                 if attempt == LINK_REFRESHES:
                     raise
                 wait(n=attempt)
-                info = require_info(ydl.extract_info(data['url'], download=False), logger)
+                ydl, info = connect()
                 formats = selected_formats(info)
                 # The new links must be for the same files, or the tracks wouldn't belong together.
                 if [_track_filename(directory, number, fmt) for number, fmt in enumerate(formats)] != filenames:
@@ -278,12 +331,17 @@ def download(request):
         if data.get('kind') == 'images':
             return json.dumps({'plan': download_gallery(data, context)})
         logger = QuietLogger(context)
-        params, cookies = request_options(data, logger)
+        progress = _TrackProgress(context)
         directory = os.path.abspath(data['directory'])
         os.makedirs(directory, exist_ok=True)
-        with _open(params, cookies) as ydl:
-            check_cancelled(context)
-            info = require_info(ydl.extract_info(data['url'], download=False), logger)
+        with ExitStack() as sessions:
+            def connect():
+                ydl = sessions.enter_context(_open(*request_options(data, logger)))
+                ydl.add_progress_hook(progress)
+                check_cancelled(context)
+                return ydl, require_info(ydl.extract_info(data['url'], download=False), logger)
+
+            ydl, info = connect()
             plan = prepare_plan(info, data, ydl)
             formats = selected_formats(info)
             if any(not supported_format(fmt) for fmt in formats):
@@ -291,9 +349,7 @@ def download(request):
             # The app reads only the title, artwork and tracks from this event; captions can be megabytes.
             summary = {key: value for key, value in plan.items() if key not in ('subtitle', 'sponsorSegments')}
             report(context, {'type': 'resolved', 'plan': summary})
-            progress = _TrackProgress(context)
-            ydl.add_progress_hook(progress)
-            plan['tracks'] = _download_tracks(ydl, info, data, directory, progress)
+            plan['tracks'] = _download_tracks(connect, ydl, info, directory, progress)
             plan['warnings'] = logger.warnings
             return json.dumps({'plan': plan})
     except (DownloadCancelled, Exception) as error:

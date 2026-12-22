@@ -19,6 +19,12 @@ def is_youtube_url(url):
     return host is not None and domain_matches(host, ('youtube.com', 'youtu.be', 'youtube-nocookie.com'))
 
 
+def is_youtube_media(url):
+    """Whether this is a video or audio file on YouTube's media servers."""
+    host = hostname(url)
+    return host is not None and domain_matches(host, ('googlevideo.com',))
+
+
 def is_web_url(url):
     """An absolute http(s) URL without whitespace."""
     if not isinstance(url, str) or any(character.isspace() for character in url):

@@ -133,6 +133,8 @@ final class MediaEngine: @unchecked Sendable {
             "cache": cache.path, "directory": directory.path, "options": options,
             "exactQuality": job.codecAvailability?.exactQualities ?? false,
             "socialAccess": social,
+            // Zero when never set, which the worker treats as one at a time.
+            "parallel": UserDefaults.standard.integer(forKey: PreferenceKey.parallelPieces),
         ]
         let data = try JSONSerialization.data(withJSONObject: request)
         let payload = String(decoding: data, as: UTF8.self)

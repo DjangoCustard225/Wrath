@@ -6,6 +6,7 @@ enum PreferenceKey {
     static let librarySort = "librarySort"
     static let notifyWhenFinished = "notifyWhenFinished"
     static let backgroundMode = "backgroundMode"
+    static let parallelPieces = "parallelPieces"
 
     static func socialBrowserUserAgent(_ site: String) -> String { "socialBrowserUserAgent.\(site)" }
     /// Removed manual User-Agent override, deleted on launch.

@@ -6,6 +6,7 @@ struct SettingsView: View {
     @Bindable var store: DownloadStore
     @AppStorage(PreferenceKey.notifyWhenFinished) private var notifyWhenFinished = true
     @AppStorage(PreferenceKey.backgroundMode) private var backgroundMode = BackgroundMode.initial
+    @AppStorage(PreferenceKey.parallelPieces) private var parallelPieces = 1
     @State private var notificationsDenied = false
     @Environment(\.scenePhase) private var scenePhase
     private var backgroundNeedsFix: Bool { backgroundMode == .standard && BackgroundTaskSetup.needsFix }
@@ -46,6 +47,17 @@ struct SettingsView: View {
                     Text("Downloads")
                 } footer: {
                     Text("Wrath uses the closest quality each video offers.")
+                }
+                Section {
+                    Picker("Parallel downloading", selection: $parallelPieces) {
+                        Text("Off").tag(1)
+                        Text("4 pieces").tag(4)
+                        Text("8 pieces").tag(8)
+                    }
+                } footer: {
+                    Text(
+                        "Downloads several pieces of a file at once, which is usually faster. Works with YouTube and streamed video. If a site refuses downloads, turn it off."
+                    )
                 }
                 Section {
                     NavigationLink {
