@@ -16,6 +16,7 @@ from pathlib import Path
 
 import certifi
 import yt_dlp
+from yt_dlp.networking.exceptions import HTTPError
 
 from .formats import codec_availability, make_plan, selected_formats, selector, supported_format, track_role
 from .gallery import GalleryLimitError, clear_gallery_cache, download_gallery, gallery_availability, gallery_catalog
@@ -36,6 +37,13 @@ from .subtitles import download_subtitle
 from .urls import is_youtube_url
 
 __all__ = ['extract', 'download', 'prewarm']
+
+# How often one track may ask the site for new links after its link is refused.
+LINK_REFRESHES = 3
+
+
+class LinkRefused(ValueError):
+    """The site answered 403 for a media link that it gave out itself."""
 
 
 class InspectionYoutubeDL(yt_dlp.YoutubeDL):
@@ -216,14 +224,49 @@ def _download_track(ydl, info, fmt, filename, context):
     track_info.pop('requested_formats', None)
     track_info.pop('requested_downloads', None)
     track_info.update(fmt)
-    success, _ = ydl.dl(filename, track_info)
+    errors = ydl.params['logger'].errors
+    errors.clear()
+    try:
+        success, _ = ydl.dl(filename, track_info)
+    except HTTPError as error:
+        # yt-dlp retries server errors, but not a refused request.
+        success = False
+        errors.insert(0, safe_message(error))
     if not success:
-        raise ValueError(_transfer_failure(ydl.params['logger'].errors))
+        refused = any(re.search(r'HTTP Error 403\b', error) for error in errors)
+        raise (LinkRefused if refused else ValueError)(_transfer_failure(errors))
     check_cancelled(context)
     if not os.path.isfile(filename) or os.path.getsize(filename) == 0:
         raise ValueError('The downloaded media track is empty.')
     return dict(url=Path(filename).as_uri(), headers={}, role=track_role(fmt), streaming=False,
                 bytes=os.path.getsize(filename))
+
+
+def _download_tracks(ydl, info, data, directory, progress):
+    """Downloads every selected track. Media links are signed and can stop working partway, so a refused one is
+    replaced by checking the page again, and the track continues from its partial file."""
+    context, logger = progress.context, ydl.params['logger']
+    wait = retry_wait(context, 8)
+    formats = selected_formats(info)
+    filenames = [_track_filename(directory, index, fmt) for index, fmt in enumerate(formats)]
+    tracks = []
+    for index, filename in enumerate(filenames):
+        for attempt in range(LINK_REFRESHES + 1):
+            checkpoint(context)
+            progress.start(index)
+            try:
+                tracks.append(_download_track(ydl, info, formats[index], filename, context))
+                break
+            except LinkRefused:
+                if attempt == LINK_REFRESHES:
+                    raise
+                wait(n=attempt)
+                info = require_info(ydl.extract_info(data['url'], download=False), logger)
+                formats = selected_formats(info)
+                # The new links must be for the same files, or the tracks wouldn't belong together.
+                if [_track_filename(directory, number, fmt) for number, fmt in enumerate(formats)] != filenames:
+                    raise
+    return tracks
 
 
 def download(request):
@@ -250,13 +293,7 @@ def download(request):
             report(context, {'type': 'resolved', 'plan': summary})
             progress = _TrackProgress(context)
             ydl.add_progress_hook(progress)
-            tracks = []
-            for index, fmt in enumerate(formats):
-                checkpoint(context)
-                progress.start(index)
-                filename = _track_filename(directory, index, fmt)
-                tracks.append(_download_track(ydl, info, fmt, filename, context))
-            plan['tracks'] = tracks
+            plan['tracks'] = _download_tracks(ydl, info, data, directory, progress)
             plan['warnings'] = logger.warnings
             return json.dumps({'plan': plan})
     except (DownloadCancelled, Exception) as error:

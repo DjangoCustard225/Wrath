@@ -165,6 +165,7 @@ class Site(http.server.BaseHTTPRequestHandler):
     SEGMENTS = [bytes([number]) * 50_000 for number in range(1, 5)]
     VIDEO = bytes(range(256)) * 4000
     failing = {}
+    refusals = {}
     requests = []
 
     def log_message(self, *_):
@@ -175,6 +176,10 @@ class Site(http.server.BaseHTTPRequestHandler):
         Site.requests.append((path, self.headers.get('Range')))
         if path in Site.failing:
             return self.reply(Site.failing[path], b'')
+        # A signed link that stops working after a while, as YouTube's do.
+        if self.command == 'GET' and Site.refusals.get(path):
+            Site.refusals[path] -= 1
+            return self.reply(403, b'')
         if path == '/video.m3u8':
             parts = ''.join(f'#EXTINF:4,\n/{number}.ts\n' for number in range(4))
             playlist = f'#EXTM3U\n#EXT-X-TARGETDURATION:4\n{parts}#EXT-X-ENDLIST\n'
@@ -222,7 +227,7 @@ class TransferTests(unittest.TestCase):
         cls.server.server_close()
 
     def setUp(self):
-        Site.failing, Site.requests = {}, []
+        Site.failing, Site.refusals, Site.requests = {}, {}, []
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
@@ -264,6 +269,45 @@ class TransferTests(unittest.TestCase):
         Site.requests = []
         self.assertEqual(self.saved(self.download('/video.mp4')), Site.VIDEO)
         self.assertIn(('/video.mp4', 'bytes=300000-'), Site.requests)
+
+    def download_with_expiring_links(self, refusals, sizes=(None,)):
+        """Downloads /video.mp4 through a site that signs a new link at each check, some of them refused."""
+        checks = []
+
+        def extract_info(ydl, url, download=True):
+            number = len(checks)
+            checks.append(url)
+            path = f'/signed-{number}.mp4'
+            Site.refusals[path] = refusals[number] if number < len(refusals) else 0
+            info = dict(id='video', title='Video', ext='mp4', format_id='18', url=self.base + path, vcodec='avc1',
+                        acodec='mp4a', height=360, filesize=sizes[number % len(sizes)], extractor='test',
+                        extractor_key='Test', webpage_url=url)
+            return ydl.process_ie_result(info, download=False)
+
+        with mock.patch.object(wrath_worker.yt_dlp.YoutubeDL, 'extract_info', extract_info):
+            return self.download('/video.mp4'), len(checks)
+
+    def test_a_refused_link_is_replaced_and_the_download_continues(self):
+        first, _ = self.download_with_expiring_links([])
+        track = Path(first['plan']['tracks'][0]['url'].removeprefix('file://'))
+        track.with_name(track.name + '.part').write_bytes(Site.VIDEO[:300_000])
+        track.unlink()
+        Site.requests = []
+        reply, checks = self.download_with_expiring_links([99, 99])
+        self.assertEqual(self.saved(reply), Site.VIDEO)
+        self.assertEqual(checks, 3)
+        self.assertEqual(Site.requests[-1], ('/signed-2.mp4', 'bytes=300000-'))
+
+    def test_gives_up_when_every_link_is_refused(self):
+        reply, checks = self.download_with_expiring_links([99] * 20)
+        self.assertIn('HTTP Error 403', reply['error'])
+        self.assertIn('Retry to continue', reply['error'])
+        self.assertEqual(checks, 1 + wrath_worker.LINK_REFRESHES)
+
+    def test_a_new_link_to_a_different_file_is_not_used(self):
+        reply, checks = self.download_with_expiring_links([99], sizes=(100, 200))
+        self.assertIn('HTTP Error 403', reply['error'])
+        self.assertEqual(checks, 2)
 
     def test_a_different_file_never_continues_an_older_partial_one(self):
         first = dict(format_id='137', height=1080, ext='mp4', filesize=100)
