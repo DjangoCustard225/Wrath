@@ -127,7 +127,7 @@ struct AddLinkSheet: View {
             }
             .wrathHideBottomEdge(focused || keyboardVisible)
             .navigationTitle("Add a link").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.tint(.primary) } }
             .navigationDestination(for: Page.self) { _ in downloadPage }
         }
         // The sheet owns inspection so navigation never cancels or restarts it.
@@ -168,13 +168,8 @@ struct AddLinkSheet: View {
                 } else {
                     FormatCard(
                         availability: availability, kind: kindChoice, quality: qualityChoice, options: optionsChoice)
-                    DetailCardSection(title: "Options") {
-                        SourceOptions(
-                            availability: availability, kind: current.kind, quality: current.quality,
-                            isYouTube: isYouTube, options: optionsChoice, cardLayout: true
-                        )
-                        .font(.subheadline).modifier(MediaCardStyle(padding: 16))
-                    }
+                    ExtrasCard(
+                        availability: availability, kind: current.kind, isYouTube: isYouTube, options: optionsChoice)
                 }
             } else {
                 // A shared link opens here while it is checked; the back button edits it.
@@ -189,15 +184,24 @@ struct AddLinkSheet: View {
         .wrathBottomBar {
             if store.isDownloadOccupied {
                 BottomBarActionButton(
-                    title: "Add to Up Next", systemImage: "text.badge.plus", enabled: canDownload, action: add)
+                    title: "Add to Up Next", systemImage: "text.badge.plus", detail: size, enabled: canDownload,
+                    action: add)
             } else {
                 BottomBarActionButton(
-                    title: "Download", systemImage: "arrow.down.circle", enabled: canDownload, action: add)
+                    title: "Download", systemImage: "arrow.down.circle", detail: size, enabled: canDownload, action: add
+                )
             }
         }
         .wrathHideBottomEdge(focused || keyboardVisible)
         .navigationTitle("Download options").navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Cancel") { dismiss() } } }
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Cancel") { dismiss() }.tint(.primary) } }
+    }
+
+    /// The estimated size of these choices, before cuts, artwork and subtitles. Nil when the site doesn't say.
+    private var size: String? {
+        let current = choices
+        return availability?.estimatedSize(kind: current.kind, quality: current.quality, options: current.options)
+            .map { "≈ " + MediaLabels.bytes($0) }
     }
 
     /// Applies the share sheet's format and quality to this link once, before it is checked.

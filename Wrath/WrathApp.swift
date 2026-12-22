@@ -10,6 +10,8 @@ import WrathCore
     var body: some Scene {
         WindowGroup {
             WrathRoot(store: store).tint(.orange).environment(lock)
+                // Sheets inherit this too. The lock screen has its own window, so it sets its own.
+                .scrollIndicators(.hidden)
                 .background(AppPrivacyShield(lock: lock, enabled: lock.isEnabled, locked: !lock.isUnlocked))
         }
         .onChange(of: phase) { _, phase in

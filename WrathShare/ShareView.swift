@@ -30,9 +30,12 @@ struct ShareView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
                 .navigationTitle("Wrath").navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: cancel) } }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: cancel).tint(.primary) }
+                }
         }
         .tint(.orange)
+        .scrollIndicators(.hidden)
     }
 
     @ViewBuilder private var content: some View {
@@ -198,7 +201,7 @@ private struct FormatChoices: View {
                                 Text(Quality(rawValue: value)?.label ?? "").tag(value)
                             }
                         }
-                        .labelsHidden().pickerStyle(.menu)
+                        .labelsHidden().pickerStyle(.menu).tint(.secondary)
                     }
                 }
             }
@@ -227,16 +230,23 @@ private enum ShareAddress {
 /// The card look of Wrath's add-link screen (MediaCardStyle in the app, which the extension can't import).
 private struct ShareCardStyle: ViewModifier {
     var padding: CGFloat
-    @Environment(\.colorScheme) private var colorScheme
+    private static let fill = Color(
+        uiColor: UIColor { @Sendable traits in
+            guard traits.userInterfaceStyle == .dark else { return .white }
+            return traits.userInterfaceLevel == .elevated
+                ? .secondarySystemGroupedBackground : UIColor(white: 0.08, alpha: 1)
+        })
+    private static let border = Color(
+        uiColor: UIColor { @Sendable traits in
+            guard traits.userInterfaceStyle == .dark else { return UIColor(white: 0, alpha: 0.1) }
+            return UIColor(white: 1, alpha: traits.userInterfaceLevel == .elevated ? 0.08 : 0.22)
+        })
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: 22)
         content
             .padding(padding)
-            .background(colorScheme == .dark ? Color(white: 0.08) : Color.white, in: shape)
-            .overlay {
-                shape.strokeBorder(
-                    colorScheme == .dark ? Color.white.opacity(0.22) : Color.black.opacity(0.14), lineWidth: 1)
-            }
+            .background(Self.fill, in: shape)
+            .overlay { shape.strokeBorder(Self.border, lineWidth: 1) }
     }
 }

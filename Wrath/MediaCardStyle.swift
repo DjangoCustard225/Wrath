@@ -5,16 +5,26 @@ import SwiftUI
 struct MediaCardStyle: ViewModifier {
     var padding: CGFloat = 12
     var cornerRadius: CGFloat = 22
-    @Environment(\.colorScheme) private var colorScheme
+    // In dark mode iOS lightens a sheet's background, so cards there must be lighter still, not darker.
+    // SwiftUI may resolve these off the main thread, hence @Sendable.
+    private static let fill = Color(
+        uiColor: UIColor { @Sendable traits in
+            guard traits.userInterfaceStyle == .dark else { return .white }
+            return traits.userInterfaceLevel == .elevated
+                ? .secondarySystemGroupedBackground : UIColor(white: 0.08, alpha: 1)
+        })
+    private static let border = Color(
+        uiColor: UIColor { @Sendable traits in
+            guard traits.userInterfaceStyle == .dark else { return UIColor(white: 0, alpha: 0.1) }
+            return UIColor(white: 1, alpha: traits.userInterfaceLevel == .elevated ? 0.08 : 0.22)
+        })
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius)
-        let fill = colorScheme == .dark ? Color(white: 0.08) : Color.white
-        let border = colorScheme == .dark ? Color.white.opacity(0.22) : Color.black.opacity(0.14)
         content
             .padding(padding)
-            .background(fill, in: shape)
-            .overlay { shape.strokeBorder(border, lineWidth: 1) }
+            .background(Self.fill, in: shape)
+            .overlay { shape.strokeBorder(Self.border, lineWidth: 1) }
             .contentShape(shape)
     }
 }

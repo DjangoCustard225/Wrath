@@ -9,12 +9,9 @@ struct SourcePreview: View {
             MediaArtwork(url: availability.thumbnail, kind: kind, maxPixelSize: 1200)
                 .aspectRatio(16 / 9, contentMode: .fit)
                 .frame(maxWidth: .infinity).clipShape(RoundedRectangle(cornerRadius: 14))
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
                 Text(availability.title.flatMap { $0.isEmpty ? nil : $0 } ?? "Media ready")
                     .font(.headline).fixedSize(horizontal: false, vertical: true)
-                if availability.author?.isEmpty == false || MediaLabels.duration(availability.duration) != nil {
-                    Divider()
-                }
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 12) { metadata }
                     VStack(alignment: .leading, spacing: 6) { metadata }
@@ -54,173 +51,311 @@ struct SourceInspectionStatus: View {
     }
 }
 
-struct SizeEstimateRow: View {
-    let availability: CodecAvailability
-    let kind: MediaKind
-    let quality: Quality
-    let options: DownloadOptions
-    var body: some View {
-        LabeledContent(
-            "Estimated size",
-            value: availability.estimatedSize(kind: kind, quality: quality, options: options).map {
-                "≈ " + MediaLabels.bytes($0)
-            } ?? "Unavailable"
-        ).foregroundStyle(.secondary)
-            .accessibilityHint("Approximate source size before cuts, artwork, and subtitles")
+/// One line of an options card. Every row shares this height, so labels, values and arrows line up.
+private struct OptionRowStyle: ViewModifier {
+    func body(content: Content) -> some View {
+        content.frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
     }
 }
 
-struct SourceOptions: View {
-    let availability: CodecAvailability
-    let kind: MediaKind
-    let quality: Quality
-    let isYouTube: Bool
-    @Binding var options: DownloadOptions
-    var cardLayout = false
+/// A setting whose value opens a menu. Values are gray: orange is kept for switches and the main action.
+private struct OptionMenuRow<Choices: View>: View {
+    let title: String
+    let value: String
+    @ViewBuilder let choices: Choices
+
     var body: some View {
-        OptionRows(cardLayout: cardLayout) {
-            CodecPickers(
-                kind: kind, quality: quality, availability: availability, options: $options, cardLayout: cardLayout)
-            if availability.thumbnailAvailable {
-                OptionDivider(shown: cardLayout)
-                Toggle("Embed thumbnail", isOn: $options.embedThumbnail)
+        LabeledContent(title) {
+            Menu {
+                choices
+            } label: {
+                HStack(spacing: 5) {
+                    Text(value).lineLimit(1)
+                    Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold))
+                        .accessibilityHidden(true)
+                }
+                // The plain .secondary style would be a faded orange inside a menu's label.
+                .foregroundStyle(Color.secondary)
+                .frame(minHeight: 44).contentShape(Rectangle())
             }
-            if kind == .video, !availability.subtitles.isEmpty {
-                OptionDivider(shown: cardLayout)
-                SubtitleOptions(tracks: availability.subtitles, options: $options, cardLayout: cardLayout)
+            .accessibilityLabel(title).accessibilityValue(value)
+        }
+        .modifier(OptionRowStyle())
+    }
+}
+
+private struct OptionWarning: View {
+    let text: String
+
+    var body: some View {
+        Label {
+            Text(text)
+        } icon: {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+        }
+        .font(.footnote)
+    }
+}
+
+extension View {
+    fileprivate func optionCard() -> some View {
+        font(.subheadline).padding(.horizontal, 16).padding(.vertical, 3).modifier(MediaCardStyle(padding: 0))
+    }
+}
+
+/// Video or audio, then the quality, audio track and codecs to save.
+struct FormatCard: View {
+    let availability: CodecAvailability
+    @Binding var kind: MediaKind
+    @Binding var quality: Quality
+    @Binding var options: DownloadOptions
+
+    var body: some View {
+        VStack(spacing: 14) {
+            if availability.mediaKinds.count > 1 {
+                Picker("Save as", selection: $kind) {
+                    ForEach(availability.mediaKinds, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+                }
+                .pickerStyle(.segmented)
             }
-            if isYouTube {
-                OptionDivider(shown: cardLayout)
-                SponsorControls(options: $options, cardLayout: cardLayout)
+            VStack(spacing: 0) {
+                if kind == .video {
+                    OptionMenuRow(title: "Quality", value: quality.label) {
+                        Picker("Quality", selection: $quality) {
+                            ForEach(availability.qualities, id: \.self) { Text($0.label).tag($0) }
+                        }
+                    }
+                }
+                AudioTrackRow(availability: availability, dividerAbove: kind == .video, options: $options)
+                CodecRows(
+                    kind: kind, quality: quality, availability: availability,
+                    dividerAbove: kind == .video || !availability.audioTracks(codec: options.audioCodec).isEmpty,
+                    options: $options)
             }
-            if !availability.supports(kind: kind, quality: quality, options: options) {
-                OptionDivider(shown: cardLayout)
-                Text("Choose compatible codecs or another quality.").font(.caption).foregroundStyle(.orange)
-            }
+            .optionCard()
         }
     }
 }
 
-struct CodecPickers: View {
-    let kind: MediaKind
-    let quality: Quality
+/// Picks one of the source's separate audio tracks. The row shows just the codec and bitrate; the menu adds
+/// each track's sample rate and channels underneath.
+private struct AudioTrackRow: View {
     let availability: CodecAvailability
+    let dividerAbove: Bool
     @Binding var options: DownloadOptions
-    var cardLayout = false
-    var body: some View {
-        OptionRows(cardLayout: cardLayout) {
-            if kind == .video {
-                LabeledContent("Video codec") {
-                    Picker("Video codec", selection: $options.videoCodec) {
-                        ForEach(availability.videoCodecs(quality: quality), id: \.self) { Text($0.label).tag($0) }
-                    }.labelsHidden().pickerStyle(.menu)
-                }
-            }
-            if availability.mediaKinds.contains(.audio) {
-                OptionDivider(shown: cardLayout && kind == .video)
-                LabeledContent("Audio codec") {
-                    Picker("Audio codec", selection: $options.audioCodec) {
-                        ForEach(
-                            availability.audioCodecs(kind: kind, quality: quality, videoCodec: options.videoCodec),
-                            id: \.self
-                        ) { Text($0.label).tag($0) }
-                    }.labelsHidden().pickerStyle(.menu)
-                }
-            }
-        }
-    }
-}
 
-struct SubtitleOptions: View {
-    let tracks: [SubtitleChoice]
-    @Binding var options: DownloadOptions
-    var cardLayout = false
     var body: some View {
-        OptionRows(cardLayout: cardLayout) {
-            Toggle("Embed subtitles", isOn: $options.embedSubtitles)
-            if options.embedSubtitles {
-                OptionDivider(shown: cardLayout)
-                LabeledContent("Subtitle language") {
-                    Picker("Subtitle language", selection: $options.subtitleTrack) {
-                        Text("Automatic").tag("automatic")
-                        ForEach(tracks) { track in Text(track.label).tag(track.id) }
-                    }.labelsHidden().pickerStyle(.menu)
-                }
-            }
-        }
-    }
-}
-
-struct SponsorControls: View {
-    @Binding var options: DownloadOptions
-    var cardLayout = false
-    var body: some View {
-        OptionRows(cardLayout: cardLayout) {
-            Toggle(
-                "SponsorBlock",
-                isOn: Binding(
-                    get: { options.sponsorMode != .off },
-                    set: { options.sponsorMode = $0 ? .remove : .off })
-            )
-            .accessibilityHint("Remove selected segments when enabled")
-            if options.sponsorMode != .off {
-                OptionDivider(shown: cardLayout)
-                NavigationLink {
-                    List {
-                        Section {
-                            ForEach(SponsorCategory.allCases, id: \.self) { category in
-                                Toggle(
-                                    category.label,
-                                    isOn: Binding(
-                                        get: { options.sponsorCategories.contains(category) },
-                                        set: { enabled in
-                                            if enabled {
-                                                options.sponsorCategories.insert(category)
-                                            } else {
-                                                options.sponsorCategories.remove(category)
-                                            }
-                                        }))
-                            }
-                        } footer: {
-                            if options.sponsorCategories.isEmpty {
-                                Text("Choose at least one category.").foregroundStyle(.orange)
-                            }
-                        }
-                    }.navigationTitle("Segment categories").navigationBarTitleDisplayMode(.inline)
-                } label: {
-                    HStack {
-                        LabeledContent("Categories") {
-                            Text(
-                                options.sponsorCategories.isEmpty
-                                    ? "Required" : "\(options.sponsorCategories.count) selected"
-                            )
-                            .foregroundStyle(options.sponsorCategories.isEmpty ? Color.orange : Color.secondary)
-                        }
-                        if cardLayout {
-                            Image(systemName: "chevron.right").font(.caption.weight(.semibold))
-                                .foregroundStyle(.tertiary).accessibilityHidden(true)
-                        }
+        let tracks = availability.audioTracks(codec: options.audioCodec)
+        if let best = tracks.first {
+            let languages = availability.hasMultipleAudioLanguages
+            let current = availability.selectedAudioTrack(options) ?? best
+            if dividerAbove { Divider() }
+            OptionMenuRow(title: "Audio", value: current.label(showingLanguage: languages)) {
+                Picker("Audio", selection: $options.audioTrack) {
+                    item("Best", detail: best, languages: languages).tag(String?.none)
+                    ForEach(tracks) { track in
+                        item(track.label(showingLanguage: languages), detail: track, languages: false)
+                            .tag(String?.some(track.id))
                     }
                 }
             }
         }
     }
-}
 
-/// Add-link cards separate visible rows; lists retain their native individual rows.
-private struct OptionRows<Content: View>: View {
-    let cardLayout: Bool
-    @ViewBuilder var content: Content
-    var body: some View {
-        if cardLayout {
-            VStack(alignment: .leading, spacing: 16) { content }
-        } else {
-            content
+    /// A menu row: the choice, with the track's details as its subtitle.
+    private func item(_ title: String, detail track: AudioTrackChoice, languages: Bool) -> some View {
+        let parts = [title == "Best" ? track.label(showingLanguage: languages) : nil, track.details]
+        return VStack {
+            Text(title)
+            Text(parts.compactMap { $0 }.joined(separator: " · "))
         }
     }
 }
 
-private struct OptionDivider: View {
-    let shown: Bool
-    var body: some View { if shown { Divider() } }
+/// Most downloads keep automatic codecs, so a video's two codec menus stay folded behind one row.
+private struct CodecRows: View {
+    let kind: MediaKind
+    let quality: Quality
+    let availability: CodecAvailability
+    let dividerAbove: Bool
+    @Binding var options: DownloadOptions
+    @State private var expanded = false
+
+    private var supported: Bool { availability.supports(kind: kind, quality: quality, options: options) }
+    private var hasAudio: Bool { availability.mediaKinds.contains(.audio) }
+    private var summary: String {
+        let chosen = [
+            options.videoCodec == .automatic ? nil : options.videoCodec.label,
+            options.audioCodec == .automatic ? nil : options.audioCodec.label,
+        ].compactMap { $0 }
+        return chosen.isEmpty ? "Automatic" : chosen.joined(separator: " · ")
+    }
+
+    var body: some View {
+        if dividerAbove { Divider() }
+        if kind == .video && hasAudio {
+            Button {
+                withAnimation(.snappy) { expanded.toggle() }
+            } label: {
+                HStack(spacing: 5) {
+                    Text("Codecs").foregroundStyle(Color.primary)
+                    Spacer(minLength: 12)
+                    if !expanded { Text(summary).lineLimit(1) }
+                    Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
+                        .rotationEffect(.degrees(expanded ? 180 : 0)).accessibilityHidden(true)
+                }
+                .foregroundStyle(Color.secondary)
+                .modifier(OptionRowStyle()).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Codecs").accessibilityValue(summary)
+            .accessibilityHint(expanded ? "Hides the codec choices" : "Shows the codec choices")
+            if expanded || !supported {
+                Divider()
+                videoCodec
+                Divider()
+                audioCodec
+            }
+        } else if kind == .video {
+            videoCodec
+        } else {
+            audioCodec
+        }
+        if !supported {
+            Divider()
+            OptionWarning(text: "Choose compatible codecs or another quality.").modifier(OptionRowStyle())
+        }
+    }
+
+    private var videoCodec: some View {
+        OptionMenuRow(title: "Video codec", value: options.videoCodec.label) {
+            Picker("Video codec", selection: $options.videoCodec) {
+                ForEach(availability.videoCodecs(quality: quality), id: \.self) { Text($0.label).tag($0) }
+            }
+        }
+    }
+
+    private var audioCodec: some View {
+        OptionMenuRow(title: "Audio codec", value: options.audioCodec.label) {
+            Picker("Audio codec", selection: $options.audioCodec) {
+                ForEach(
+                    availability.audioCodecs(kind: kind, quality: quality, videoCodec: options.videoCodec), id: \.self
+                ) { Text($0.label).tag($0) }
+            }
+        }
+    }
+}
+
+/// What to add to or cut from the saved file. Hidden when the link offers none of it.
+struct ExtrasCard: View {
+    let availability: CodecAvailability
+    let kind: MediaKind
+    let isYouTube: Bool
+    @Binding var options: DownloadOptions
+
+    private var hasSubtitles: Bool { kind == .video && !availability.subtitles.isEmpty }
+
+    var body: some View {
+        if availability.thumbnailAvailable || hasSubtitles || isYouTube {
+            DetailCardSection(title: "Extras") {
+                VStack(spacing: 0) {
+                    if availability.thumbnailAvailable {
+                        Toggle("Embed thumbnail", isOn: $options.embedThumbnail).modifier(OptionRowStyle())
+                    }
+                    if hasSubtitles {
+                        if availability.thumbnailAvailable { Divider() }
+                        subtitles
+                    }
+                    if isYouTube {
+                        if availability.thumbnailAvailable || hasSubtitles { Divider() }
+                        SponsorRows(options: $options)
+                    }
+                }
+                .optionCard()
+            }
+        }
+    }
+
+    /// Off, or the language to embed.
+    private var subtitleChoice: Binding<String?> {
+        Binding(
+            get: { options.embedSubtitles ? options.subtitleTrack : nil },
+            set: { track in
+                var edited = options
+                edited.embedSubtitles = track != nil
+                if let track { edited.subtitleTrack = track }
+                options = edited
+            })
+    }
+
+    private var subtitles: some View {
+        let track = availability.subtitles.first { $0.id == options.subtitleTrack }
+        return OptionMenuRow(
+            title: "Subtitles", value: options.embedSubtitles ? track?.label ?? "Automatic" : "Off"
+        ) {
+            Picker("Subtitles", selection: subtitleChoice) {
+                Text("Off").tag(String?.none)
+                Text("Automatic").tag(String?.some("automatic"))
+                ForEach(availability.subtitles) { track in Text(track.label).tag(String?.some(track.id)) }
+            }
+        }
+    }
+}
+
+private struct SponsorRows: View {
+    @Binding var options: DownloadOptions
+
+    var body: some View {
+        Toggle(
+            "SponsorBlock",
+            isOn: Binding(
+                get: { options.sponsorMode != .off },
+                set: { options.sponsorMode = $0 ? .remove : .off })
+        )
+        .accessibilityHint("Remove selected segments when enabled")
+        .modifier(OptionRowStyle())
+        if options.sponsorMode != .off {
+            Divider()
+            NavigationLink {
+                categories
+            } label: {
+                HStack(spacing: 5) {
+                    Text("Categories").foregroundStyle(Color.primary)
+                    Spacer(minLength: 12)
+                    if options.sponsorCategories.isEmpty {
+                        OptionWarning(text: "Required")
+                    } else {
+                        Text("\(options.sponsorCategories.count) selected")
+                    }
+                    Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).accessibilityHidden(true)
+                }
+                .foregroundStyle(Color.secondary)
+                .modifier(OptionRowStyle()).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var categories: some View {
+        List {
+            Section {
+                ForEach(SponsorCategory.allCases, id: \.self) { category in
+                    Toggle(
+                        category.label,
+                        isOn: Binding(
+                            get: { options.sponsorCategories.contains(category) },
+                            set: { enabled in
+                                if enabled {
+                                    options.sponsorCategories.insert(category)
+                                } else {
+                                    options.sponsorCategories.remove(category)
+                                }
+                            }))
+                }
+            } footer: {
+                if options.sponsorCategories.isEmpty { OptionWarning(text: "Choose at least one category.") }
+            }
+        }
+        .navigationTitle("Segment categories").navigationBarTitleDisplayMode(.inline)
+    }
 }

@@ -24,13 +24,19 @@ struct AddLinkPage<Content: View>: View {
 struct BottomBarActionButton: View {
     let title: String
     let systemImage: String
+    /// A short note after the title, such as the download's size.
+    var detail: String?
     var enabled = true
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Label(title, systemImage: systemImage)
-                .font(.headline).frame(maxWidth: .infinity, minHeight: 28)
+            HStack(spacing: 8) {
+                Label(title, systemImage: systemImage).font(.headline)
+                if let detail { Text(detail).font(.subheadline).monospacedDigit() }
+            }
+            .lineLimit(1).minimumScaleFactor(0.8)
+            .frame(maxWidth: .infinity, minHeight: 28)
         }
         .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.large)
         .disabled(!enabled)
@@ -83,7 +89,11 @@ struct LinkSourceCard: View {
         if checked {
             Label("Link checked", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
         } else if !link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && url == nil {
-            Label("Enter a valid link", systemImage: "exclamationmark.circle").foregroundStyle(.orange)
+            Label {
+                Text("Enter a valid link")
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            }
         }
     }
 }
@@ -108,35 +118,6 @@ private struct SocialAccessRow: View {
     }
 }
 
-/// Media kind, quality and estimated size for a video or audio link.
-struct FormatCard: View {
-    let availability: CodecAvailability
-    @Binding var kind: MediaKind
-    @Binding var quality: Quality
-    @Binding var options: DownloadOptions
-
-    var body: some View {
-        DetailCardSection(title: "Save as") {
-            VStack(spacing: 16) {
-                Picker("Save as", selection: $kind) {
-                    ForEach(availability.mediaKinds, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
-                }.pickerStyle(.segmented)
-                if kind == .video {
-                    Divider()
-                    LabeledContent("Quality") {
-                        Picker("Quality", selection: $quality) {
-                            ForEach(availability.qualities, id: \.self) { Text($0.label).tag($0) }
-                        }.labelsHidden().pickerStyle(.menu)
-                    }
-                }
-                AudioQualityRows(availability: availability, options: $options)
-                Divider()
-                SizeEstimateRow(availability: availability, kind: kind, quality: quality, options: options)
-            }.font(.subheadline).modifier(MediaCardStyle(padding: 16))
-        }
-    }
-}
-
 /// What a photo gallery download will save.
 struct GalleryCard: View {
     let gallery: GalleryInfo
@@ -156,49 +137,6 @@ struct GalleryCard: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }.modifier(MediaCardStyle(padding: 16))
-        }
-    }
-}
-
-/// Picks one of the source's separate audio tracks. The row shows just the codec and bitrate; the menu adds
-/// each track's sample rate and channels underneath.
-struct AudioQualityRows: View {
-    let availability: CodecAvailability
-    @Binding var options: DownloadOptions
-
-    var body: some View {
-        let tracks = availability.audioTracks(codec: options.audioCodec)
-        if let best = tracks.first {
-            let languages = availability.hasMultipleAudioLanguages
-            let current = availability.selectedAudioTrack(options) ?? best
-            Divider()
-            LabeledContent("Audio") {
-                Menu {
-                    Picker("Audio", selection: $options.audioTrack) {
-                        item("Best", detail: best, languages: languages).tag(String?.none)
-                        ForEach(tracks) { track in
-                            item(track.label(showingLanguage: languages), detail: track, languages: false)
-                                .tag(String?.some(track.id))
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(current.label(showingLanguage: languages)).lineLimit(1)
-                        Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold))
-                    }
-                    .foregroundStyle(.tint)
-                }
-                .fixedSize()
-            }
-        }
-    }
-
-    /// A menu row: the choice, with the track's details as its subtitle.
-    private func item(_ title: String, detail track: AudioTrackChoice, languages: Bool) -> some View {
-        let parts = [title == "Best" ? track.label(showingLanguage: languages) : nil, track.details]
-        return VStack {
-            Text(title)
-            Text(parts.compactMap { $0 }.joined(separator: " · "))
         }
     }
 }

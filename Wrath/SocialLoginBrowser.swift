@@ -193,6 +193,8 @@ extension SocialPlatform {
         configuration.websiteDataStore = SocialLoginBrowserProfile.store(for: site)
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.allowsBackForwardNavigationGestures = true
+        webView.scrollView.showsVerticalScrollIndicator = false
+        webView.scrollView.showsHorizontalScrollIndicator = false
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
         browser.webView = webView

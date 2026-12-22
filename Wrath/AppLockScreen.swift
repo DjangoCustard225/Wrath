@@ -23,7 +23,7 @@ struct AppLockScreen: View {
             }
             .background(Color(uiColor: .systemBackground))
         }
-        .tint(.orange)
+        .tint(.orange).scrollIndicators(.hidden)
         .task { await lock.unlockWithBiometrics(automatically: true) }
     }
 }
