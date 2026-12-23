@@ -5,9 +5,9 @@
 <h1 align="center">Wrath</h1>
 
 <p align="center">
-  <a href="https://intradeus.github.io/http-protocol-redirector?r=altstore://source?url=https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/altsource/source.json"><picture><source media="(max-width: 600px)" srcset="docs/buttons/altstore-compact.svg"><img src="docs/buttons/altstore.svg" width="30%" alt="Add to AltStore"></picture></a>
-  <a href="https://intradeus.github.io/http-protocol-redirector?r=sidestore://source?url=https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/altsource/source.json"><picture><source media="(max-width: 600px)" srcset="docs/buttons/sidestore-compact.svg"><img src="docs/buttons/sidestore.svg" width="30%" alt="Add to SideStore"></picture></a>
-  <a href="https://intradeus.github.io/http-protocol-redirector?r=feather://source/https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/altsource/source.json"><picture><source media="(max-width: 600px)" srcset="docs/buttons/feather-compact.svg"><img src="docs/buttons/feather.svg" width="30%" alt="Add to Feather"></picture></a>
+  <a href="https://intradeus.github.io/http-protocol-redirector?r=altstore://source?url=https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/altsource/source.json"><picture><source media="(min-width: 601px)" srcset="docs/buttons/altstore.svg" width="160" height="48"><img src="docs/buttons/altstore-compact.svg" width="30%" alt="Add to AltStore"></picture></a>
+  <a href="https://intradeus.github.io/http-protocol-redirector?r=sidestore://source?url=https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/altsource/source.json"><picture><source media="(min-width: 601px)" srcset="docs/buttons/sidestore.svg" width="160" height="48"><img src="docs/buttons/sidestore-compact.svg" width="30%" alt="Add to SideStore"></picture></a>
+  <a href="https://intradeus.github.io/http-protocol-redirector?r=feather://source/https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/altsource/source.json"><picture><source media="(min-width: 601px)" srcset="docs/buttons/feather.svg" width="160" height="48"><img src="docs/buttons/feather-compact.svg" width="30%" alt="Add to Feather"></picture></a>
 </p>
 
 Wrath is a native media downloader for iOS, powered by yt-dlp, FFmpeg and gallery-dl. Paste a link, choose your options and save the file to your device.
@@ -20,7 +20,7 @@ Or download an unsigned IPA from [the latest release](https://github.com/DjangoC
 
 <picture>
   <source media="(max-width: 600px)" srcset="docs/screenshots/wrath-phone.png">
-  <img src="docs/screenshots/wrath-wide.png" width="100%" alt="Wrath's Downloads, download options, download progress and Settings screens">
+  <img src="docs/screenshots/wrath-wide.png" width="100%" alt="Wrath's Downloads, download options, download progress, Library and Settings screens">
 </picture>
 
 ## About

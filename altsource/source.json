@@ -19,35 +19,35 @@
       "screenshotURLs": [
         "https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/altsource/screenshots/01-downloads.jpg",
         "https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/altsource/screenshots/02-options.jpg",
-        "https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/altsource/screenshots/03-more-options.jpg",
-        "https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/altsource/screenshots/04-progress.jpg",
+        "https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/altsource/screenshots/03-progress.jpg",
+        "https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/altsource/screenshots/04-library.jpg",
         "https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/altsource/screenshots/05-settings.jpg"
       ],
       "screenshots": [
         {
           "imageURL": "https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/altsource/screenshots/01-downloads.jpg",
-          "width": 1179,
-          "height": 2556
+          "width": 1206,
+          "height": 2622
         },
         {
           "imageURL": "https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/altsource/screenshots/02-options.jpg",
-          "width": 1179,
-          "height": 2556
+          "width": 1206,
+          "height": 2622
         },
         {
-          "imageURL": "https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/altsource/screenshots/03-more-options.jpg",
-          "width": 1179,
-          "height": 2556
+          "imageURL": "https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/altsource/screenshots/03-progress.jpg",
+          "width": 1206,
+          "height": 2622
         },
         {
-          "imageURL": "https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/altsource/screenshots/04-progress.jpg",
-          "width": 1179,
-          "height": 2556
+          "imageURL": "https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/altsource/screenshots/04-library.jpg",
+          "width": 1206,
+          "height": 2622
         },
         {
           "imageURL": "https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/altsource/screenshots/05-settings.jpg",
-          "width": 1179,
-          "height": 2556
+          "width": 1206,
+          "height": 2622
         }
       ],
       "version": "0.1.6",
