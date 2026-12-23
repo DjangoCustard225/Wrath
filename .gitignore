@@ -9,9 +9,9 @@ Dependencies/FFmpegBuild/.prepared-sha256
 Wrath/Resources/packages/
 *.ipa
 __pycache__/
+.ruff_cache/
 Wrath.xcodeproj/
 dist/
 .DS_Store
 *.xcuserstate
 .cache/
-*.sha256

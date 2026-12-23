@@ -84,9 +84,7 @@ private struct UpNextRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            MediaArtwork(url: item.downloadArtwork, kind: item.job.kind, maxPixelSize: 256)
-                .frame(width: 72, height: 54).clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+            DownloadThumbnail(item: item)
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.downloadTitle).font(.subheadline.weight(.semibold)).lineLimit(2)
                 Text(item.downloadFormat).font(.caption).foregroundStyle(.secondary)
@@ -129,9 +127,7 @@ private struct FailedRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
-                MediaArtwork(url: item.downloadArtwork, kind: item.job.kind, maxPixelSize: 256)
-                    .frame(width: 72, height: 54).clipped()
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                DownloadThumbnail(item: item)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(item.downloadTitle).font(.subheadline.weight(.semibold)).lineLimit(2)
                     Text(item.downloadFormat).font(.caption).foregroundStyle(.secondary)
@@ -161,7 +157,16 @@ private struct FailedRow: View {
     }
 }
 
-struct LiquidPlusButton: View {
+private struct DownloadThumbnail: View {
+    let item: JobItem
+    var body: some View {
+        MediaArtwork(url: item.downloadArtwork, kind: item.job.kind, maxPixelSize: 256)
+            .frame(width: 72, height: 54)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+private struct LiquidPlusButton: View {
     let diameter: CGFloat
     let action: () -> Void
     var body: some View {
@@ -182,9 +187,7 @@ private struct ActiveDownloadRow: View {
     let item: JobItem
     var body: some View {
         HStack(spacing: 12) {
-            MediaArtwork(url: item.downloadArtwork, kind: item.job.kind, maxPixelSize: 256)
-                .frame(width: 72, height: 54).clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+            DownloadThumbnail(item: item)
             VStack(alignment: .leading, spacing: 6) {
                 Text(item.downloadTitle).font(.headline).lineLimit(2)
                 Text(status).font(.caption).foregroundStyle(.secondary)

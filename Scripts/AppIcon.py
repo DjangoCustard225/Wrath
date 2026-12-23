@@ -8,7 +8,6 @@ import argparse
 import ctypes
 import ctypes.util
 import hashlib
-import os
 import plistlib
 import shutil
 import subprocess
@@ -120,29 +119,13 @@ def install_icon(app, assets):
     print('Packaged native adaptive icon (clear and tinted appearances).', flush=True)
 
 
-def render_previews(output):
-    developer = subprocess.check_output(['xcode-select', '-p'], text=True).strip()
-    # Respect DEVELOPER_DIR selected by the build workflow.
-    developer = os.environ.get('DEVELOPER_DIR', developer)
-    tool = Path(developer).parent / 'Applications/Icon Composer.app/Contents/Executables/ictool'
-    output.mkdir(parents=True, exist_ok=True)
-    for appearance in ('Default', 'Dark', 'ClearLight', 'ClearDark', 'TintedLight', 'TintedDark'):
-        subprocess.run([
-            str(tool), str(SOURCE), '--export-image', '--output-file', str(output / f'{appearance}.png'),
-            '--platform', 'iOS', '--rendition', appearance, '--width', '1024', '--height', '1024', '--scale', '1',
-        ], check=True)
-
-
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compile', action='store_true', help='Requires Xcode 27 actool on macOS')
     parser.add_argument('--output', type=Path, default=ROOT / 'xtool/native-icon')
-    parser.add_argument('--previews', type=Path, help='Export all six native appearances using Icon Composer')
     args = parser.parse_args()
     if args.compile:
         compile_icon(args.output)
-    elif not args.previews:
+    else:
         render_svg(ROOT / 'AppIcon.svg', ROOT / 'AppIcon.png')
         print('Rendered AppIcon.png from AppIcon.svg')
-    if args.previews:
-        render_previews(args.previews)

@@ -13,50 +13,24 @@ guard let appVersion = info?["CFBundleShortVersionString"] as? String,
 else {
     fatalError("Wrath/Info.plist must specify the app version and build number.")
 }
-let sources = (fm.enumerator(atPath: "Wrath")?.allObjects as? [String] ?? [])
-    .filter { $0.hasSuffix(".swift") }.sorted().map { "Wrath/" + $0 }
 func id(_ value: Int) -> String { String(format: "%024X", value) }
 var objects: [String] = []
-var sourceRefs: [String] = []
-var sourceBuilds: [String] = []
-for (index, path) in sources.enumerated() {
-    let ref = id(100 + index)
-    let build = id(200 + index)
-    objects.append(
-        "\(ref) = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = \"\(path)\"; sourceTree = SOURCE_ROOT; };"
-    )
-    objects.append("\(build) = {isa = PBXBuildFile; fileRef = \(ref); };")
-    sourceRefs.append(ref)
-    sourceBuilds.append(build)
+
+/// Adds every Swift file under `folder`, numbering its references and build files from the given values.
+func addSources(in folder: String, references: Int, builds: Int) -> (references: [String], builds: [String]) {
+    let paths = (fm.enumerator(atPath: folder)?.allObjects as? [String] ?? [])
+        .filter { $0.hasSuffix(".swift") }.sorted()
+    for (index, path) in paths.enumerated() {
+        objects.append(
+            "\(id(references + index)) = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = \"\(folder)/\(path)\"; sourceTree = SOURCE_ROOT; };"
+        )
+        objects.append("\(id(builds + index)) = {isa = PBXBuildFile; fileRef = \(id(references + index)); };")
+    }
+    return (paths.indices.map { id(references + $0) }, paths.indices.map { id(builds + $0) })
 }
-let shareSources = (fm.enumerator(atPath: "WrathShare")?.allObjects as? [String] ?? [])
-    .filter { $0.hasSuffix(".swift") }.sorted().map { "WrathShare/" + $0 }
-var shareRefs: [String] = []
-var shareBuilds: [String] = []
-for (index, path) in shareSources.enumerated() {
-    let ref = id(500 + index)
-    let build = id(600 + index)
-    objects.append(
-        "\(ref) = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = \"\(path)\"; sourceTree = SOURCE_ROOT; };"
-    )
-    objects.append("\(build) = {isa = PBXBuildFile; fileRef = \(ref); };")
-    shareRefs.append(ref)
-    shareBuilds.append(build)
-}
-let widgetSources = (fm.enumerator(atPath: "WrathLiveActivity/Widget")?.allObjects as? [String] ?? [])
-    .filter { $0.hasSuffix(".swift") }.sorted().map { "WrathLiveActivity/Widget/" + $0 }
-var widgetRefs: [String] = []
-var widgetBuilds: [String] = []
-for (index, path) in widgetSources.enumerated() {
-    let ref = id(700 + index)
-    let build = id(800 + index)
-    objects.append(
-        "\(ref) = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = \"\(path)\"; sourceTree = SOURCE_ROOT; };"
-    )
-    objects.append("\(build) = {isa = PBXBuildFile; fileRef = \(ref); };")
-    widgetRefs.append(ref)
-    widgetBuilds.append(build)
-}
+let app = addSources(in: "Wrath", references: 100, builds: 200)
+let share = addSources(in: "WrathShare", references: 500, builds: 600)
+let widget = addSources(in: "WrathLiveActivity/Widget", references: 700, builds: 800)
 // The Live Activity widget (target 30) shares its attributes with the app through a package library.
 objects += [
     "\(id(322)) = {isa = PBXFileReference; explicitFileType = \"wrapper.app-extension\"; path = WrathLiveActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };",
@@ -67,7 +41,7 @@ objects += [
     "\(id(406)) = {isa = XCSwiftPackageProductDependency; package = \(id(400)); productName = WrathActivityShared; };",
     "\(id(324)) = {isa = PBXBuildFile; productRef = \(id(406)); };",
     "\(id(30)) = {isa = PBXNativeTarget; buildConfigurationList = \(id(33)); buildPhases = (\(id(31)), \(id(32))); buildRules = (); dependencies = (); name = WrathLiveActivity; packageProductDependencies = (\(id(406))); productName = WrathLiveActivity; productReference = \(id(322)); productType = \"com.apple.product-type.app-extension\"; };",
-    "\(id(31)) = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (\(widgetBuilds.joined(separator: ","))); runOnlyForDeploymentPostprocessing = 0; };",
+    "\(id(31)) = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (\(widget.builds.joined(separator: ","))); runOnlyForDeploymentPostprocessing = 0; };",
     "\(id(32)) = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (\(id(324))); runOnlyForDeploymentPostprocessing = 0; };",
     "\(id(33)) = {isa = XCConfigurationList; buildConfigurations = (\(id(34)), \(id(35))); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };",
     "\(id(36)) = {isa = PBXTargetDependency; target = \(id(30)); targetProxy = \(id(37)); };",
@@ -82,7 +56,7 @@ objects += [
     "\(id(316)) = {isa = PBXBuildFile; productRef = \(id(404)); };",
     "\(id(8)) = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = \"\"; dstSubfolderSpec = 13; files = (\(id(317)), \(id(318))); name = \"Embed Foundation Extensions\"; runOnlyForDeploymentPostprocessing = 0; };",
     "\(id(20)) = {isa = PBXNativeTarget; buildConfigurationList = \(id(23)); buildPhases = (\(id(21)), \(id(22))); buildRules = (); dependencies = (); name = WrathShare; packageProductDependencies = (\(id(404))); productName = WrathShare; productReference = \(id(320)); productType = \"com.apple.product-type.app-extension\"; };",
-    "\(id(21)) = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (\(shareBuilds.joined(separator: ","))); runOnlyForDeploymentPostprocessing = 0; };",
+    "\(id(21)) = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (\(share.builds.joined(separator: ","))); runOnlyForDeploymentPostprocessing = 0; };",
     "\(id(22)) = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (\(id(316))); runOnlyForDeploymentPostprocessing = 0; };",
     "\(id(23)) = {isa = XCConfigurationList; buildConfigurations = (\(id(24)), \(id(25))); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };",
     "\(id(26)) = {isa = PBXTargetDependency; target = \(id(20)); targetProxy = \(id(27)); };",
@@ -108,10 +82,10 @@ objects += [
     "\(id(313)) = {isa = PBXFileReference; lastKnownFileType = folder; path = Wrath/Resources/Licenses; sourceTree = SOURCE_ROOT; };",
     "\(id(314)) = {isa = PBXBuildFile; fileRef = \(id(313)); };",
     "\(id(1)) = {isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = YES; LastUpgradeCheck = 2700; }; buildConfigurationList = \(id(10)); compatibilityVersion = \"Xcode 14.0\"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base); mainGroup = \(id(2)); productRefGroup = \(id(3)); projectDirPath = \"\"; projectRoot = \"\"; packageReferences = (\(id(400)), \(id(402))); targets = (\(id(4)), \(id(20)), \(id(30))); };",
-    "\(id(2)) = {isa = PBXGroup; children = (\((sourceRefs + shareRefs + widgetRefs + [id(302), id(304), id(321), id(323), id(307), id(309), id(311), id(313), id(3)]).joined(separator: ","))); sourceTree = \"<group>\"; };",
+    "\(id(2)) = {isa = PBXGroup; children = (\((app.references + share.references + widget.references + [id(302), id(304), id(321), id(323), id(307), id(309), id(311), id(313), id(3)]).joined(separator: ","))); sourceTree = \"<group>\"; };",
     "\(id(3)) = {isa = PBXGroup; children = (\(id(305)), \(id(320)), \(id(322))); name = Products; sourceTree = \"<group>\"; };",
     "\(id(4)) = {isa = PBXNativeTarget; buildConfigurationList = \(id(11)); buildPhases = (\(id(5)), \(id(6)), \(id(7)), \(id(8))); buildRules = (); dependencies = (\(id(26)), \(id(36))); name = Wrath; packageProductDependencies = (\(id(401)), \(id(403)), \(id(405))); productName = Wrath; productReference = \(id(305)); productType = \"com.apple.product-type.application\"; };",
-    "\(id(5)) = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (\(sourceBuilds.joined(separator: ","))); runOnlyForDeploymentPostprocessing = 0; };",
+    "\(id(5)) = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (\(app.builds.joined(separator: ","))); runOnlyForDeploymentPostprocessing = 0; };",
     "\(id(6)) = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (\(id(306)), \(id(315)), \(id(319))); runOnlyForDeploymentPostprocessing = 0; };",
     "\(id(7)) = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (\(id(303)), \(id(308)), \(id(310)), \(id(312)), \(id(314))); runOnlyForDeploymentPostprocessing = 0; };",
     "\(id(10)) = {isa = XCConfigurationList; buildConfigurations = (\(id(12)), \(id(13))); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };",
@@ -136,7 +110,6 @@ for (index, name) in ["Debug", "Release"].enumerated() {
         .replacingOccurrences(of: "app.wrath.downloader.share", with: "app.wrath.downloader.liveactivity")
     objects.append(
         "\(id(34 + index)) = {isa = XCBuildConfiguration; buildSettings = {\(widgetSettings)}; name = \(name); };")
-
 }
 try fm.createDirectory(atPath: "Wrath.xcodeproj", withIntermediateDirectories: true)
 let project =
@@ -160,5 +133,5 @@ let scheme = """
     """
 try scheme.write(toFile: schemeDir + "/Wrath.xcscheme", atomically: true, encoding: .utf8)
 print(
-    "Generated Wrath.xcodeproj with \(sources.count) app, \(shareSources.count) share and \(widgetSources.count) Live Activity Swift files."
+    "Generated Wrath.xcodeproj with \(app.builds.count) app, \(share.builds.count) share and \(widget.builds.count) Live Activity Swift files."
 )

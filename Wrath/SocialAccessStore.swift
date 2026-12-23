@@ -10,11 +10,9 @@ import WrathCore
     private var browserUserAgents: [SocialPlatform: String] = [:]
 
     init() {
-        for site in SocialPlatform.cookiePlatforms {
-            // Discard the removed manual override; only browser-captured identities remain.
-            UserDefaults.standard.removeObject(forKey: PreferenceKey.legacySocialUserAgent(site.rawValue))
-            browserUserAgents[site] = try? HTTPUserAgent.validated(
-                UserDefaults.standard.string(forKey: PreferenceKey.socialBrowserUserAgent(site.rawValue)) ?? "")
+        for site in SocialPlatform.allCases {
+            browserUserAgents[site] = UserDefaults.standard
+                .string(forKey: PreferenceKey.socialBrowserUserAgent(site.rawValue)).flatMap(HTTPUserAgent.validated)
             do {
                 if let data = try storage(for: site).read() {
                     cookieCounts[site] = try JSONDecoder().decode(SocialCookies.self, from: data).count
@@ -24,9 +22,13 @@ import WrathCore
             }
         }
     }
+
+    func hasCookies(for site: SocialPlatform) -> Bool { cookieCounts[site, default: 0] > 0 }
+
     private func storage(for site: SocialPlatform) -> KeychainItem {
         KeychainItem(service: "app.wrath.downloader.social.\(site.rawValue)", account: "cookies")
     }
+
     /// Import directly from a user-initiated first-party WebKit login.
     /// Unrelated identity-provider cookies are filtered before Keychain storage.
     func saveBrowserCookies(_ cookies: [HTTPCookie], for site: SocialPlatform, userAgent: String?) throws {
@@ -42,25 +44,24 @@ import WrathCore
         errors[site] = nil
         // Match the User-Agent that was actually used to sign in. Unsupported
         // or empty browser values do not overwrite the saved browser identity.
-        if let userAgent, let validated = try? HTTPUserAgent.validated(userAgent) {
+        if let validated = userAgent.flatMap(HTTPUserAgent.validated) {
             UserDefaults.standard.set(validated, forKey: PreferenceKey.socialBrowserUserAgent(site.rawValue))
             browserUserAgents[site] = validated
         }
         revision = UUID()
     }
+
     func removeCookies(for site: SocialPlatform) throws {
         try storage(for: site).remove()
-        clearBrowserIdentity(for: site)
+        UserDefaults.standard.removeObject(forKey: PreferenceKey.socialBrowserUserAgent(site.rawValue))
+        browserUserAgents[site] = nil
         cookieCounts[site] = 0
         errors[site] = nil
         revision = UUID()
     }
-    private func clearBrowserIdentity(for site: SocialPlatform) {
-        UserDefaults.standard.removeObject(forKey: PreferenceKey.socialBrowserUserAgent(site.rawValue))
-        browserUserAgents[site] = nil
-    }
+
     func snapshot(for url: URL) throws -> [String: String] {
-        guard let site = SocialPlatform.forURL(url), site.supportsCookies else { return [:] }
+        guard let site = SocialPlatform.forURL(url) else { return [:] }
         var result: [String: String] = ["platform": site.rawValue]
         if let data = try storage(for: site).read() {
             result["cookies"] = try JSONDecoder().decode(SocialCookies.self, from: data).contents

@@ -18,6 +18,7 @@ import Testing
     @Test func extractsASingleSocialLinkFromSharedText() {
         let shared = "Look at this https://www.instagram.com/p/abc123/."
         #expect(LinkInput.parse(shared)?.absoluteString == "https://www.instagram.com/p/abc123/")
+        #expect(LinkInput.parse("New video! https://vm.tiktok.com/ZM1/")?.host() == "vm.tiktok.com")
     }
 
     @Test func ignoresUnrelatedOrAmbiguousLinksInText() {
@@ -84,8 +85,8 @@ import Testing
     }
 
     @Test func cookieDomainsFollowThePlatform() {
-        #expect(SocialPlatform.reddit.acceptsCookieDomain(".reddit.com"))
-        #expect(!SocialPlatform.reddit.acceptsCookieDomain(".accounts.google.com"))
+        #expect(SocialPlatform.reddit.owns(".reddit.com") && SocialPlatform.reddit.owns("www.reddit.com"))
+        #expect(!SocialPlatform.reddit.owns(".accounts.google.com"))
     }
 
     @Test func namesWebsitesWithoutTheirWWW() throws {

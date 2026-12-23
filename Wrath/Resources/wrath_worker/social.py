@@ -13,6 +13,7 @@ from .urls import domain_matches, hostname, is_youtube_url
 SOCIAL_DOMAINS = {'reddit': ('reddit.com', 'redd.it'), 'instagram': ('instagram.com', 'instagr.am')}
 YOUTUBE_BOT_CHECK = ('YouTube is temporarily blocking this connection. '
                      'Try mobile data, or wait and try again later.')
+COOKIE_HEADER = '# Netscape HTTP Cookie File'
 INVALID_COOKIES = 'Could not read saved social-media cookies. Sign in again in Settings > Cookies.'
 
 
@@ -79,14 +80,14 @@ def social_cookie_jar(url, access):
         return []
     if not isinstance(text, str) or len(text.encode('utf-8')) > 512 * 1024:
         raise ValueError(INVALID_COOKIES)
-    lines = text.removeprefix('﻿').replace('\r\n', '\n').replace('\r', '\n').split('\n')
-    if not lines or lines[0] not in ('# Netscape HTTP Cookie File', '# HTTP Cookie File'):
+    header, *lines = text.split('\n')
+    if header != COOKIE_HEADER:
         raise ValueError(INVALID_COOKIES)
-    rows = [row for row in (_cookie_row(line, domains) for line in lines[1:]) if row]
+    rows = [row for row in (_cookie_row(line, domains) for line in lines) if row]
     from yt_dlp.cookies import YoutubeDLCookieJar
     jar = YoutubeDLCookieJar()
     try:
-        jar.load(io.StringIO('# Netscape HTTP Cookie File\n' + '\n'.join(rows) + '\n'), ignore_expires=True)
+        jar.load(io.StringIO('\n'.join([COOKIE_HEADER, *rows, ''])), ignore_expires=True)
     except Exception:
         raise ValueError(INVALID_COOKIES) from None
     return [cookie for cookie in jar if not cookie.is_expired()]

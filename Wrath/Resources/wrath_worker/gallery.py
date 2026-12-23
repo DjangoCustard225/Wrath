@@ -8,7 +8,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from .runtime import checkpoint, report, safe_message
+from .runtime import checkpoint, report
 from .social import social_cookie_jar, social_user_agent
 from .urls import domain_matches
 
@@ -97,28 +97,15 @@ class _Collector:
     def __init__(self, data, context):
         self.data = data
         self.context = context
-        self.catalog = dict(files=[], sessions=[], title='', author='', skippedVideos=0, warnings=[])
+        self.catalog = dict(files=[], sessions=[], title='', author='', skippedVideos=0)
         self.visited = set()
         self.media_seen = set()
         self.cookies = social_cookie_jar(data['url'], data.get('socialAccess', {}))
 
-    def _logger(self):
-        catalog = self.catalog
-
-        class LogHandler(logging.Handler):
-            def emit(self, record):
-                message = safe_message(record.getMessage())
-                warnings = catalog['warnings']
-                if record.levelno >= logging.WARNING and message not in warnings and len(warnings) < 4:
-                    warnings.append(message)
-
-        logger = logging.Logger('wrath.gallery', logging.WARNING)
-        logger.addHandler(LogHandler())
-        logger.propagate = False
-        return logger
-
     def _configure(self, instance):
-        instance.log = self._logger()
+        # gallery-dl's messages can contain signed links and aren't shown anywhere, so they are dropped.
+        instance.log = logging.Logger('wrath.gallery')
+        instance.log.addHandler(logging.NullHandler())
         original_config = instance.config
         overrides = {'retries': 1, 'timeout': 15, 'sleep-request': 0, 'sleep-429': 1,
                      'recursion': 0, 'comments': 0, 'selftext': False, 'cookies-update': False}
@@ -197,7 +184,7 @@ class _Collector:
             raise GalleryLimitError('This gallery exceeds 200 images. Use a smaller post or album.')
         headers = metadata.get('_http_headers') or {}
         headers = {k: v for k, v in headers.items() if k.lower() in ('referer', 'user-agent', 'accept')}
-        catalog['files'].append(dict(url=url, extension=extension, session=instance.session, headers=headers))
+        catalog['files'].append(dict(url=url, session=instance.session, headers=headers))
 
 
 def gallery_catalog(data, context=None, consume=False):

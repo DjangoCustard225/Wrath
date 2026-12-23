@@ -97,7 +97,7 @@ private struct SocialAccessRow: View {
     let connect: () -> Void
     @State private var access = SocialAccessStore.shared
 
-    private var connected: Bool { access.cookieCounts[site, default: 0] > 0 }
+    private var connected: Bool { access.hasCookies(for: site) }
 
     var body: some View {
         HStack {

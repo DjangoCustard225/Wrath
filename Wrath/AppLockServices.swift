@@ -33,7 +33,8 @@ struct AppPINHasher: AppPINHashing {
                 return SecRandomCopyBytes(kSecRandomDefault, buffer.count, base)
             }
             guard result == errSecSuccess else { throw SecurityFailure.unavailable }
-            return AppPINVerifier(salt: salt, key: try Self.derive(pin, salt: salt, iterations: 600_000))
+            return AppPINVerifier(
+                salt: salt, key: try Self.derive(pin, salt: salt, iterations: AppPINVerifier.currentIterations))
         }.value
     }
 

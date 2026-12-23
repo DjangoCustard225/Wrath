@@ -11,11 +11,7 @@ import WrathCore
         let suffix: UInt8
         switch site {
         case .instagram: suffix = 1
-        case .tiktok: suffix = 2
-        case .facebook: suffix = 3
-        case .x: suffix = 4
         case .reddit: suffix = 5
-        case .threads: suffix = 6
         }
         // AB550001-1000-4000-8000-0000000000NN
         return UUID(uuid: (0xAB, 0x55, 0x00, 0x01, 0x10, 0x00, 0x40, 0x00, 0x80, 0x00, 0, 0, 0, 0, 0, suffix))
@@ -40,11 +36,7 @@ extension SocialPlatform {
         let address: String
         switch self {
         case .instagram: address = "https://www.instagram.com/accounts/login/"
-        case .tiktok: address = "https://www.tiktok.com/login"
-        case .facebook: address = "https://www.facebook.com/login/"
-        case .x: address = "https://x.com/i/flow/login"
         case .reddit: address = "https://www.reddit.com/login/"
-        case .threads: address = "https://www.threads.com/login"
         }
         return URL(string: address)!
     }
@@ -87,9 +79,7 @@ extension SocialPlatform {
                     }
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    if let host = currentHost,
-                        !site.domains.contains(where: { host == $0 || host.hasSuffix("." + $0) })
-                    {
+                    if let currentHost, !site.owns(currentHost) {
                         Text("You are on an external sign-in domain. Check the address before entering credentials.")
                             .font(.caption).foregroundStyle(.orange)
                     }

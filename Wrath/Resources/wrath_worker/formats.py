@@ -3,9 +3,7 @@ import math
 import re
 import urllib.parse
 
-import yt_dlp
-
-from .runtime import NO_INFO, QuietLogger, check_cancelled
+from .runtime import NO_INFO, check_cancelled
 from .subtitles import subtitle_catalog
 from .urls import thumbnail_url
 
@@ -81,7 +79,7 @@ def _plan_track(fmt):
     if urllib.parse.urlparse(url).scheme not in ('https', 'http'):
         raise ValueError('This source did not provide a downloadable HTTP stream.')
     protocol = fmt.get('protocol') or 'https'
-    if protocol not in ('https', 'http', 'm3u8', 'm3u8_native', 'http_dash_segments', 'file'):
+    if protocol not in ('https', 'http', 'm3u8', 'm3u8_native', 'http_dash_segments'):
         raise ValueError('This stream format is not supported yet.')
     return dict(url=url, bytes=fmt.get('filesize'))
 
@@ -149,12 +147,12 @@ def _video_heights(formats):
                    and 0 < f['height'] <= 65536 and int(f['height']) == f['height']})
 
 
-def _choice(sorter, formats, combination, duration):
+def _choice(ydl, formats, combination, duration):
     """The choice for one (kind, height, video, audio) combination, or None when no format satisfies it."""
     kind, height, video, audio = combination
     check_cancelled()
     spec = selector(kind, height, video, audio, exact_height=True)
-    selected = list(sorter.build_format_selector(spec)({
+    selected = list(ydl.build_format_selector(spec)({
         'formats': formats,
         'has_merged_format': any(f.get('vcodec') != 'none' and f.get('acodec') != 'none' for f in formats),
         'incomplete_formats': all(f.get('vcodec') == 'none' for f in formats)
@@ -171,7 +169,7 @@ def _choice(sorter, formats, combination, duration):
                 estimatedBytes=size if size is not None and 0 < size < 2**63 else None)
 
 
-def codec_availability(info, ydl=None):
+def codec_availability(info, ydl):
     require_single_video(info)
     formats = [dict(fmt) for fmt in (info.get('formats') or [info]) if supported_format(fmt)]
     video_codecs = _offered_codecs(VIDEO_CODECS, 'vcodec', formats)
@@ -182,14 +180,9 @@ def codec_availability(info, ydl=None):
     combinations += [('audio', 0, 'automatic', audio) for audio in audio_codecs]
     # Upstream has already sorted extracted formats. Select from the same in-memory
     # catalog for each choice; no additional page, probe, or HEAD requests.
-    sorter = ydl or yt_dlp.YoutubeDL({'quiet': True, 'logger': QuietLogger()}, auto_init=False)
-    try:
-        sorter.sort_formats(dict(formats=formats, _format_sort_fields=info.get('_format_sort_fields')))
-        choices = [choice for combination in combinations
-                   if (choice := _choice(sorter, formats, combination, info.get('duration')))]
-    finally:
-        if ydl is None:
-            sorter.close()
+    ydl.sort_formats(dict(formats=formats, _format_sort_fields=info.get('_format_sort_fields')))
+    choices = [choice for combination in combinations
+               if (choice := _choice(ydl, formats, combination, info.get('duration')))]
     thumbnail = thumbnail_url(info)
     return dict(choices=choices, exactQualities=True, thumbnailAvailable=thumbnail is not None,
                 audioTracks=audio_tracks(formats, info.get('duration')),

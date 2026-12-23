@@ -6,26 +6,22 @@ struct SocialAccessSettingsView: View {
     var body: some View {
         Form {
             Section {
-                ForEach(SocialPlatform.cookiePlatforms) { site in
+                ForEach(SocialPlatform.allCases) { site in
+                    let status = access.hasCookies(for: site) ? "Cookies saved" : "No cookies saved"
                     NavigationLink {
                         SocialSiteSettingsView(site: site, access: access)
                     } label: {
-                        LabeledContent(
-                            site.name,
-                            value: access.cookieCounts[site, default: 0] > 0 ? "Cookies saved" : "No cookies saved"
-                        )
+                        LabeledContent(site.name, value: status)
                     }
                     .accessibilityIdentifier("social-status-\(site.rawValue)")
                     .accessibilityLabel(site.name)
-                    .accessibilityValue(
-                        access.cookieCounts[site, default: 0] > 0 ? "Cookies saved" : "No cookies saved")
+                    .accessibilityValue(status)
                 }
             } footer: {
                 Text(
                     "Sign in on the website. Cookies stay securely on this device; sign-in does not guarantee access."
                 )
             }
-
         }
         .navigationTitle("Cookies").navigationBarTitleDisplayMode(.inline)
     }
@@ -38,19 +34,19 @@ private struct SocialSiteSettingsView: View {
     @State private var removing = false
     @State private var clearing = false
     @State private var error: String?
+    private var connected: Bool { access.hasCookies(for: site) }
 
     var body: some View {
         Form {
             Section {
                 LabeledContent(
                     "Saved cookies",
-                    value: access.cookieCounts[site, default: 0] > 0
-                        ? "\(access.cookieCounts[site, default: 0]) cookies saved" : "No cookies saved")
+                    value: connected ? "\(access.cookieCounts[site, default: 0]) cookies saved" : "No cookies saved")
                 Button {
                     signingIn = true
                 } label: {
                     Label(
-                        access.cookieCounts[site, default: 0] > 0 ? "Reconnect on website" : "Sign in on website",
+                        connected ? "Reconnect on website" : "Sign in on website",
                         systemImage: "person.crop.circle.badge.checkmark")
                 }.disabled(clearing)
                 if let loadError = access.errors[site] {
@@ -59,9 +55,7 @@ private struct SocialSiteSettingsView: View {
                 Button("Disconnect and clear browser login", role: .destructive) { removing = true }
                     .disabled(clearing)
             } footer: {
-                Text(
-                    "Sign in on the official website, then tap Save session."
-                )
+                Text("Sign in on the official website, then tap Save session.")
             }
         }
         .navigationTitle(site.name).navigationBarTitleDisplayMode(.inline)
@@ -94,5 +88,4 @@ private struct SocialSiteSettingsView: View {
             Text(error ?? "")
         }
     }
-
 }

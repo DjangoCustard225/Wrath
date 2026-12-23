@@ -9,6 +9,4 @@ enum PreferenceKey {
     static let parallelPieces = "parallelPieces"
 
     static func socialBrowserUserAgent(_ site: String) -> String { "socialBrowserUserAgent.\(site)" }
-    /// Removed manual User-Agent override, deleted on launch.
-    static func legacySocialUserAgent(_ site: String) -> String { "socialUserAgent.\(site)" }
 }

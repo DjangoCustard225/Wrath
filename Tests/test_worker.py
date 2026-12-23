@@ -396,9 +396,9 @@ class TransferTests(unittest.TestCase):
 
         def catalog(*_, **__):
             session = requests.Session()
-            files = [dict(url=f'{self.base}/{name}.jpg?signature={len(Site.requests)}', extension='png',
-                          session=session, headers={}) for name in 'abc']
-            return dict(files=files, sessions=[session], title='Post', author='', skippedVideos=0, warnings=[])
+            files = [dict(url=f'{self.base}/{name}.jpg?signature={len(Site.requests)}', session=session,
+                          headers={}) for name in 'abc']
+            return dict(files=files, sessions=[session], title='Post', author='', skippedVideos=0)
 
         with mock.patch.object(gallery, 'gallery_catalog', catalog):
             Site.failing = {'/b.jpg': 503}

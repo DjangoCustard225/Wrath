@@ -131,6 +131,12 @@ public enum LinkInput {
     private static let sharedLink = try! NSRegularExpression(
         pattern: #"https?://[^\s<>"']+"#, options: [.caseInsensitive])
 
+    /// Sites whose apps copy a caption together with the link.
+    private static let captionSites = [
+        "youtube.com", "youtu.be", "youtube-nocookie.com", "instagram.com", "instagr.am", "tiktok.com", "facebook.com",
+        "fb.com", "fb.watch", "x.com", "twitter.com", "t.co", "reddit.com", "redd.it", "threads.com", "threads.net",
+    ]
+
     public static func parse(_ text: String) -> URL? {
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return nil }
@@ -144,13 +150,7 @@ public enum LinkInput {
                 let swiftRange = Range(match.range, in: value)
             else { return nil }
             candidate = String(value[swiftRange]).trimmingCharacters(in: trailingPunctuation)
-            guard let sharedURL = URL(string: candidate),
-                SocialPlatform.forURL(sharedURL) != nil
-                    || ["youtube.com", "youtu.be", "youtube-nocookie.com"].contains(where: {
-                        let host = sharedURL.host?.lowercased() ?? ""
-                        return host == $0 || host.hasSuffix("." + $0)
-                    })
-            else { return nil }
+            guard URL(string: candidate)?.host?.lowercased().isHost(in: captionSites) == true else { return nil }
         }
         return webURL(candidate)
     }
@@ -183,17 +183,18 @@ public enum LinkInput {
         else { return nil }
         return url
     }
+
     public static func filename(title: String, extension ext: String) -> String {
-        let cleaned = title.unicodeScalars.map {
-            CharacterSet.controlCharacters.contains($0) || "/\\:*?\"<>|".unicodeScalars.contains($0) ? "_" : String($0)
-        }.joined()
-        var stem = ""
-        for character in cleaned.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
-        {
-            if stem.utf8.count + String(character).utf8.count > 180 { break }
-            stem.append(character)
-        }
+        let stem = cleanName(title, limit: 180)
         let safeExt = ["mp4", "mkv", "m4a", "opus", "ogg", "mp3", "webm", "flac", "wav"].contains(ext) ? ext : "mkv"
         return "\(stem.isEmpty ? "Download" : stem).\(safeExt)"
+    }
+
+    /// `text` without characters file systems refuse, in at most `limit` bytes. Empty if nothing usable is left.
+    static func cleanName(_ text: String, limit: Int) -> String {
+        let invalid = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/\\:*?\"<>|"))
+        return text.unicodeScalars.map { invalid.contains($0) ? "_" : String($0) }.joined()
+            .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
+            .limited(toBytes: limit)
     }
 }

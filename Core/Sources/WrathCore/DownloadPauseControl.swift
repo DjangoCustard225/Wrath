@@ -10,7 +10,6 @@ public final class DownloadPauseControl: @unchecked Sendable {
     private let lock = NSLock()
     private var paused = false
     private var waiters: [UUID: Waiter] = [:]
-    public var isPaused: Bool { lock.withLock { paused } }
     public init() {}
     public func setPaused(_ paused: Bool) {
         let pending: [CheckedContinuation<Void, Error>] = lock.withLock {

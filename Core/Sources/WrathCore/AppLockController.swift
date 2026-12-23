@@ -5,7 +5,8 @@ public struct AppPINVerifier: Codable, Equatable, Sendable {
     public let salt: Data
     public let key: Data
     public let iterations: UInt32
-    public init(salt: Data, key: Data, iterations: UInt32 = 600_000) {
+    public static let currentIterations: UInt32 = 600_000
+    public init(salt: Data, key: Data, iterations: UInt32 = currentIterations) {
         self.salt = salt
         self.key = key
         self.iterations = iterations
@@ -24,7 +25,7 @@ public struct AppLockRecord: Codable, Equatable, Sendable {
     }
     public var isValid: Bool {
         version == 1 && verifier.salt.count == 16 && verifier.key.count == 32
-            && verifier.iterations == 600_000 && failures >= 0 && failures <= 1_000_000
+            && verifier.iterations == AppPINVerifier.currentIterations && failures >= 0 && failures <= 1_000_000
             && (retryAfter?.timeIntervalSince1970.isFinite ?? true)
     }
 }

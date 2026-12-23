@@ -27,13 +27,6 @@ public struct StorageSnapshot: Sendable {
     public let availableBytes: Int64?
 }
 
-public enum CacheMaintenance {
-    public static func clearExtractor(in support: URL) throws {
-        let cache = support.appendingPathComponent(LibraryFiles.extractorCacheFolder, isDirectory: true)
-        if FileManager.default.fileExists(atPath: cache.path) { try FileManager.default.removeItem(at: cache) }
-    }
-}
-
 /// Library scans and maintenance run on this actor's executor.
 public actor LibraryFiles {
     /// Folders inside Wrath's Application Support directory.
@@ -47,6 +40,12 @@ public actor LibraryFiles {
     public init(documents: URL, support: URL) {
         self.documents = documents
         self.support = support
+    }
+
+    /// Deletes what yt-dlp remembers between link checks.
+    public static func clearExtractorCache(in support: URL) throws {
+        let cache = support.appendingPathComponent(extractorCacheFolder, isDirectory: true)
+        if FileManager.default.fileExists(atPath: cache.path) { try FileManager.default.removeItem(at: cache) }
     }
 
     /// Where the library keeps the thumbnail for one saved download.
@@ -77,31 +76,36 @@ public actor LibraryFiles {
         guard values.isRegularFile == true, values.isSymbolicLink != true, (values.fileSize ?? 0) > 0 else {
             throw LibraryFileError.invalidFile
         }
-        let base = LinkInput.filename(title: title, extension: staged.pathExtension)
-        let stem = (base as NSString).deletingPathExtension
-        let ext = (base as NSString).pathExtension
-        // Retained records still own their names when a file is moved in Files.
-        // Match case and canonical Unicode variants conservatively for iOS volumes.
-        let reserved = Set(reservedNames.map { $0.precomposedStringWithCanonicalMapping.lowercased() })
-        var number = 1
-        while true {
-            let name = number == 1 ? base : "\(stem) (\(number)).\(ext)"
-            if reserved.contains(name.precomposedStringWithCanonicalMapping.lowercased()) {
-                number += 1
-                continue
-            }
+        let base = LinkInput.filename(title: title, extension: staged.pathExtension) as NSString
+        return try claimName(
+            base.deletingPathExtension, extension: "." + base.pathExtension, reservedNames: reservedNames
+        ) { name in
             do {
                 // App Support and Documents are on the same container volume.
                 // Creating a link refuses existing files, directories, and links,
                 // including names that appear after we select the candidate.
                 try manager.linkItem(at: staged, to: documents.appendingPathComponent(name))
-                // The download's working-directory cleanup also removes this alias
-                // if removing the staged name fails after publication succeeds.
-                try? manager.removeItem(at: staged)
-                return name
-            } catch let error as CocoaError where error.code == .fileWriteFileExists {
-                number += 1
-            }
+            } catch let error as CocoaError where error.code == .fileWriteFileExists { return false }
+            // The download's working-directory cleanup also removes this alias
+            // if removing the staged name fails after publication succeeds.
+            try? manager.removeItem(at: staged)
+            return true
+        }
+    }
+
+    /// Offers `stem`, then "stem (2)" and so on, until `place` takes a name that no one else has.
+    private static func claimName(
+        _ stem: String, extension ext: String = "", reservedNames: Set<String>, place: (String) throws -> Bool
+    ) rethrows -> String {
+        // Retained records still own their names when a file is moved in Files.
+        // Match case and canonical Unicode variants conservatively for iOS volumes.
+        func key(_ name: String) -> String { name.precomposedStringWithCanonicalMapping.lowercased() }
+        let reserved = Set(reservedNames.map(key))
+        var number = 1
+        while true {
+            let name = (number == 1 ? stem : "\(stem) (\(number))") + ext
+            if !reserved.contains(key(name)), try place(name) { return name }
+            number += 1
         }
     }
 
@@ -123,48 +127,23 @@ public actor LibraryFiles {
             else { throw LibraryFileError.invalidFile }
         }
         let base = (LinkInput.filename(title: title, extension: "mp4") as NSString).deletingPathExtension
-        let reserved = Set(reservedNames.map { $0.precomposedStringWithCanonicalMapping.lowercased() })
-        var number = 1
-        while true {
-            let name = number == 1 ? base : "\(base) (\(number))"
-            if reserved.contains(name.precomposedStringWithCanonicalMapping.lowercased()) {
-                number += 1
-                continue
-            }
-            do {
-                #if canImport(Darwin)
-                    // Unlike ordinary rename(), this cannot replace even an empty
-                    // directory created by Files between choosing and publishing.
-                    if renamex_np(staged.path, documents.appendingPathComponent(name).path, UInt32(RENAME_EXCL)) != 0 {
-                        if errno == EEXIST || errno == ENOTEMPTY {
-                            number += 1
-                            continue
-                        }
-                        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-                    }
-                #else
-                    try manager.moveItem(at: staged, to: documents.appendingPathComponent(name))
-                #endif
-                return name
-            } catch let error as CocoaError where error.code == .fileWriteFileExists {
-                number += 1
-            }
+        return try claimName(base, reservedNames: reservedNames) { name in
+            let destination = documents.appendingPathComponent(name)
+            #if canImport(Darwin)
+                // Unlike ordinary rename(), this cannot replace even an empty
+                // directory created by Files between choosing and publishing.
+                if renamex_np(staged.path, destination.path, UInt32(RENAME_EXCL)) == 0 { return true }
+                if errno == EEXIST || errno == ENOTEMPTY { return false }
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            #else
+                do {
+                    try manager.moveItem(at: staged, to: destination)
+                    return true
+                } catch let error as CocoaError where error.code == .fileWriteFileExists { return false }
+            #endif
         }
     }
 
-    public static func renamedFilename(stem: String, original: String, isGallery: Bool = false) throws -> String {
-        let invalid = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/\\:*?\"<>|"))
-        let cleaned = stem.unicodeScalars.map { invalid.contains($0) ? "_" : String($0) }.joined()
-            .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
-        guard !cleaned.isEmpty else { throw LibraryFileError.invalidName }
-        var limited = ""
-        for character in cleaned {
-            guard limited.utf8.count + String(character).utf8.count <= 200 else { break }
-            limited.append(character)
-        }
-        let ext = isGallery ? "" : (original as NSString).pathExtension
-        return limited + (ext.isEmpty ? "" : "." + ext)
-    }
     private func file(_ name: String, isGallery: Bool = false) throws -> URL {
         guard !name.isEmpty, name == (name as NSString).lastPathComponent, name != ".", name != ".." else {
             throw LibraryFileError.invalidFile
@@ -177,7 +156,10 @@ public actor LibraryFiles {
     }
     public func rename(_ original: String, stem: String, isGallery: Bool = false) throws -> String {
         let source = try file(original, isGallery: isGallery)
-        let name = try Self.renamedFilename(stem: stem, original: original, isGallery: isGallery)
+        let cleaned = LinkInput.cleanName(stem, limit: 200)
+        guard !cleaned.isEmpty else { throw LibraryFileError.invalidName }
+        let ext = isGallery ? "" : (original as NSString).pathExtension
+        let name = cleaned + (ext.isEmpty ? "" : "." + ext)
         if name == original { return original }
         let destination = documents.appendingPathComponent(name)
         guard !FileManager.default.fileExists(atPath: destination.path) else { throw LibraryFileError.collision }

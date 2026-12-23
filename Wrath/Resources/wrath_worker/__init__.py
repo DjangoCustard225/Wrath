@@ -35,7 +35,7 @@ from .runtime import (
 from .social import social_cookie_jar, social_user_agent, user_error
 from .sponsorblock import sponsor_segments
 from .subtitles import download_subtitle
-from .urls import is_youtube_media, is_youtube_url
+from .urls import is_youtube_media
 
 __all__ = ['extract', 'download', 'prewarm']
 
@@ -78,14 +78,11 @@ def request_options(data, logger):
         # Ten retries each: about 45 seconds for a lost connection, and 17 for a piece the site refuses.
         result['retry_sleep_functions'] = {'http': retry_wait(logger.context, 8),
                                            'fragment': retry_wait(logger.context, 2)}
-    cookies = []
-    if not is_youtube_url(data.get('url')):
-        social = data.get('socialAccess') or {}
-        cookies.extend(social_cookie_jar(data.get('url'), social))
-        agent = social_user_agent(data.get('url'), social)
-        if agent:
-            result['http_headers'] = {'User-Agent': agent}
-    return result, cookies
+    social = data.get('socialAccess') or {}
+    agent = social_user_agent(data['url'], social)
+    if agent:
+        result['http_headers'] = {'User-Agent': agent}
+    return result, social_cookie_jar(data['url'], social)
 
 
 def prepare_plan(info, data, ydl):

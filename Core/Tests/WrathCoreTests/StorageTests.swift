@@ -38,18 +38,27 @@ import Testing
         }
     }
 
-    @Test func roundTripsItsOwnExport() throws {
-        let exported = try SocialCookies(browserCookies: [cookie()], platform: .reddit, now: now)
-        let decoded = try SocialCookies(data: Data(exported.contents.utf8), platform: .reddit, now: now)
-        #expect(decoded.contents == exported.contents)
+    @Test func dropsCookiesThatHaveExpired() throws {
+        let cookies = try SocialCookies(
+            browserCookies: [
+                cookie(name: "past", expires: now), cookie(name: "later", expires: now.addingTimeInterval(60.5)),
+            ], platform: .reddit, now: now)
+        #expect(cookies.count == 1 && cookies.contents.hasSuffix("\t1060\tlater\tabc\n"))
+    }
+
+    @Test func refusesASessionTooLargeToSend() {
+        let large = cookie(value: String(repeating: "a", count: 512 * 1024))
+        #expect(throws: SocialCookiesError.tooLarge) {
+            try SocialCookies(browserCookies: [large], platform: .reddit, now: now)
+        }
     }
 }
 
 @Suite struct HTTPUserAgentTests {
-    @Test func validatesUserAgents() throws {
-        #expect(try HTTPUserAgent.validated("  Mozilla/5.0  ") == "Mozilla/5.0")
-        #expect(try HTTPUserAgent.validated("") == nil)
-        #expect(throws: HTTPUserAgentError.self) { try HTTPUserAgent.validated("a\nb") }
+    @Test func validatesUserAgents() {
+        #expect(HTTPUserAgent.validated("  Mozilla/5.0  ") == "Mozilla/5.0")
+        #expect(HTTPUserAgent.validated("") == nil)
+        #expect(HTTPUserAgent.validated("a\nb") == nil)
     }
 }
 

@@ -93,7 +93,6 @@ def package_staging(staging, output, icon_assets=None, require_adaptive_icon=Fal
     versioned = output.with_name(f'Wrath-{info["CFBundleShortVersionString"]}.ipa')
     if versioned != output:
         shutil.copyfile(output, versioned)
-    output.with_suffix('.sha256').unlink(missing_ok=True)
     print(f'Packaged {output} ({output.stat().st_size / 1024**2:.1f} MiB)', flush=True)
     return output
 

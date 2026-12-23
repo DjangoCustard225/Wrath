@@ -42,6 +42,29 @@ struct DownloadEvent: Decodable, Sendable {
 final class MediaEngine: @unchecked Sendable {
     static let shared = MediaEngine()
 
+    // Inspections are serialized separately from long-running upstream downloads.
+    private let condition = NSCondition()
+    private var work: [() -> Void] = []
+    // Local processing and metadata probing stay off the Python worker threads.
+    private let processingQueue = DispatchQueue(label: "Wrath.MediaProcessing", qos: .utility)
+    private let downloadQueue = DispatchQueue(label: "Wrath.YtDlpDownload", qos: .utility)
+    private let metadataQueue = DispatchQueue(label: "Wrath.LocalMediaInfo", qos: .utility)
+    private lazy var thread: Thread = {
+        let t = Thread { [self] in
+            while true {
+                condition.lock()
+                while work.isEmpty { condition.wait() }
+                let next = work.removeFirst()
+                condition.unlock()
+                autoreleasepool { next() }
+            }
+        }
+        t.name = "Wrath.MediaEngine"
+        t.qualityOfService = .utility
+        t.start()
+        return t
+    }()
+
     private init() {
         wrath_set_bytecode_cache(Self.bytecodeCache().path)
     }
@@ -72,28 +95,7 @@ final class MediaEngine: @unchecked Sendable {
             wrath_free(raw)
         }
     }
-    // Inspections are serialized separately from long-running upstream downloads.
-    private let condition = NSCondition()
-    private var work: [() -> Void] = []
-    // Local processing and metadata probing stay off the Python worker threads.
-    private let processingQueue = DispatchQueue(label: "Wrath.MediaProcessing", qos: .utility)
-    private let downloadQueue = DispatchQueue(label: "Wrath.YtDlpDownload", qos: .utility)
-    private let metadataQueue = DispatchQueue(label: "Wrath.LocalMediaInfo", qos: .utility)
-    private lazy var thread: Thread = {
-        let t = Thread { [self] in
-            while true {
-                condition.lock()
-                while work.isEmpty { condition.wait() }
-                let next = work.removeFirst()
-                condition.unlock()
-                autoreleasepool { next() }
-            }
-        }
-        t.name = "Wrath.MediaEngine"
-        t.qualityOfService = .utility
-        t.start()
-        return t
-    }()
+
     private func perform<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
             _ = thread
@@ -104,9 +106,6 @@ final class MediaEngine: @unchecked Sendable {
             condition.signal()
             condition.unlock()
         }
-    }
-    private func process<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) async throws -> T {
-        try await dispatch(on: processingQueue, operation: operation)
     }
     private func dispatch<T: Sendable>(on queue: DispatchQueue, operation: @escaping @Sendable () throws -> T)
         async throws -> T
@@ -238,7 +237,7 @@ final class MediaEngine: @unchecked Sendable {
             guard reply.cleared == true else {
                 throw EngineFailure(message: reply.error ?? "Could not clear checked media details.")
             }
-            try CacheMaintenance.clearExtractor(in: support)
+            try LibraryFiles.clearExtractorCache(in: support)
         }
     }
     func probe(_ file: URL, token: OperationToken = OperationToken()) async -> SavedMediaInfo? {
@@ -262,7 +261,7 @@ final class MediaEngine: @unchecked Sendable {
         @Sendable func text(_ buffer: [CChar]) -> String {
             String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
         }
-        return try await process {
+        return try await dispatch(on: processingQueue) {
             final class Reporter {
                 let callback: @Sendable (ProcessingPhase, Double?) -> Void
                 init(_ c: @escaping @Sendable (ProcessingPhase, Double?) -> Void) { callback = c }

@@ -6,6 +6,7 @@ import WrathCore
 /// previews, without rebuilding the app or interrupting its download store.
 struct AppPrivacyShield: UIViewControllerRepresentable {
     let lock: AppLockController
+    // Not read here: SwiftUI calls updateUIViewController again when they change.
     let enabled: Bool
     let locked: Bool
     @Environment(\.scenePhase) private var phase

@@ -3,60 +3,8 @@ import Observation
 import UIKit
 import WrathCore
 
-@MainActor private final class JobTransferProgress {
-    private let item: JobItem
-    private var bytes: [Int64]
-    private var totals: [Int64]
-    private var lastTime = ProcessInfo.processInfo.systemUptime
-    private var meter = TransferPresentationMeter()
-    private var upstreamSpeed: Double?
-    private var upstreamETA: Double?
-    private var lastProgressTime = ProcessInfo.processInfo.systemUptime
-
-    init(item: JobItem, tracks: [MediaTrack]) {
-        self.item = item
-        bytes = Array(repeating: 0, count: tracks.count)
-        // Use declared sizes until upstream supplies updated transfer totals.
-        totals = tracks.map { max(0, $0.bytes ?? 0) }
-    }
-
-    func update(index: Int, bytes: Int64, total: Int64, speed: Double?, eta: Double?) {
-        guard item.job.state == .downloading, !item.isPaused else { return }
-        guard self.bytes.indices.contains(index) else { return }
-        self.bytes[index] = max(self.bytes[index], bytes)
-        upstreamSpeed = speed
-        upstreamETA = eta
-        lastProgressTime = ProcessInfo.processInfo.systemUptime
-        if total > 0 { totals[index] = total }
-        refresh()
-    }
-
-    func refresh() {
-        guard item.job.state == .downloading else { return }
-        if item.isPaused {
-            meter = TransferPresentationMeter()
-            lastTime = ProcessInfo.processInfo.systemUptime
-            return
-        }
-        let now = ProcessInfo.processInfo.systemUptime
-        let elapsed = now - lastTime
-        guard elapsed >= 0.25 else { return }
-        let received = self.bytes.reduce(0, +)
-        let expected = totals.reduce(0, +)
-        let snapshot = meter.sample(bytes: received, total: totals.allSatisfy({ $0 > 0 }) ? expected : nil, time: now)
-        item.receivedBytes = snapshot.received
-        item.expectedBytes = snapshot.total ?? 0
-        item.progressKnown = snapshot.fraction != nil
-        item.progress = snapshot.fraction ?? 0
-        let fresh = now - lastProgressTime < 2
-        item.speed = fresh ? (upstreamSpeed ?? snapshot.speed) : snapshot.speed
-        item.eta = fresh ? (upstreamETA ?? snapshot.eta) : snapshot.eta
-        lastTime = now
-    }
-}
-
 @Observable @MainActor final class DownloadStore {
-    var items: [JobItem] = []
+    private(set) var items: [JobItem] = []
     var message: String?
     /// The failed social link, offered for account reconnect only on access errors.
     var failedSocialLink: URL?
@@ -71,15 +19,15 @@ import WrathCore
     }
     /// The running app's store, for the Live Activity's buttons.
     private(set) static weak var current: DownloadStore?
-    var isDownloadOccupied = false
+    private(set) var isDownloadOccupied = false
     /// Whether this download can show its progress in Picture in Picture.
     private(set) var hasProgressWindow = false
     /// The download whose work hasn't finished, including one that already failed but is still stopping.
     private(set) var runningID: UUID?
-    var libraryBusyIDs: Set<UUID> = []
-    var storage: StorageSnapshot?
-    var measuringStorage = false
-    var clearingCache = false
+    private(set) var libraryBusyIDs: Set<UUID> = []
+    private(set) var storage: StorageSnapshot?
+    private(set) var measuringStorage = false
+    private(set) var clearingCache = false
     /// A short confirmation, such as after saving to Photos.
     var toast: String?
     @ObservationIgnored private var runner: Task<Void, Never>?
@@ -670,12 +618,44 @@ import WrathCore
         failedSocialLink = nil
         let reason = error.localizedDescription
         message = reason
-        if SocialPlatform.forURL(item.job.sourceURL)?.supportsCookies == true
+        if SocialPlatform.forURL(item.job.sourceURL) != nil
             && (reason.localizedCaseInsensitiveContains("may require an authenticated session")
                 || reason.localizedCaseInsensitiveContains("denied access"))
         {
             failedSocialLink = item.job.sourceURL
         }
+    }
+
+    private func finishRun(_ item: JobItem, directory: URL, background: DownloadBackgroundSession) async {
+        item.isPaused = false
+        activeTransfer = nil
+        let glance = glance(at: item)
+        // The activity stays for the next download, which couldn't start a new one from the background.
+        let continuing = canContinueUpNext
+        if !continuing {
+            liveActivity.end(glance, inForeground: UIApplication.shared.applicationState == .active)
+        }
+        DownloadNotifier.post(for: item.job, hideDetails: AppLockServices.controller.isEnabled)
+        // A failed download keeps its files and its place on the Downloads screen for Retry.
+        if item.job.state != .failed { try? FileManager.default.removeItem(at: directory) }
+        if item.job.state == .cancelled { items.removeAll { $0.id == item.id } }
+        save()
+        // Finishing the system task may suspend the app immediately. Wait for
+        // the history write so a background completion survives the next launch.
+        await withCheckedContinuation { continuation in
+            persistence.async { continuation.resume() }
+        }
+        self.token = nil
+        runner = nil
+        runningID = nil
+        isDownloadOccupied = false
+        backgroundSession = nil
+        background.finish(success: item.job.state == .completed)
+        startNextIfReady()
+        guard runner == nil else { return }
+        if continuing { liveActivity.end(glance, inForeground: UIApplication.shared.applicationState == .active) }
+        keepAlive.stop()
+        hasProgressWindow = false
     }
 
     // MARK: - Library artwork
@@ -728,37 +708,5 @@ import WrathCore
         } catch {
             try? FileManager.default.removeItem(at: destination)
         }
-    }
-
-    private func finishRun(_ item: JobItem, directory: URL, background: DownloadBackgroundSession) async {
-        item.isPaused = false
-        activeTransfer = nil
-        let glance = glance(at: item)
-        // The activity stays for the next download, which couldn't start a new one from the background.
-        let continuing = canContinueUpNext
-        if !continuing {
-            liveActivity.end(glance, inForeground: UIApplication.shared.applicationState == .active)
-        }
-        DownloadNotifier.post(for: item.job, hideDetails: AppLockServices.controller.isEnabled)
-        // A failed download keeps its files and its place on the Downloads screen for Retry.
-        if item.job.state != .failed { try? FileManager.default.removeItem(at: directory) }
-        if item.job.state == .cancelled { items.removeAll { $0.id == item.id } }
-        save()
-        // Finishing the system task may suspend the app immediately. Wait for
-        // the history write so a background completion survives the next launch.
-        await withCheckedContinuation { continuation in
-            persistence.async { continuation.resume() }
-        }
-        self.token = nil
-        runner = nil
-        runningID = nil
-        isDownloadOccupied = false
-        backgroundSession = nil
-        background.finish(success: item.job.state == .completed)
-        startNextIfReady()
-        guard runner == nil else { return }
-        if continuing { liveActivity.end(glance, inForeground: UIApplication.shared.applicationState == .active) }
-        keepAlive.stop()
-        hasProgressWindow = false
     }
 }

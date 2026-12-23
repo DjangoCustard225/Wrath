@@ -47,9 +47,7 @@ struct AddLinkSheet: View {
     private var validURL: URL? { LinkInput.parse(link) }
     /// The link arrived complete rather than being typed, so it can be checked without waiting.
     private var linkIsComplete: Bool { editedLink == nil && !initialLink.isEmpty }
-    private var socialSite: SocialPlatform? {
-        validURL.flatMap(SocialPlatform.forURL).flatMap { $0.supportsCookies ? $0 : nil }
-    }
+    private var socialSite: SocialPlatform? { validURL.flatMap(SocialPlatform.forURL) }
     private var isYouTube: Bool { validURL.flatMap(YouTubeLink.videoID) != nil }
     private var availability: CodecAvailability? { inspector.sourceURL == validURL ? inspector.availability : nil }
 

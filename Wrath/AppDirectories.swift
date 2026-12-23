@@ -13,11 +13,6 @@ enum AppDirectories {
     /// The library's records.
     static let history = support.appendingPathComponent("queue.json")
 
-    /// A new place to move the previous run's working folder to, until it is deleted.
-    static func discardedWorking() -> URL {
-        support.appendingPathComponent(discardedPrefix + UUID().uuidString, isDirectory: true)
-    }
-
     /// Deletes working folders set aside by earlier launches.
     static func removeDiscardedWorking() {
         let files = FileManager.default
@@ -38,7 +33,8 @@ enum AppDirectories {
         try files.createDirectory(at: working, withIntermediateDirectories: true)
         let kept = Set(ids.map(\.uuidString))
         for name in try files.contentsOfDirectory(atPath: working.path) where !kept.contains(name) {
-            try files.moveItem(at: working.appendingPathComponent(name), to: discardedWorking())
+            let discarded = support.appendingPathComponent(discardedPrefix + UUID().uuidString, isDirectory: true)
+            try files.moveItem(at: working.appendingPathComponent(name), to: discarded)
         }
     }
 

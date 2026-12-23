@@ -53,16 +53,8 @@ struct WrathRoot: View {
             onDismiss: sheetDismissed
         ) { sheet in
             switch sheet {
-            case .addLink:
-                AddLinkSheet(store: store, link: "") {
-                    tab = .downloads
-                    activeDownloadChanged(activeDownloadID)
-                }
-            case .prefilledLink(let shared):
-                AddLinkSheet(store: store, link: shared.url.absoluteString, preset: shared.preset) {
-                    tab = .downloads
-                    activeDownloadChanged(activeDownloadID)
-                }
+            case .addLink: addLinkSheet(link: "")
+            case .prefilledLink(let shared): addLinkSheet(link: shared.url.absoluteString, preset: shared.preset)
             case .download(let id):
                 if let item = progressItem, item.id == id {
                     DownloadProgressSheet(
@@ -111,7 +103,7 @@ struct WrathRoot: View {
                     }
                 })
         ) {
-            if let url = store.failedSocialLink, let site = SocialPlatform.forURL(url), site.supportsCookies {
+            if let url = store.failedSocialLink, let site = SocialPlatform.forURL(url) {
                 Button("Connect \(site.name)") {
                     reconnectURL = url
                     reconnectRevision = SocialAccessStore.shared.revision
@@ -125,6 +117,13 @@ struct WrathRoot: View {
             }
         } message: {
             Text(store.message ?? "")
+        }
+    }
+
+    private func addLinkSheet(link: String, preset: SharePreset = .none) -> some View {
+        AddLinkSheet(store: store, link: link, preset: preset) {
+            tab = .downloads
+            activeDownloadChanged(activeDownloadID)
         }
     }
 
