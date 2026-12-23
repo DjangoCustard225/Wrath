@@ -50,11 +50,11 @@
           "height": 2556
         }
       ],
-      "version": "0.1.5",
-      "versionDate": "2026-12-17",
-      "versionDescription": "• yt-dlp 2026.12.12\n• yt-dlp-ejs 0.9.0\n• gallery-dl 1.32.22\n• FFmpeg 9.1\n• Python 3.13 runtime b19\n• urllib3 2.8.1, idna 3.22, charset-normalizer 3.5.3",
-      "downloadURL": "https://github.com/DjangoCustard225/Wrath/releases/download/v0.1.5/Wrath-0.1.5-ios26%2B.ipa",
-      "size": 25276288,
+      "version": "0.1.6",
+      "versionDate": "2026-12-23",
+      "versionDescription": "• Parallel downloading, an option for faster YouTube downloads\n• Background downloads can stay alive with silent audio or Picture in Picture\n• Richer Live Activity\n• Downloads survive network drops, and Retry continues where they stopped\n• Fewer HTTP 403 errors\n• Simpler download options, with the estimated size\n• Instagram links that need an account now open the right sign-in page",
+      "downloadURL": "https://github.com/DjangoCustard225/Wrath/releases/download/v0.1.6/Wrath-0.1.6-ios26%2B.ipa",
+      "size": 25344769,
       "minOSVersion": "26.0",
       "appPermissions": {
         "entitlements": [],
