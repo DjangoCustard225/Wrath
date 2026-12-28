@@ -38,6 +38,7 @@ from .signin import browser_agent, cookie_jar, explain
 from .sponsorblock import sponsor_segments
 from .subtitles import download_subtitle
 from .urls import is_youtube_media
+from .watch import within_limit
 
 __all__ = ['extract', 'download', 'prewarm']
 
@@ -167,6 +168,11 @@ def prewarm(_request):
     return '{}'
 
 
+def _inspect(data):
+    availability = _inspect_gallery(data) if not data.get('item') else None
+    return availability or imitation.attempt(data['url'], lambda: _inspect_media(data))
+
+
 def extract(request):
     """Checks what a link offers (operation 'inspect'), or clears the inspection cache."""
     data = None
@@ -176,10 +182,7 @@ def extract(request):
         if data['operation'] == 'clearInspectionCache':
             clear_gallery_cache()
             return json.dumps({'cleared': True})
-        availability = _inspect_gallery(data) if not data.get("item") else None
-        if availability:
-            return json.dumps({'availability': availability})
-        return json.dumps({'availability': imitation.attempt(data['url'], lambda: _inspect_media(data))})
+        return json.dumps({'availability': within_limit(lambda: _inspect(data))})
     except (DownloadCancelled, Exception) as error:
         return _error_reply(error, data)
 

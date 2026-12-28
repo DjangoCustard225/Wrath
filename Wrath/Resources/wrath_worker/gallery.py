@@ -10,7 +10,8 @@ from pathlib import Path
 
 from .runtime import checkpoint, report
 from .signin import browser_agent, cookie_jar
-from .urls import domain_matches
+from .urls import domain_matches, hostname
+from .watch import contacting
 
 GALLERY_EXTENSIONS = frozenset(('jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'heic'))
 GALLERY_DOMAINS = ('reddit.com', 'redd.it', 'imgur.com', 'instagram.com', 'twitter.com', 'x.com', 'pixiv.net',
@@ -23,6 +24,8 @@ ALLOWED_EXTRACTORS = ('PostExtractor', 'ImageExtractor', 'GalleryExtractor', 'Al
 # post it leads to must pass the same checks as any other link.
 SHARE_LINK_EXTRACTORS = ('RedditRedirectExtractor', 'PinterestPinitExtractor', 'TiktokVmpostExtractor')
 GALLERY_LIMIT = 200
+# Seconds to wait for a site that asks for a pause.
+LONGEST_WAIT = 5
 GALLERY_IMAGE_LIMIT = 100 * 1024 * 1024
 GALLERY_TOTAL_LIMIT = 2 * 1024 * 1024 * 1024
 CACHE_SECONDS = 180
@@ -91,6 +94,16 @@ def _title_and_author(metadata, extractor_name):
             str(user)[:120] if isinstance(user, str) else '')
 
 
+def _wait_briefly(url):
+    """gallery-dl's `wait`, without its sleeps of up to an hour until a site's request allowance is renewed."""
+    def wait(seconds=None, **_options):
+        if seconds is None or float(seconds) > LONGEST_WAIT:
+            raise GalleryLimitError(f'{hostname(url)} is limiting requests from this account or connection. '
+                                    'Try again in a few minutes.')
+        time.sleep(float(seconds))
+    return wait
+
+
 class _Collector:
     """Walks an extractor and its nested queue entries, gathering image files into a catalog."""
 
@@ -140,11 +153,16 @@ class _Collector:
 
         def request(*args, **kwargs):
             checkpoint(self.context)
+            contacting(args[0] if args else instance.url)
             response = original_request(*args, **kwargs)
             checkpoint(self.context)
+            if response.status_code == 200:
+                # gallery-dl would drop this good answer and wait because no further requests are allowed for now.
+                response.headers.pop('x-ratelimit-remaining', None)
             return response
 
         instance.request = request
+        instance.wait = _wait_briefly(instance.url)
         try:
             self._open_session(instance)
             for index, message in enumerate(instance):

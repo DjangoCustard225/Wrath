@@ -1,6 +1,7 @@
 """Cancellation, event reporting and log capture shared by every worker operation."""
 import json
 import re
+import threading
 import time
 
 try:
@@ -17,14 +18,27 @@ class DownloadCancelled(BaseException):
     """Leave upstream retry loops immediately without changing downloader code."""
 
 
+_thread = threading.local()
+
+
+def stop_with(event):
+    """Lets `event` cancel the work on this thread, which the app's own cancellation doesn't reach."""
+    _thread.stop = event
+
+
+def _is_stopped():
+    stop = getattr(_thread, 'stop', None)
+    return stop is not None and stop.is_set()
+
+
 def check_cancelled(context=None):
-    if wrath_native and wrath_native.cancelled(context):
+    if _is_stopped() or (wrath_native and wrath_native.cancelled(context)):
         raise DownloadCancelled()
 
 
 def checkpoint(context):
     """Like check_cancelled, but also waits here while the download is paused."""
-    if wrath_native and wrath_native.checkpoint(context):
+    if _is_stopped() or (wrath_native and wrath_native.checkpoint(context)):
         raise DownloadCancelled()
 
 

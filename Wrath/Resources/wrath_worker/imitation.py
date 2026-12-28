@@ -5,6 +5,8 @@ like one through curl_cffi. It is slower and most sites don't need it, so Wrath 
 and remembers that site until the app closes. For a few sites, such as TikTok, yt-dlp itself asks for it.
 """
 import re
+import socket
+import urllib.parse
 
 from yt_dlp import YoutubeDL
 from yt_dlp.dependencies import curl_cffi
@@ -12,7 +14,9 @@ from yt_dlp.networking.common import Request
 from yt_dlp.networking.exceptions import CertificateVerifyError, TransportError
 from yt_dlp.networking.impersonate import ImpersonateTarget
 
+from . import lookup
 from .urls import hostname, is_youtube_url
+from .watch import contacting
 
 # The pages yt-dlp understands best are the ones desktop browsers get.
 BROWSER = ImpersonateTarget.from_str('chrome')
@@ -25,10 +29,49 @@ _hosts = set()
 _unreachable = set()
 
 
+def _addresses_for_curl(url):
+    """The site's addresses as curl's RESOLVE option takes them, or nothing if there are none to give."""
+    parsed = urllib.parse.urlsplit(url if isinstance(url, str) else url.decode())
+    try:
+        port = parsed.port or {'http': 80, 'https': 443}[parsed.scheme]
+        found = lookup.getaddrinfo(parsed.hostname, port, 0, socket.SOCK_STREAM)
+    except (OSError, ValueError, KeyError):
+        return []
+    # The plus sign lets them expire, as curl's own would.
+    return [f'+{parsed.hostname}:{port}:' + ','.join(address[4][0] for address in found)]
+
+
+def _use_system_lookups(curl, option):
+    """Makes curl connect to the addresses iOS finds.
+
+    On an iPhone, curl looks up websites itself, by asking DNS servers directly. Some networks never answer it, and
+    a browser's connection waits for one answer more: the site's encryption settings. `grease` sends the filler that
+    Chrome sends to the many sites without such settings, so that lookup isn't needed either.
+    """
+    impersonate, setopt = curl.impersonate, curl.setopt
+
+    def impersonate_without_lookup(self, *args, **kwargs):
+        result = impersonate(self, *args, **kwargs)
+        setopt(self, option.ECH, 'grease')
+        return result
+
+    def setopt_with_addresses(self, name, value):
+        if name == option.URL and (addresses := _addresses_for_curl(value)):
+            setopt(self, option.RESOLVE, addresses)
+        return setopt(self, name, value)
+
+    curl.impersonate, curl.setopt = impersonate_without_lookup, setopt_with_addresses
+
+
+if curl_cffi:
+    _use_system_lookups(curl_cffi.Curl, curl_cffi.CurlOpt)
+
+
 class Session(YoutubeDL):
     """yt-dlp, using its ordinary connection where a network lets that through but not a browser's."""
 
     def urlopen(self, req):
+        contacting(req if isinstance(req, str) else req.url)
         # With `impersonate` set for the whole session, the site has already refused the ordinary connection.
         if (not isinstance(req, Request) or not req.extensions.get('impersonate')
                 or self.params.get('impersonate')):

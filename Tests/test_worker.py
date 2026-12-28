@@ -25,6 +25,7 @@ native.cancelled = lambda context=None: False
 native.checkpoint = lambda context=None: False
 sys.modules.setdefault('wrath_native', native)
 
+import requests  # noqa: E402
 import wrath_worker  # noqa: E402
 import yt_dlp  # noqa: E402
 from wrath_worker import (  # noqa: E402
@@ -39,6 +40,7 @@ from wrath_worker import (  # noqa: E402
     sponsorblock,
     subtitles,
     urls,
+    watch,
 )
 from yt_dlp.networking.common import Request  # noqa: E402
 from yt_dlp.networking.exceptions import CertificateVerifyError, TransportError  # noqa: E402
@@ -217,6 +219,70 @@ class GalleryTests(unittest.TestCase):
         self.assertEqual(gallery.image_extension(b'0000ftypheic'), 'heic')
         self.assertIsNone(gallery.image_extension(b'0000ftypisom'))
         self.assertIsNone(gallery.image_extension(b'<!doctype html>'))
+
+
+class RateLimitTests(unittest.TestCase):
+    LINK = 'https://www.reddit.com/r/pics/comments/abc123/title/'
+
+    def reply(self, status, body, **headers):
+        response = requests.Response()
+        response.status_code, response.url, response._content = status, self.LINK, json.dumps(body).encode()
+        response.headers.update({name.replace('_', '-'): value for name, value in headers.items()})
+        return response
+
+    def catalog(self, reply):
+        with mock.patch.object(requests.Session, 'request', return_value=reply), \
+                mock.patch.object(gallery.time, 'sleep') as sleep:
+            try:
+                return gallery.gallery_catalog({'url': self.LINK, 'operation': 'inspect'}, consume=True)
+            finally:
+                self.assertLessEqual(sum(call.args[0] for call in sleep.call_args_list), 10)
+
+    def test_uses_the_last_answer_reddit_allows_instead_of_waiting_for_more(self):
+        post = {'id': 'abc123', 'title': 'Moon', 'author': 'nasa', 'subreddit': 'pics', 'created_utc': 1, 'media': None,
+                'url': 'https://i.redd.it/abc123.jpg', 'permalink': '/r/pics/comments/abc123/title/', 'is_video': False,
+                'num_comments': 0}
+        listing = [{'data': {'children': [{'data': post}]}}, {'data': {'children': []}}]
+        catalog = self.catalog(self.reply(200, listing, x_ratelimit_remaining='0.0', x_ratelimit_reset='412'))
+        self.assertEqual([file['url'] for file in catalog['files']], ['https://i.redd.it/abc123.jpg'])
+
+    def test_a_long_wait_ends_with_an_explanation(self):
+        reply = self.reply(403, {}, x_ratelimit_remaining='0.0', x_ratelimit_reset='412')
+        with self.assertRaisesRegex(gallery.GalleryLimitError, 'www.reddit.com is limiting requests'):
+            self.catalog(reply)
+
+
+class WatchTests(unittest.TestCase):
+    def test_returns_results_and_errors(self):
+        self.assertEqual(watch.within_limit(lambda: 'done'), 'done')
+        with self.assertRaisesRegex(ValueError, 'broken'):
+            watch.within_limit(mock.Mock(side_effect=ValueError('broken')))
+
+    def test_a_stuck_check_names_the_site_and_is_stopped(self):
+        stopped, release = threading.Event(), threading.Event()
+
+        def check():
+            watch.contacting('https://www.reddit.com/a')
+            watch.contacting('https://old.reddit.com/b')
+            release.wait(5)
+            try:
+                runtime.check_cancelled()
+            except runtime.DownloadCancelled:
+                stopped.set()
+
+        with mock.patch.object(watch, 'LIMIT', 0.1), \
+                self.assertRaisesRegex(watch.StuckError, r'waiting for old\.reddit\.com \(request 2\)'):
+            watch.within_limit(check)
+        release.set()
+        self.assertTrue(stopped.wait(5))
+        runtime.check_cancelled()
+
+    def test_cancelling_does_not_wait_for_a_stuck_check(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        with mock.patch.object(native, 'cancelled', lambda context=None: True), \
+                self.assertRaises(runtime.DownloadCancelled):
+            watch.within_limit(lambda: release.wait(5))
 
 
 class Site(http.server.BaseHTTPRequestHandler):
@@ -587,6 +653,30 @@ class ImitationTests(unittest.TestCase):
             self.open_page(TransportError('timed out'), TransportError('offline'))
         self.assertEqual(len(self.open_page('page')), 1)
         self.assertFalse(imitation._unreachable)
+
+    def test_curl_connects_to_the_addresses_ios_finds(self):
+        class Curl:
+            def __init__(self):
+                self.options = []
+
+            def impersonate(self, target):
+                return target
+
+            def setopt(self, name, value):
+                self.options.append((name, value))
+
+        option = types.SimpleNamespace(ECH='ech', URL='url', RESOLVE='resolve')
+        imitation._use_system_lookups(Curl, option)
+        found = [(socket.AF_INET, 1, 6, '', ('192.0.2.1', 443)), (socket.AF_INET6, 1, 6, '', ('2001:db8::1', 443))]
+        curl = Curl()
+        with mock.patch.object(lookup, 'getaddrinfo', return_value=found):
+            self.assertEqual(curl.impersonate('chrome'), 'chrome')
+            curl.setopt('url', self.PAGE.encode())
+        self.assertEqual(curl.options, [('ech', 'grease'), ('resolve', ['+example.com:443:192.0.2.1,2001:db8::1']),
+                                        ('url', self.PAGE.encode())])
+        with mock.patch.object(lookup, 'getaddrinfo', side_effect=socket.gaierror(8, 'unknown')):
+            curl.setopt('url', self.PAGE)
+        self.assertEqual(curl.options[3:], [('url', self.PAGE)])
 
     def test_certificates_and_sites_that_refuse_wrath_do_not_fall_back(self):
         with self.assertRaises(CertificateVerifyError):
