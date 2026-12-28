@@ -143,8 +143,9 @@ struct FileDetailsView: View {
                     Text(item.job.kind.rawValue.capitalized).font(.caption).foregroundStyle(.secondary)
                 }
             }
-            Text(item.job.title).font(.title2.bold()).fixedSize(horizontal: false, vertical: true).textSelection(
-                .enabled)
+            Text(item.job.title).font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                .textSelection(
+                    .enabled)
         }.frame(maxWidth: .infinity, alignment: .leading).modifier(MediaCardStyle(padding: 20))
     }
 

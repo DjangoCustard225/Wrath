@@ -8,25 +8,32 @@ import WrathCore
 @MainActor final class PhotoStage {
     /// The gallery's photos that are on screen, by their place in the gallery.
     private let tiles = NSMapTable<NSNumber, UIImageView>.strongToWeakObjects()
-    private weak var viewer: UIViewController?
-    private var current = 0
-    private weak var currentPage: ZoomView?
+    private weak var opening: Opening?
+
+    /// One photo opened full screen. The last one may still be closing when the next opens.
+    @MainActor private final class Opening {
+        var index: Int
+        weak var page: ZoomView?
+        weak var viewer: UIViewController?
+        init(index: Int) { self.index = index }
+    }
 
     fileprivate func add(_ tile: UIImageView, at index: Int) { tiles.setObject(tile, forKey: index as NSNumber) }
 
     /// - Parameter moved: Called with the photo on screen after a swipe.
     func open(_ urls: [URL], at index: Int, moved: @escaping (Int) -> Void) {
-        guard viewer == nil, let presenter = UIViewController.topmost else { return }
-        current = index
+        // A photo on its way back doesn't hold up the next one.
+        guard opening?.viewer.map(\.isBeingDismissed) ?? true, let presenter = UIViewController.topmost else { return }
+        let opening = Opening(index: index)
         let viewer = UIHostingController(
             rootView: PhotoViewer(
                 urls: urls, first: index, preview: tile(at: index)?.image,
-                pageChanged: { [weak self] in
-                    self?.current = $0
+                pageChanged: {
+                    opening.index = $0
                     moved($0)
                 },
-                pageShown: { [weak self] in self?.currentPage = $0 },
-                close: { [weak self] in self?.viewer?.dismiss(animated: true) }))
+                pageShown: { opening.page = $0 },
+                close: { opening.viewer?.dismiss(animated: true) }))
         viewer.overrideUserInterfaceStyle = .dark
         viewer.view.backgroundColor = .black
         viewer.view.tintColor = presenter.view.tintColor
@@ -34,26 +41,25 @@ import WrathCore
         if #available(iOS 18, *), !UIAccessibility.isReduceMotionEnabled {
             let options = UIViewController.Transition.ZoomOptions()
             options.alignmentRectProvider = { [weak self] context in
-                self?.photoFrame(in: context.zoomedViewController.view, tile: context.sourceView)
+                self?.photoFrame(of: opening.page, in: context.zoomedViewController.view, tile: context.sourceView)
             }
-            options.interactiveDismissShouldBegin = { [weak self] context in
+            options.interactiveDismissShouldBegin = { context in
                 // A zoomed-in photo moves under the finger instead.
-                context.willBegin && self?.currentPage?.isZoomed != true
+                context.willBegin && opening.page?.isZoomed != true
             }
-            viewer.preferredTransition = .zoom(options: options) { [weak self] _ in
-                self.flatMap { $0.tile(at: $0.current) }
-            }
+            viewer.preferredTransition = .zoom(options: options) { [weak self] _ in self?.tile(at: opening.index) }
         } else {
             viewer.modalTransitionStyle = .crossDissolve
         }
-        self.viewer = viewer
+        opening.viewer = viewer
+        self.opening = opening
         presenter.present(viewer, animated: true)
     }
 
     private func tile(at index: Int) -> UIImageView? { tiles.object(forKey: index as NSNumber) }
 
-    private func photoFrame(in page: UIView, tile: UIView) -> CGRect? {
-        if let currentPage, currentPage.isZoomed { return currentPage.photoFrame(in: page) }
+    private func photoFrame(of photo: ZoomView?, in page: UIView, tile: UIView) -> CGRect? {
+        if let photo, photo.isZoomed { return photo.photoFrame(in: page) }
         // While opening, the page has no photo yet, but it will be shown whole in the middle.
         guard let size = (tile as? UIImageView)?.image?.size, size.width > 0, size.height > 0 else { return nil }
         let bounds = page.bounds

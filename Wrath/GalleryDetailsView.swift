@@ -27,7 +27,7 @@ struct GalleryDetailsView: View {
         ScrollViewReader { scroller in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    header(photoCount: urls.count)
+                    header
                     photoGrid(urls)
                 }
                 .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
@@ -42,7 +42,7 @@ struct GalleryDetailsView: View {
         }
         .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
         .wrathSoftScrollEdges()
-        .navigationTitle("Gallery").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(urls.count == 1 ? "1 photo" : "\(urls.count) photos").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
@@ -73,19 +73,11 @@ struct GalleryDetailsView: View {
         }
     }
 
-    private func header(photoCount: Int) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(item.job.title).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(item.job.title).font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled).accessibilityAddTraits(.isHeader)
-            Text(summary(photoCount: photoCount)).font(.subheadline).foregroundStyle(.secondary)
-            if let host = item.job.sourceURL.host() {
-                Link(destination: item.job.sourceURL) {
-                    HStack(spacing: 4) {
-                        Text(host.hasPrefix("www.") ? String(host.dropFirst(4)) : host)
-                        Image(systemName: "arrow.up.right").imageScale(.small).accessibilityHidden(true)
-                    }.font(.subheadline.weight(.medium)).contentShape(Rectangle())
-                }.accessibilityHint("Opens the original post")
-            }
+            details.font(.subheadline).foregroundStyle(.secondary).tint(.secondary)
             if let warning = DownloadWarnings.visible(item.job.warning, for: item.job.kind) {
                 Label(warning, systemImage: "info.circle").font(.footnote).foregroundStyle(.secondary)
             }
@@ -93,15 +85,20 @@ struct GalleryDetailsView: View {
                 HStack(spacing: 10) { actions }
                 VStack(spacing: 10) { actions }
             }
-            .wrathGlassButton().buttonBorderShape(.capsule).controlSize(.large).frame(maxWidth: 440)
+            .wrathGlassButton().buttonBorderShape(.capsule).controlSize(.large).tint(.primary).frame(maxWidth: 440)
             .padding(.top, 10)
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 20)
     }
 
-    private func summary(photoCount: Int) -> String {
-        [item.job.author, photoCount == 1 ? "1 photo" : "\(photoCount) photos", MediaLabels.bytes(item.job.bytes)]
-            .filter { !$0.isEmpty }.joined(separator: " · ")
+    /// Who posted it, its size, and a link to the post, as one line that wraps as a sentence would.
+    private var details: Text {
+        let facts = [item.job.author, MediaLabels.bytes(item.job.bytes)].filter { !$0.isEmpty }
+        guard let host = item.job.sourceURL.host() else { return Text(facts.joined(separator: " · ")) }
+        var link = AttributedString(host.hasPrefix("www.") ? String(host.dropFirst(4)) : host)
+        link.link = item.job.sourceURL
+        link.underlineStyle = .single
+        return Text("\(facts.joined(separator: " · ")) · \(Text(link))")
     }
 
     @ViewBuilder private var actions: some View {
@@ -130,7 +127,7 @@ struct GalleryDetailsView: View {
             // Never cut short: the buttons share the width by need, or stack when it isn't enough.
             Text(title).lineLimit(1).fixedSize()
         }
-        .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity).frame(height: actionHeight)
+        .font(.subheadline.weight(.medium)).frame(maxWidth: .infinity).frame(height: actionHeight)
     }
 
     @ViewBuilder private func photoGrid(_ urls: [URL]) -> some View {
