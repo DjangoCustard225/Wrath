@@ -126,7 +126,7 @@ final class MediaEngine: @unchecked Sendable {
     ) async throws -> MediaPlan {
         let social = try await SocialAccessStore.shared.snapshot(for: job.sourceURL)
         let options = try JSONSerialization.jsonObject(with: JSONEncoder().encode(job.effectiveOptions))
-        let request: [String: Any] = [
+        var request: [String: Any] = [
             "url": job.sourceURL.absoluteString, "kind": job.kind.rawValue, "quality": job.quality.rawValue,
             "cache": cache.path, "directory": directory.path, "options": options,
             "exactQuality": job.codecAvailability?.exactQualities ?? false,
@@ -134,6 +134,7 @@ final class MediaEngine: @unchecked Sendable {
             // Zero when never set, which the worker treats as one at a time.
             "parallel": UserDefaults.standard.integer(forKey: PreferenceKey.parallelPieces),
         ]
+        request["item"] = job.playlist?.item
         let data = try JSONSerialization.data(withJSONObject: request)
         let payload = String(decoding: data, as: UTF8.self)
         let (stream, continuation) = AsyncStream<DownloadEvent>.makeStream()
@@ -187,16 +188,18 @@ final class MediaEngine: @unchecked Sendable {
             throw error
         }
     }
-    func inspect(url: URL, cache: URL, token: OperationToken) async throws -> CodecAvailability {
+    /// Reads what a link offers, or the video at `item` in its list.
+    func inspect(url: URL, item: Int? = nil, cache: URL, token: OperationToken) async throws -> CodecAvailability {
         let social = try await SocialAccessStore.shared.snapshot(for: url)
         return try await withTaskCancellationHandler {
             try await perform {
                 // A cancelled inspection may have waited behind extraction or
                 // remux work. Drop it before entering the embedded interpreter.
                 guard !token.isCancelled else { throw CancellationError() }
-                let request: [String: Any] = [
+                var request: [String: Any] = [
                     "url": url.absoluteString, "cache": cache.path, "operation": "inspect", "socialAccess": social,
                 ]
+                request["item"] = item
                 let data = try JSONSerialization.data(withJSONObject: request)
                 guard
                     let raw = wrath_extract(

@@ -5,6 +5,7 @@ struct DownloadsView: View {
     @Bindable var store: DownloadStore
     let add: () -> Void
     let showProgress: (UUID) -> Void
+    @State private var confirmingClear = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var busy: Bool { store.isDownloadOccupied || !store.upNext.isEmpty }
@@ -61,9 +62,24 @@ struct DownloadsView: View {
         }
         // Links waiting for the current download. Each starts on its own when the one before it finishes.
         if !store.upNext.isEmpty {
-            header("Up Next")
+            HStack(alignment: .firstTextBaseline) {
+                header(store.upNext.count == 1 ? "Up Next" : "Up Next · \(store.upNext.count)")
+                Spacer()
+                if store.upNext.count > 1 {
+                    Button("Clear") { confirmingClear = true }
+                        .font(.subheadline).buttonStyle(.borderless).accessibilityLabel("Clear Up Next")
+                        .confirmationDialog(
+                            "Remove all \(store.upNext.count) links from Up Next?", isPresented: $confirmingClear,
+                            titleVisibility: .visible
+                        ) {
+                            Button("Remove All", role: .destructive) { store.removeFromUpNext(store.upNext) }
+                        }
+                }
+            }
             ForEach(store.upNext) { item in
-                UpNextRow(item: item) { store.removeFromUpNext(item) }
+                UpNextRow(item: item, remove: { store.removeFromUpNext(item) }) {
+                    store.removeFromUpNext(store.waitingWith(item))
+                }
             }
         }
         if !store.failed.isEmpty {
@@ -84,6 +100,7 @@ struct DownloadsView: View {
 private struct UpNextRow: View {
     let item: JobItem
     let remove: () -> Void
+    let removePlaylist: () -> Void
 
     var body: some View {
         HStack(spacing: 12) {
@@ -92,6 +109,7 @@ private struct UpNextRow: View {
                 Text(item.downloadTitle).font(.subheadline.weight(.semibold)).lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(item.downloadFormat).font(.caption).foregroundStyle(.secondary)
+                PlaylistPlaceLabel(place: item.job.playlist)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -102,7 +120,20 @@ private struct UpNextRow: View {
         }
         .contextMenu {
             Button("Remove from Up Next", systemImage: "trash", role: .destructive, action: remove)
+            if item.job.playlist != nil {
+                Button(
+                    "Remove Whole Playlist", systemImage: "text.badge.xmark", role: .destructive, action: removePlaylist
+                )
+            }
         }
+    }
+}
+
+/// "3 of 12 · Playlist name" under a playlist's video.
+struct PlaylistPlaceLabel: View {
+    let place: PlaylistPlace?
+    var body: some View {
+        if let place { Text(place.label).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
     }
 }
 
@@ -120,6 +151,7 @@ private struct FailedRow: View {
                     Text(item.downloadTitle).font(.subheadline.weight(.semibold)).lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                     Text(item.downloadFormat).font(.caption).foregroundStyle(.secondary)
+                    PlaylistPlaceLabel(place: item.job.playlist)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .combine)
@@ -184,6 +216,7 @@ private struct ActiveDownloadRow: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(item.downloadTitle).font(.headline).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 Text(status).font(.caption).foregroundStyle(.secondary)
+                PlaylistPlaceLabel(place: item.job.playlist)
                 if item.progressKnown {
                     ProgressView(value: item.clampedProgress).tint(.orange)
                 } else if !item.isPaused {

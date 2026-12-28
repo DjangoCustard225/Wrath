@@ -1,0 +1,107 @@
+import Foundation
+
+/// One video of a playlist, as listed before it is opened. Not every site names its videos here.
+public struct PlaylistVideo: Codable, Equatable, Sendable, Identifiable {
+    /// Its place in the playlist, from 1.
+    public let item: Int
+    /// Its own link, or nil when only the playlist's link and its place lead to it.
+    public let url: URL?
+    public let title: String?
+    public let author: String?
+    public let duration: Double?
+    public let thumbnail: URL?
+    public var id: Int { item }
+
+    public init(
+        item: Int, url: URL?, title: String? = nil, author: String? = nil, duration: Double? = nil,
+        thumbnail: URL? = nil
+    ) {
+        self.item = item
+        self.url = url
+        self.title = title
+        self.author = author
+        self.duration = duration
+        self.thumbnail = thumbnail
+    }
+
+    /// The title, or a readable last part of the link, as in "world on fire" from /band/world-on-fire.
+    public var name: String {
+        if let title, !title.isEmpty { return title }
+        let slug = url?.lastPathComponent.replacingOccurrences(of: "[-_]+", with: " ", options: .regularExpression)
+        if let slug, slug.contains(" "), slug.contains(where: \.isLetter) { return slug }
+        return "Video \(item)"
+    }
+}
+
+public struct PlaylistInfo: Codable, Equatable, Sendable {
+    public let videos: [PlaylistVideo]
+    /// Private, deleted and live videos, which can't be downloaded.
+    public let unavailable: Int
+    /// The playlist goes on past the videos listed here.
+    public let more: Bool
+
+    public init(videos: [PlaylistVideo], unavailable: Int = 0, more: Bool = false) {
+        self.videos = videos
+        self.unavailable = unavailable
+        self.more = more
+    }
+}
+
+/// Where a download came from, saved with it.
+public struct PlaylistPlace: Codable, Equatable, Hashable, Sendable {
+    /// Shared by the videos that were added together.
+    public let batch: UUID
+    public let title: String
+    /// Its number among the videos added together, and how many those are.
+    public let number: Int
+    public let count: Int
+    /// Its place in the playlist, when it has no link of its own.
+    public let item: Int?
+
+    public init(batch: UUID, title: String, number: Int, count: Int, item: Int? = nil) {
+        self.batch = batch
+        self.title = title
+        self.number = number
+        self.count = count
+        self.item = item
+    }
+
+    /// "3 of 12 · Playlist name".
+    public var label: String { "\(number) of \(count) · \(title)" }
+}
+
+extension DownloadJob {
+    /// Downloads for the chosen videos of a playlist, in its order.
+    public static func jobs(
+        for videos: [PlaylistVideo], of title: String, at link: URL, choices: DownloadChoices
+    ) -> [DownloadJob] {
+        let batch = UUID()
+        return videos.enumerated().map { index, video in
+            let url = video.url ?? link
+            var job = DownloadJob(
+                url: url, kind: choices.kind, quality: choices.quality,
+                options: choices.options.asDefaults.forSource(url))
+            job.title = video.name
+            job.author = video.author ?? ""
+            job.thumbnail = video.thumbnail
+            job.playlist = PlaylistPlace(
+                batch: batch, title: title, number: index + 1, count: videos.count,
+                item: video.url == nil ? video.item : nil)
+            return job
+        }
+    }
+
+    /// Whether what the link offers must be read before downloading. YouTube always has video and audio, and the
+    /// chosen quality is a limit, so a playlist's videos go straight to downloading with half the requests.
+    public var needsCheck: Bool {
+        guard codecAvailability == nil else { return false }
+        let options = effectiveOptions
+        return playlist == nil || YouTubeLink.videoID(sourceURL) == nil || options.videoCodec != .automatic
+            || options.audioCodec != .automatic || options.embedSubtitles
+    }
+
+    /// Whether both save the same thing, so adding one again can replace the other.
+    public func isSameDownload(as other: DownloadJob) -> Bool {
+        sourceURL == other.sourceURL && kind == other.kind && playlist?.item == other.playlist?.item
+    }
+}

@@ -68,8 +68,6 @@ def audio_tracks(formats, duration):
 def require_single_video(info):
     if not isinstance(info, dict):
         raise ValueError(NO_INFO)
-    if info.get('_type') in ('playlist', 'multi_video') or info.get('entries') is not None:
-        raise ValueError('Paste a link to one video. Playlist downloads are not supported yet.')
     if info.get('is_live'):
         raise ValueError('Live streams are not supported. Try again after the stream has ended.')
 

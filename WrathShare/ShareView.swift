@@ -44,12 +44,6 @@ struct ShareView: View {
                 VStack(alignment: .leading, spacing: 24) {
                     LinkPreviewCard(link: link)
                     if links.count > 1 { LinkChoices(links: links, selection: $model.selected) }
-                    if let problem = YouTubeLink.collectionMessage(link) {
-                        Label(problem, systemImage: "exclamationmark.triangle.fill")
-                            .font(.subheadline).foregroundStyle(.orange)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .modifier(ShareCardStyle(padding: 16))
-                    }
                     FormatChoices(kind: $kind, quality: $quality)
                 }
                 .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 24)
@@ -64,27 +58,41 @@ struct ShareView: View {
         }
     }
 
-    /// Download Now takes the lead; the two buttons stay separate, with room between them.
+    /// Download Now takes the lead; the two buttons stay separate, with room between them. A playlist's videos are
+    /// chosen in Wrath.
     private func actions(for link: URL) -> some View {
         VStack(spacing: 12) {
-            Button {
-                open(link, preset(startNow: true))
-            } label: {
-                Label("Download Now", systemImage: "arrow.down.circle.fill")
-                    .font(.headline).frame(maxWidth: .infinity, minHeight: 28)
+            if YouTubeLink.isCollection(link) {
+                Button {
+                    open(link, preset(startNow: false))
+                } label: {
+                    Label("Choose Videos in Wrath", systemImage: "checklist")
+                        .font(.headline).frame(maxWidth: .infinity, minHeight: 28)
+                }
+                .buttonStyle(.borderedProminent)
+            } else {
+                singleVideoActions(for: link)
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(YouTubeLink.collectionMessage(link) != nil)
-            Button {
-                open(link, preset(startNow: false))
-            } label: {
-                Text("More Options in Wrath").font(.headline).frame(maxWidth: .infinity, minHeight: 28)
-            }
-            .buttonStyle(.bordered)
         }
         .buttonBorderShape(.capsule).controlSize(.large)
         .padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 8)
         .background(.bar)
+    }
+
+    @ViewBuilder private func singleVideoActions(for link: URL) -> some View {
+        Button {
+            open(link, preset(startNow: true))
+        } label: {
+            Label("Download Now", systemImage: "arrow.down.circle.fill")
+                .font(.headline).frame(maxWidth: .infinity, minHeight: 28)
+        }
+        .buttonStyle(.borderedProminent)
+        Button {
+            open(link, preset(startNow: false))
+        } label: {
+            Text("More Options in Wrath").font(.headline).frame(maxWidth: .infinity, minHeight: 28)
+        }
+        .buttonStyle(.bordered)
     }
 
     private func preset(startNow: Bool) -> SharePreset {

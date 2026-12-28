@@ -22,6 +22,7 @@ from yt_dlp.utils import update_url_query
 from . import imitation, javascript  # noqa: F401  Importing javascript gives yt-dlp an engine.
 from .formats import codec_availability, make_plan, selected_formats, selector, supported_format
 from .gallery import GalleryLimitError, clear_gallery_cache, download_gallery, gallery_availability, gallery_catalog
+from .playlists import is_list, list_options, listing_url, open_only_video, playlist_availability, single_video
 from .runtime import (
     DownloadCancelled,
     QuietLogger,
@@ -69,6 +70,7 @@ def request_options(data, logger):
                   format=selector(data.get('kind', 'video'), int(data.get('quality', 0)),
                                   options.get('videoCodec', 'automatic'), options.get('audioCodec', 'automatic'),
                                   exact_height=bool(data.get('exactQuality')), audio_track=options.get('audioTrack')))
+    result.update(list_options(data.get('item'), inspecting))
     if inspecting:
         result['simulate'] = 'list_only'
     else:
@@ -133,9 +135,16 @@ def _inspect_gallery(data):
 def _inspect_media(data):
     logger = QuietLogger()
     params, cookies = request_options(data, logger)
+    url = listing_url(data['url'])
     with _open(params, cookies, InspectionYoutubeDL) as ydl:
-        info = require_info(ydl.extract_info(data['url'], download=False), logger)
+        info = ydl.extract_info(url, download=False)
+        if not info and url != data['url']:
+            # A channel without a Videos tab.
+            info = ydl.extract_info(data['url'], download=False)
+        info = open_only_video(ydl, require_info(info, logger))
         check_cancelled()
+        if is_list(info):
+            return playlist_availability(info, ydl)
         return codec_availability(info, ydl)
 
 
@@ -157,7 +166,7 @@ def extract(request):
         if data['operation'] == 'clearInspectionCache':
             clear_gallery_cache()
             return json.dumps({'cleared': True})
-        availability = _inspect_gallery(data)
+        availability = _inspect_gallery(data) if not data.get("item") else None
         if availability:
             return json.dumps({'availability': availability})
         return json.dumps({'availability': imitation.attempt(data['url'], lambda: _inspect_media(data))})
@@ -280,11 +289,12 @@ def _download_track(ydl, info, fmt, filename, context):
     return dict(url=Path(filename).as_uri(), bytes=os.path.getsize(filename))
 
 
-def _download_tracks(connect, ydl, info, directory, progress):
+def _download_tracks(url, connect, directory, progress, session):
     """Downloads every selected track. A site can refuse a media link partway: YouTube limits some sessions, and
     links expire. A new session (`connect`) then checks the page again, because new links from the same session are
     refused too. The track continues from its partial file, in smaller requests."""
     context = progress.context
+    ydl, info = session
     wait = retry_wait(context, 8)
     formats = selected_formats(info)
     filenames = [_track_filename(directory, index, fmt) for index, fmt in enumerate(formats)]
@@ -311,7 +321,7 @@ def _download_tracks(connect, ydl, info, directory, progress):
                 refused = True
                 if attempt == LINK_REFRESHES:
                     raise
-                imitation.turn_on(info.get('original_url') or info.get('webpage_url'), error)
+                imitation.turn_on(url, error)
                 wait(n=attempt)
                 ydl, info = connect()
                 formats = selected_formats(info)
@@ -338,7 +348,8 @@ def download(request):
                 ydl = sessions.enter_context(_open(*request_options(data, logger)))
                 ydl.add_progress_hook(progress)
                 check_cancelled(context)
-                return ydl, require_info(ydl.extract_info(data['url'], download=False), logger)
+                info = require_info(ydl.extract_info(data['url'], download=False), logger)
+                return ydl, single_video(ydl, info)
 
             ydl, info = imitation.attempt(data['url'], connect)
             plan = prepare_plan(info, data, ydl)
@@ -348,7 +359,7 @@ def download(request):
             # The app reads only the title, artwork and tracks from this event; captions can be megabytes.
             summary = {key: value for key, value in plan.items() if key not in ('subtitle', 'sponsorSegments')}
             report(context, {'type': 'resolved', 'plan': summary})
-            plan['tracks'] = _download_tracks(connect, ydl, info, directory, progress)
+            plan['tracks'] = _download_tracks(data['url'], connect, directory, progress, (ydl, info))
             plan['warnings'] = logger.warnings
             return json.dumps({'plan': plan})
     except (DownloadCancelled, Exception) as error:

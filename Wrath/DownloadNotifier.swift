@@ -26,11 +26,14 @@ import WrathCore
         await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .denied
     }
 
-    static func post(for job: DownloadJob, hideDetails: Bool) {
+    /// `failures` is how many of its playlist's videos failed, when this was the last one.
+    static func post(for job: DownloadJob, failures: Int = 0, hideDetails: Bool) {
         guard isEnabled, job.state == .completed || job.state == .failed,
             UIApplication.shared.applicationState != .active
         else { return }
-        let notice = DownloadNotice(state: job.state, mediaTitle: job.title, error: job.error, hideDetails: hideDetails)
+        let notice =
+            job.playlist.map { DownloadNotice(playlist: $0, failures: failures, hideDetails: hideDetails) }
+            ?? DownloadNotice(state: job.state, mediaTitle: job.title, error: job.error, hideDetails: hideDetails)
         let content = UNMutableNotificationContent()
         content.title = notice.title
         content.body = notice.body

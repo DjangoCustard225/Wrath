@@ -100,20 +100,26 @@ public struct DownloadOptions: Codable, Equatable, Sendable {
     }
 }
 public enum YouTubeLink {
-    /// Why a YouTube link can't be saved as one video, or nil. Playlists and channels fail only after
-    /// Wrath opens and checks them, so the share sheet says so first.
-    public static func collectionMessage(_ url: URL) -> String? {
+    /// Whether this is a playlist or channel, whose videos are chosen in Wrath, rather than one video.
+    public static func isCollection(_ url: URL) -> Bool {
         let host = url.host?.lowercased() ?? ""
-        guard videoID(url) == nil, host == "youtube.com" || host.hasSuffix(".youtube.com") else { return nil }
-        let parts = url.pathComponents.filter { $0 != "/" }
-        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        if parts.first == "playlist" || (parts == ["watch"] && query.contains { $0.name == "list" }) {
-            return "This is a YouTube playlist. Share one of its videos instead."
-        }
-        if let first = parts.first, first.hasPrefix("@") || ["channel", "c", "user"].contains(first) {
-            return "This is a YouTube channel. Share one of its videos instead."
-        }
-        return nil
+        guard videoID(url) == nil, host == "youtube.com" || host.hasSuffix(".youtube.com") else { return false }
+        let first = url.pathComponents.first { $0 != "/" } ?? ""
+        return playlistID(url) != nil || first.hasPrefix("@") || ["channel", "c", "user"].contains(first)
+    }
+
+    /// The whole playlist of a video opened from one. Mixes, which YouTube makes up for each viewer, have none.
+    public static func playlist(containing url: URL) -> URL? {
+        guard videoID(url) != nil, let id = playlistID(url), !id.hasPrefix("RD"), !["WL", "LL"].contains(id)
+        else { return nil }
+        return URL(string: "https://www.youtube.com/playlist?list=" + id)
+    }
+
+    private static func playlistID(_ url: URL) -> String? {
+        let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "list" }?.value
+        guard let id, !id.isEmpty, id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "-_".contains($0)) })
+        else { return nil }
+        return id
     }
 
     public static func videoID(_ url: URL) -> String? {

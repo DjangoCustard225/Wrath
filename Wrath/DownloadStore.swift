@@ -20,6 +20,8 @@ import WrathCore
     /// The running app's store, for the Live Activity's buttons.
     private(set) static weak var current: DownloadStore?
     private(set) var isDownloadOccupied = false
+    /// A link added without the add-link screen that leads to several videos, to be shown there for choosing.
+    var linkWithSeveralVideos: URL?
     /// Whether this download can show its progress in Picture in Picture.
     private(set) var hasProgressWindow = false
     /// The download whose work hasn't finished, including one that already failed but is still stopping.
@@ -55,6 +57,13 @@ import WrathCore
     /// Downloads that stopped before finishing. Retry continues them from what they already saved.
     var failed: [JobItem] { items.filter { $0.job.state == .failed } }
     var canAddDownload: Bool { !clearingCache }
+    /// The places of a playlist's videos that are already in the library.
+    func savedPlaces(in videos: [PlaylistVideo]) -> Set<Int> {
+        // YouTube has several links for one video.
+        func key(_ url: URL) -> String { YouTubeLink.videoID(url) ?? url.absoluteString }
+        let saved = Set(library.map { key($0.job.sourceURL) })
+        return Set(videos.filter { $0.url.map { saved.contains(key($0)) } == true }.map(\.item))
+    }
 
     init() {
         kind = MediaKind(rawValue: UserDefaults.standard.string(forKey: PreferenceKey.mediaKind) ?? "video") ?? .video
@@ -136,9 +145,20 @@ import WrathCore
             url: url, kind: kind ?? self.kind, quality: quality ?? self.quality,
             options: (options ?? self.options).forSource(url))
         if let availability { Self.configure(&job, with: availability) }
-        // Adding a failed link again, for example after signing in, replaces its failed entry.
-        for old in failed where old.job.sourceURL == job.sourceURL && old.job.kind == job.kind { removeFailed(old) }
-        enqueue(JobItem(job))
+        enqueue([JobItem(job)])
+        return true
+    }
+
+    /// Adds the chosen videos of a playlist to Up Next, or starts the first when nothing else is running.
+    @discardableResult func add(
+        _ videos: [PlaylistVideo], of title: String, at link: URL, choices: DownloadChoices
+    ) -> Bool {
+        guard canAddDownload else {
+            message = "Wrath is clearing its cache. Try adding the playlist again shortly."
+            return false
+        }
+        failedSocialLink = nil
+        enqueue(DownloadJob.jobs(for: videos, of: title, at: link, choices: choices).map { JobItem($0) })
         return true
     }
 
@@ -153,37 +173,44 @@ import WrathCore
         failedSocialLink = nil
         item.prepareForRetry()
         items.removeAll { $0 === item }
-        enqueue(item)
+        enqueue([item])
     }
 
     /// Forgets a failed download and deletes what it had downloaded.
     func removeFailed(_ item: JobItem) {
         guard item.job.state == .failed, item.id != runningID else { return }
-        forget(item)
+        forget([item])
     }
 
-    private func forget(_ item: JobItem) {
-        items.removeAll { $0 === item }
+    private func forget(_ removed: [JobItem]) {
+        guard !removed.isEmpty else { return }
+        let ids = Set(removed.map(\.id))
+        items.removeAll { ids.contains($0.id) }
         save()
-        let folder = AppDirectories.working(for: item.id)
-        Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: folder) }
+        let folders = ids.map(AppDirectories.working(for:))
+        Task.detached(priority: .utility) {
+            for folder in folders { try? FileManager.default.removeItem(at: folder) }
+        }
     }
 
-    /// Starts `item`, or adds it to Up Next while another download runs.
-    private func enqueue(_ item: JobItem) {
-        // Links already waiting go first, so a new one joins the end of Up Next.
+    /// Adds downloads to the end of Up Next. The first starts at once when nothing is running or waiting.
+    private func enqueue(_ added: [JobItem]) {
+        guard let first = added.first else { return }
+        // Adding a failed link again, for example after signing in, replaces its failed entry.
+        for old in failed where added.contains(where: { $0.job.isSameDownload(as: old.job) }) { removeFailed(old) }
         let waits = isDownloadOccupied || !upNext.isEmpty
-        item.job.state = waits ? .queued : .resolving
-        items.append(item)
+        for item in added { item.job.state = .queued }
+        if !waits { first.job.state = .resolving }
+        items += added
         save()
         Haptics.started()
         DownloadNotifier.requestPermissionIfNeeded()
         if waits {
-            toast = "Added to Up Next"
+            toast = added.count == 1 ? "Added to Up Next" : "Added \(added.count) to Up Next"
             startNextIfReady()
         } else {
             isDownloadOccupied = true
-            start(item)
+            start(first)
         }
     }
 
@@ -215,10 +242,17 @@ import WrathCore
         start(next)
     }
 
-    func removeFromUpNext(_ item: JobItem) {
-        guard item.job.state == .queued else { return }
-        forget(item)
+    func removeFromUpNext(_ item: JobItem) { removeFromUpNext([item]) }
+
+    /// Removes links that are still waiting, along with anything a retried one had downloaded.
+    func removeFromUpNext(_ waiting: [JobItem]) { forget(waiting.filter { $0.job.state == .queued }) }
+
+    /// The videos waiting from the same playlist as `item`.
+    func waitingWith(_ item: JobItem) -> [JobItem] {
+        guard let batch = item.job.playlist?.batch else { return [] }
+        return upNext.filter { $0.job.playlist?.batch == batch }
     }
+
     func toggleDownloadPause(_ item: JobItem) {
         guard item.job.state == .downloading else { return }
         item.isPaused.toggle()
@@ -372,11 +406,11 @@ import WrathCore
             item.backgroundNotice = notice
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             item.job.state = .resolving
-            item.preparationLabel = item.job.codecAvailability == nil ? "Checking link" : "Finding media"
+            item.preparationLabel = item.job.needsCheck ? "Checking link" : "Finding media"
             save()
             let ticker = startProgressTicker(for: item, background: background)
             defer { ticker.cancel() }
-            if item.job.codecAvailability == nil {
+            if item.job.needsCheck {
                 try await checkLink(item, token: token)
                 item.preparationLabel = "Finding media"
             }
@@ -425,8 +459,14 @@ import WrathCore
     /// Reads what a link added without the add-link screen offers, then adjusts its choices to match.
     private func checkLink(_ item: JobItem, token: OperationToken) async throws {
         let availability = try await MediaEngine.shared.inspect(
-            url: item.job.sourceURL, cache: AppDirectories.extractorCache, token: token)
+            url: item.job.sourceURL, item: item.job.playlist?.item, cache: AppDirectories.extractorCache,
+            token: token)
         try Task.checkCancellation()
+        if availability.playlist != nil {
+            linkWithSeveralVideos = item.job.sourceURL
+            cancel(item)
+            throw CancellationError()
+        }
         guard !availability.mediaKinds.isEmpty else {
             throw EngineFailure(message: "No compatible formats were found for this link.")
         }
@@ -615,6 +655,8 @@ import WrathCore
         item.speed = 0
         guard !cancelled else { return }
         Haptics.failure()
+        // The rest of a playlist goes on. This one waits under Failed, without an alert for each.
+        guard item.job.playlist == nil else { return }
         failedSocialLink = nil
         let reason = error.localizedDescription
         message = reason
@@ -635,7 +677,13 @@ import WrathCore
         if !continuing {
             liveActivity.end(glance, inForeground: UIApplication.shared.applicationState == .active)
         }
-        DownloadNotifier.post(for: item.job, hideDetails: AppLockServices.controller.isEnabled)
+        // A playlist gets one notification, after its last video.
+        if item.job.playlist == nil || waitingWith(item).isEmpty {
+            let batch = item.job.playlist?.batch
+            let failures = batch == nil ? 0 : failed.count { $0.job.playlist?.batch == batch }
+            DownloadNotifier.post(
+                for: item.job, failures: failures, hideDetails: AppLockServices.controller.isEnabled)
+        }
         // A failed download keeps its files and its place on the Downloads screen for Retry.
         if item.job.state != .failed { try? FileManager.default.removeItem(at: directory) }
         if item.job.state == .cancelled { items.removeAll { $0.id == item.id } }

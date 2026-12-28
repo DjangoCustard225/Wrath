@@ -126,6 +126,8 @@ public struct CodecChoice: Codable, Equatable, Sendable {
 
 public struct CodecAvailability: Codable, Equatable, Sendable {
     public let gallery: GalleryInfo?
+    /// Set instead of `choices` when the link leads to several videos.
+    public let playlist: PlaylistInfo?
     public let choices: [CodecChoice]
     public let thumbnailAvailable: Bool
     public let thumbnail: URL?
@@ -139,7 +141,8 @@ public struct CodecAvailability: Codable, Equatable, Sendable {
     public init(
         choices: [CodecChoice], audioTracks: [AudioTrackChoice] = [], thumbnailAvailable: Bool = false,
         title: String? = nil, author: String? = nil, duration: Double? = nil, exactQualities: Bool = false,
-        subtitles: [SubtitleChoice] = [], thumbnail: URL? = nil, gallery: GalleryInfo? = nil
+        subtitles: [SubtitleChoice] = [], thumbnail: URL? = nil, gallery: GalleryInfo? = nil,
+        playlist: PlaylistInfo? = nil
     ) {
         self.choices = choices
         self.audioTracks = audioTracks
@@ -151,10 +154,11 @@ public struct CodecAvailability: Codable, Equatable, Sendable {
         self.subtitles = subtitles
         self.thumbnail = thumbnail
         self.gallery = gallery
+        self.playlist = playlist
     }
     private enum CodingKeys: String, CodingKey {
         case choices, thumbnailAvailable, thumbnail, subtitles, exactQualities, title, author, duration, gallery,
-            audioTracks
+            audioTracks, playlist
     }
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -168,12 +172,14 @@ public struct CodecAvailability: Codable, Equatable, Sendable {
         author = try values.decodeIfPresent(String.self, forKey: .author)
         duration = try values.decodeIfPresent(Double.self, forKey: .duration)
         gallery = try values.decodeIfPresent(GalleryInfo.self, forKey: .gallery)
+        playlist = try values.decodeIfPresent(PlaylistInfo.self, forKey: .playlist)
     }
     private func matches(_ choice: CodecChoice, kind: MediaKind, quality: Quality) -> Bool {
         choice.kind == kind && (kind == .audio || choice.quality == quality)
     }
     public var mediaKinds: [MediaKind] {
         if let gallery, gallery.count > 0 { return [.images] }
+        if playlist != nil { return [.video, .audio] }
         return MediaKind.allCases.filter { kind in choices.contains { $0.kind == kind } }
     }
     public var qualities: [Quality] {
@@ -205,6 +211,8 @@ public struct CodecAvailability: Codable, Equatable, Sendable {
     }
     public func supports(kind: MediaKind, quality: Quality, options: DownloadOptions) -> Bool {
         if kind == .images { return gallery?.count ?? 0 > 0 }
+        // Each video is adjusted to what it offers when its turn comes.
+        if playlist != nil { return true }
         return audioCodecs(kind: kind, quality: quality, videoCodec: options.videoCodec).contains(options.audioCodec)
     }
     /// Tracks for the chosen audio codec, best first; the first is what "Best" downloads.
@@ -251,6 +259,11 @@ public struct CodecAvailability: Codable, Equatable, Sendable {
     public func adjusting(_ preferred: DownloadChoices) -> DownloadChoices {
         if gallery != nil {
             return DownloadChoices(kind: .images, quality: preferred.quality, options: preferred.options)
+        }
+        if playlist != nil {
+            return DownloadChoices(
+                kind: preferred.kind == .audio ? .audio : .video, quality: preferred.quality,
+                options: preferred.options)
         }
         let kinds = mediaKinds
         let kind = kinds.contains(preferred.kind) ? preferred.kind : kinds.first ?? preferred.kind

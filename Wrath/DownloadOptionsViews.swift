@@ -141,6 +141,36 @@ struct FormatCard: View {
     }
 }
 
+/// The format shared by a playlist's videos. What each one offers isn't known until its turn, so the quality is
+/// a limit, and videos without it are saved in the closest one below.
+struct PlaylistFormatCard: View {
+    @Binding var kind: MediaKind
+    @Binding var quality: Quality
+
+    private static let qualities = [0, 2160, 1440, 1080, 720, 480].compactMap(Quality.init(rawValue:))
+    private var qualities: [Quality] {
+        Self.qualities.contains(quality)
+            ? Self.qualities : [.best] + (Self.qualities.dropFirst() + [quality]).sorted { $0.rawValue > $1.rawValue }
+    }
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Picker("Save as", selection: $kind) {
+                ForEach([MediaKind.video, .audio], id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            if kind == .video {
+                OptionMenuRow(title: "Quality", value: quality == .best ? quality.label : "Up to " + quality.label) {
+                    Picker("Quality", selection: $quality) {
+                        ForEach(qualities, id: \.self) { Text($0.label).tag($0) }
+                    }
+                }
+                .optionCard()
+            }
+        }
+    }
+}
+
 /// The result of the choices above it: about how much the site says will be downloaded.
 private struct SizeRow: View {
     let bytes: Int64?

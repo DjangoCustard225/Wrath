@@ -113,6 +113,8 @@ public struct DownloadJob: Identifiable, Codable, Sendable {
     public var codecAvailability: CodecAvailability?
     public var savedMediaInfo: SavedMediaInfo?
     public var galleryFiles: [GalleryFile]?
+    /// The playlist this was added from.
+    public var playlist: PlaylistPlace?
     public var effectiveOptions: DownloadOptions { (options ?? DownloadOptions()).forSource(sourceURL) }
     public init(url: URL, kind: MediaKind, quality: Quality, options: DownloadOptions = DownloadOptions()) {
         sourceURL = url

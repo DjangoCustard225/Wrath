@@ -81,6 +81,7 @@ struct WrathRoot: View {
         }
         .overlay(alignment: .top) { ToastOverlay(message: $store.toast) }
         .onChange(of: handoff.pending, initial: true) { openHandedOffLink() }
+        .onChange(of: store.linkWithSeveralVideos) { chooseVideos() }
         .onChange(of: lock.isEnabled) { _, enabled in
             if enabled { store.redactSystemProgress() }
         }
@@ -89,6 +90,7 @@ struct WrathRoot: View {
             activeDownloadChanged(activeDownloadID)
             if progressAfterUnlock { showActiveProgress() }
             openHandedOffLink()
+            chooseVideos()
         }
         .alert(
             "Wrath",
@@ -174,11 +176,18 @@ struct WrathRoot: View {
         presentLink(link)
     }
 
+    /// Download Now was used on a link that turned out to hold several videos.
+    private func chooseVideos() {
+        guard lock.isUnlocked, let url = store.linkWithSeveralVideos else { return }
+        store.linkWithSeveralVideos = nil
+        presentLink(SharedLink(url: url))
+    }
+
     /// Download Now starts the download straight away, or adds it to Up Next; other links open the
     /// add-link screen on their options.
     private func presentLink(_ link: SharedLink) {
         tab = .downloads
-        if link.preset.startNow {
+        if link.preset.startNow && !YouTubeLink.isCollection(link.url) {
             store.add(link.url, kind: link.preset.kind, quality: link.preset.quality)
         } else {
             presentation.present(.prefilledLink(link))

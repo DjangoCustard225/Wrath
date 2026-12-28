@@ -64,16 +64,30 @@ import Testing
         #expect(YouTubeLink.videoID(try #require(URL(string: link))) == nil)
     }
 
-    @Test func namesPlaylistsAndChannels() throws {
-        func message(_ link: String) throws -> String? {
-            YouTubeLink.collectionMessage(try #require(URL(string: link)))
+    @Test func tellsPlaylistsAndChannelsFromVideos() throws {
+        func isCollection(_ link: String) throws -> Bool {
+            YouTubeLink.isCollection(try #require(URL(string: link)))
         }
-        #expect(try message("https://www.youtube.com/playlist?list=PL123")?.contains("playlist") == true)
-        #expect(try message("https://music.youtube.com/watch?list=PL123")?.contains("playlist") == true)
-        #expect(try message("https://m.youtube.com/@creator/videos")?.contains("channel") == true)
-        #expect(try message("https://www.youtube.com/channel/UC123")?.contains("channel") == true)
-        #expect(try message("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123") == nil)
-        #expect(try message("https://vimeo.com/channels/staffpicks") == nil)
+        for link in [
+            "https://www.youtube.com/playlist?list=PL123", "https://music.youtube.com/watch?list=PL123",
+            "https://m.youtube.com/@creator/videos", "https://www.youtube.com/channel/UC123",
+        ] { #expect(try isCollection(link), "\(link)") }
+        for link in [
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123", "https://vimeo.com/channels/staffpicks",
+            "https://www.youtube.com/", "https://www.youtube.com/playlist?list=a%20b",
+        ] { #expect(try !isCollection(link), "\(link)") }
+    }
+
+    @Test func findsThePlaylistAVideoWasOpenedFrom() throws {
+        func playlist(_ link: String) throws -> String? {
+            YouTubeLink.playlist(containing: try #require(URL(string: link)))?.absoluteString
+        }
+        let video = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+        #expect(try playlist(video + "&list=PL123&index=4") == "https://www.youtube.com/playlist?list=PL123")
+        // Mixes and personal lists have no page of their own.
+        #expect(try playlist(video + "&list=RDdQw4w9WgXcQ") == nil)
+        #expect(try playlist(video + "&list=WL") == nil)
+        #expect(try playlist(video) == nil)
     }
 }
 

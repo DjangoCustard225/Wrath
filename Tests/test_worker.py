@@ -30,6 +30,7 @@ from wrath_worker import (  # noqa: E402
     gallery,
     imitation,
     javascript,
+    playlists,
     runtime,
     social,
     sponsorblock,
@@ -422,6 +423,68 @@ class TransferTests(unittest.TestCase):
         names = [file['filename'] for file in plan['galleryFiles']]
         self.assertEqual(names, ['001.jpg', '002.jpg', '003.jpg'])
         self.assertEqual(sorted(file.name for file in (self.folder / 'job/gallery').iterdir()), names)
+
+
+class PlaylistTests(unittest.TestCase):
+    PAGE = 'https://site.test/list'
+
+    class Downloader:
+        """Opens links the way yt-dlp does, and knows one extractor that takes only its own links."""
+        opened = ()
+
+        def process_ie_result(self, entry, download):
+            self.opened += (entry['url'],)
+            return dict(id='opened', formats=[])
+
+        def get_info_extractor(self, key):
+            return types.SimpleNamespace(suitable=lambda url: key.lower() in url)
+
+    def entry(self, url, **fields):
+        return {'_type': 'url', 'url': url, **fields}
+
+    def listing(self, *entries, **fields):
+        return dict(_type='playlist', title='List', webpage_url=self.PAGE, entries=list(entries), **fields)
+
+    def test_lists_videos_with_the_link_or_place_that_leads_to_each(self):
+        info = self.listing(
+            self.entry('https://tube.test/1', ie_key='Tube', title='A', duration=5),
+            self.entry('https://other.test/2', ie_key='Tube', title='B', duration=6),
+            self.entry('https://tube.test/3', ie_key='Tube', title='[Private video]'),
+            self.entry('https://tube.test/4', ie_key='Tube', title='Now', live_status='is_live'),
+            dict(_type='video', webpage_url=self.PAGE, title='C', duration=7), requested_entries=[2, 3, 4, 5, 9])
+        reply = playlists.playlist_availability(info, self.Downloader())
+        videos = reply['playlist']['videos']
+        self.assertEqual([(video['item'], video['url']) for video in videos],
+                         [(2, 'https://tube.test/1'), (3, None), (9, None)])
+        self.assertEqual((reply['playlist']['unavailable'], reply['playlist']['more']), (2, False))
+        self.assertEqual(reply['duration'], 18)
+
+    def test_says_when_a_list_goes_on(self):
+        entries = [self.entry(f'https://tube.test/{number}') for number in range(3)]
+        with mock.patch.object(playlists, 'LIST_LIMIT', 3):
+            for count, more in ((3, False), (10, True), (None, True)):
+                reply = playlists.playlist_availability(self.listing(*entries, playlist_count=count), self.Downloader())
+                self.assertEqual(reply['playlist']['more'], more)
+
+    def test_a_list_of_unavailable_videos_is_an_error(self):
+        with self.assertRaisesRegex(ValueError, 'no videos'):
+            playlists.playlist_availability(self.listing(), self.Downloader())
+
+    def test_opens_a_list_of_one_and_the_first_list_inside_a_list(self):
+        ydl = self.Downloader()
+        nested = self.listing(self.listing(), self.listing(self.entry('https://tube.test/1')))
+        self.assertEqual(playlists.single_video(ydl, nested)['id'], 'opened')
+        self.assertEqual(ydl.opened, ('https://tube.test/1',))
+        two = self.listing(self.entry('https://tube.test/1'), self.entry('https://tube.test/2'))
+        with self.assertRaisesRegex(ValueError, 'several videos'):
+            playlists.single_video(ydl, two)
+
+    def test_goes_straight_to_a_channels_videos(self):
+        for link in ('https://www.youtube.com/@someone', 'https://youtube.com/channel/UC1/?si=x'):
+            self.assertTrue(playlists.listing_url(link).endswith('/videos'), link)
+        for link in ('https://www.youtube.com/@someone/shorts', 'https://www.youtube.com/watch?v=x',
+                     'https://site.test/@someone'):
+            self.assertEqual(playlists.listing_url(link), link)
 
 
 class ImitationTests(unittest.TestCase):

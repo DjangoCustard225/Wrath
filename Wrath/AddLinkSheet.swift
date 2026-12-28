@@ -21,6 +21,10 @@ struct AddLinkSheet: View {
     @State private var linkAudioTrack: String?
     @State private var presetApplied = false
     @State private var editedLink: String?
+    /// The places of a playlist's videos that won't be downloaded.
+    @State private var skipped: Set<Int> = []
+    /// The places of its videos that are already in the library.
+    @State private var savedVideos: Set<Int> = []
     @State private var inspector = LinkInspector()
     @State private var socialAccess = SocialAccessStore.shared
     @State private var keyboardVisible = false
@@ -49,6 +53,12 @@ struct AddLinkSheet: View {
     private var linkIsComplete: Bool { editedLink == nil && !initialLink.isEmpty }
     private var socialSite: SocialPlatform? { validURL.flatMap(SocialPlatform.forURL) }
     private var isYouTube: Bool { validURL.flatMap(YouTubeLink.videoID) != nil }
+    private var selectedVideos: [PlaylistVideo] {
+        availability?.playlist?.videos.filter { !skipped.contains($0.item) } ?? []
+    }
+    private var hasYouTubeVideos: Bool {
+        availability?.playlist?.videos.contains { $0.url.flatMap(YouTubeLink.videoID) != nil } == true
+    }
     private var availability: CodecAvailability? { inspector.sourceURL == validURL ? inspector.availability : nil }
 
     // MARK: - This link's choices
@@ -88,6 +98,11 @@ struct AddLinkSheet: View {
 
     private var invalidOptions: Bool {
         guard let availability, availability.gallery == nil else { return false }
+        if availability.playlist != nil {
+            return selectedVideos.isEmpty
+                || (hasYouTubeVideos && choices.options.sponsorMode != .off
+                    && choices.options.sponsorCategories.isEmpty)
+        }
         let current = choices
         return !availability.supports(kind: current.kind, quality: current.quality, options: current.options)
             || (isYouTube && current.options.sponsorMode != .off && current.options.sponsorCategories.isEmpty)
@@ -135,6 +150,8 @@ struct AddLinkSheet: View {
             linkAudioTrack = nil
             await inspector.inspect(validURL, context: accessRevision, immediately: linkIsComplete)
             guard !Task.isCancelled else { return }
+            savedVideos = store.savedPlaces(in: availability?.playlist?.videos ?? [])
+            skipped = savedVideos
             continueToOptions()
         }
         .sensoryFeedback(.success, trigger: sourceReady) { _, ready in ready }
@@ -161,8 +178,17 @@ struct AddLinkSheet: View {
                 let current = choices
                 SourcePreview(availability: availability, kind: current.kind)
                     .modifier(MediaCardStyle(padding: 12))
+                if let playlist = validURL.flatMap(YouTubeLink.playlist(containing:)) {
+                    PlaylistLinkRow { link = playlist.absoluteString }
+                }
                 if let gallery = availability.gallery {
                     GalleryCard(gallery: gallery)
+                } else if let playlist = availability.playlist {
+                    PlaylistFormatCard(kind: kindChoice, quality: qualityChoice)
+                    ExtrasCard(
+                        availability: availability, kind: current.kind, isYouTube: hasYouTubeVideos,
+                        options: optionsChoice)
+                    PlaylistCard(playlist: playlist, saved: savedVideos, skipped: $skipped)
                 } else {
                     FormatCard(
                         availability: availability, kind: kindChoice, quality: qualityChoice, options: optionsChoice)
@@ -182,15 +208,23 @@ struct AddLinkSheet: View {
         .wrathBottomBar {
             if store.isDownloadOccupied {
                 BottomBarActionButton(
-                    title: "Add to Up Next", systemImage: "text.badge.plus", enabled: canDownload, action: add)
+                    title: videoCount.map { "Add \($0) to Up Next" } ?? "Add to Up Next",
+                    systemImage: "text.badge.plus", enabled: canDownload, action: add)
             } else {
                 BottomBarActionButton(
-                    title: "Download", systemImage: "arrow.down.circle", enabled: canDownload, action: add)
+                    title: videoCount.map { "Download \($0)" } ?? "Download", systemImage: "arrow.down.circle",
+                    enabled: canDownload, action: add)
             }
         }
         .wrathHideBottomEdge(focused || keyboardVisible)
         .navigationTitle("Download options").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Cancel") { dismiss() }.tint(.primary) } }
+    }
+
+    /// "12 videos", for a playlist with any chosen.
+    private var videoCount: String? {
+        guard availability?.playlist != nil, !selectedVideos.isEmpty else { return nil }
+        return PlaylistCard.count(selectedVideos.count)
     }
 
     /// Applies the share sheet's format and quality to this link once, before it is checked.
@@ -221,11 +255,14 @@ struct AddLinkSheet: View {
     private func add() {
         guard canDownload, let url = validURL else { return }
         let current = choices
-        guard
-            store.add(
+        let started =
+            availability?.playlist == nil
+            ? store.add(
                 url, availability: availability, kind: current.kind, quality: current.quality,
                 options: current.options)
-        else { return }
+            : store.add(
+                selectedVideos, of: availability?.title ?? url.siteName ?? "Playlist", at: url, choices: current)
+        guard started else { return }
         added()
         dismiss()
     }

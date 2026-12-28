@@ -18,4 +18,17 @@ public struct DownloadNotice: Equatable, Sendable {
             body = reason.isEmpty ? mediaTitle : String(reason.prefix(300))
         }
     }
+
+    /// One notice for a whole playlist, after its last video.
+    public init(playlist: PlaylistPlace, failures: Int, hideDetails: Bool) {
+        title = failures < playlist.count ? "Playlist finished" : "Playlist failed"
+        let problem = failures == 0 ? nil : failures == 1 ? "1 video failed" : "\(failures) videos failed"
+        body =
+            [hideDetails ? nil : playlist.title, problem].compactMap { $0 }.joined(separator: " · ")
+            .nonEmpty ?? "Saved to your Wrath library."
+    }
+}
+
+extension String {
+    fileprivate var nonEmpty: String? { isEmpty ? nil : self }
 }
