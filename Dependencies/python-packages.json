@@ -15,9 +15,9 @@
     "sha256": "7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f"
   },
   "gallery-dl": {
-    "version": "1.32.22",
-    "url": "https://files.pythonhosted.org/packages/9a/17/a923cb2070245a450d306b17918d5e6ba8d152c3edb7a2855d34cae9e5d3/gallery_dl-1.32.22-py3-none-any.whl",
-    "sha256": "f174599733cb80aa579efc14304850de9b1704f217b220b52bbd34f9d5187655"
+    "version": "1.32.23",
+    "url": "https://files.pythonhosted.org/packages/c4/df/eff64daee42cf54a4227942410e36123fd9f1facca3b9b21dbc3508fafd5/gallery_dl-1.32.23-py3-none-any.whl",
+    "sha256": "f21e8e5f821e631f5c0e4a38fb33603ce5c00a7cb7ff16866327296133eeac8c"
   },
   "requests": {
     "version": "2.34.2",

@@ -11,10 +11,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CACHE = Path(os.environ.get('WRATH_DEPENDENCY_CACHE', ROOT / '.cache/dependencies'))
-PYTHON_URL = 'https://github.com/beeware/Python-Apple-support/releases/download/3.13-b19/Python-3.13-iOS-support.b19.tar.gz'
-PYTHON_SHA = 'f1d27dc103e12726381d23e564dca490ebd5ded1ef3d207dce8cdd2deff1dbb7'
-FFMPEG_URL = 'https://codeload.github.com/superuser404notfound/FFmpegBuild/tar.gz/refs/tags/4.1.4'
-FFMPEG_SHA = 'fb8b5b241568eba9b62199b476860911b2f22e2054d0e18790b9d62c06139871'
+PYTHON_URL = 'https://github.com/beeware/Python-Apple-support/releases/download/3.13-b20/Python-3.13-iOS-support.b20.tar.gz'
+PYTHON_SHA = '817b564fc4cc89be39ae1b165c8e1840efcbbfa3dfdd4e66dc2937319ce229a5'
+FFMPEG_URL = 'https://codeload.github.com/superuser404notfound/FFmpegBuild/tar.gz/refs/tags/4.4.0'
+FFMPEG_SHA = 'd3be77423948ceb178a11129701718c1727810aa31b04ce224b576f5c3cbfd9f'
 # The release curl_cffi's scripts/build.py names.
 CURL_URL = ('https://github.com/lexiforest/curl-impersonate/releases/download/v2.4.2/'
             'libcurl-impersonate-v2.4.2.ios-xcframework.tar.gz')
