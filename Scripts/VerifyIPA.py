@@ -108,7 +108,7 @@ def verify(path, require_adaptive_icon=False):
             assert info['CFBundleIcons']['CFBundlePrimaryIcon']['CFBundleIconName'] == 'AppIcon'
         assert not any(n.endswith(('.so', '.pyc')) for n in names)
         assert not any('/_CodeSignature/' in n or n.endswith('embedded.mobileprovision') for n in names)
-        for required in ['wrath_worker/__init__.py', 'wrath_worker/gallery.py',
+        for required in ['wrath_worker/__init__.py', 'wrath_worker/gallery.py', 'wrath_worker/reddit.py',
                          'packages/yt_dlp/__init__.py', 'packages/yt_dlp_ejs/__init__.py',
                          'packages/certifi/cacert.pem', 'packages/gallery_dl/__init__.py', 'packages/requests/__init__.py',
                          'packages/curl_cffi/__init__.py', 'Frameworks/_cffi_backend.framework/_cffi_backend',

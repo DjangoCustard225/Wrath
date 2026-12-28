@@ -35,6 +35,7 @@ from wrath_worker import (  # noqa: E402
     javascript,
     lookup,
     playlists,
+    reddit,
     runtime,
     signin,
     sponsorblock,
@@ -246,10 +247,67 @@ class RateLimitTests(unittest.TestCase):
         catalog = self.catalog(self.reply(200, listing, x_ratelimit_remaining='0.0', x_ratelimit_reset='412'))
         self.assertEqual([file['url'] for file in catalog['files']], ['https://i.redd.it/abc123.jpg'])
 
-    def test_a_long_wait_ends_with_an_explanation(self):
-        reply = self.reply(403, {}, x_ratelimit_remaining='0.0', x_ratelimit_reset='412')
-        with self.assertRaisesRegex(gallery.GalleryLimitError, 'www.reddit.com is limiting requests'):
-            self.catalog(reply)
+    def test_a_site_that_keeps_asking_to_wait_is_not_asked_forever(self):
+        with mock.patch.object(gallery.time, 'sleep') as sleep:
+            wait = gallery._wait_briefly(self.LINK)
+            with self.assertRaisesRegex(gallery.GalleryLimitError, 'www.reddit.com is limiting requests'):
+                for _ in range(10):
+                    wait(seconds='1')
+            self.assertEqual(sleep.call_count, gallery.MOST_WAITS)
+            with self.assertRaises(gallery.GalleryLimitError):
+                gallery._wait_briefly(self.LINK)(seconds=412)
+
+
+class RedditTests(unittest.TestCase):
+    LINK = 'https://www.reddit.com/user/nasa/comments/abc123/moon/'
+    POST = [{'data': {'children': [{'data': {
+        'id': 'abc123', 'title': 'Moon', 'author': 'nasa', 'subreddit': 'u_nasa', 'created_utc': 1, 'media': None,
+        'url': 'https://i.redd.it/original.jpg', 'permalink': '/user/nasa/comments/abc123/moon/', 'is_video': False,
+        'num_comments': 0}}]}}, {'data': {'children': []}}]
+    PAGE = '''<a href="https://www.reddit.com/user/nasa/?utm_source=embedv2">u/nasa</a>
+        <h1 class="x">NASA&#39;s Moon</h1>
+        <img src="https://styles.redditmedia.com/t5/icon.png"><faceplate-img src="https://preview.redd.it/other.png">
+        <img alt="a" src="https://preview.redd.it/nasas-moon-v0-one1.jpeg?width=640&amp;s=1">
+        <img alt="b" src="https://cf.preview.redd.it/nasas-moon-v0-two2.png?width=640&amp;s=2">
+        <img alt="a" src="https://preview.redd.it/nasas-moon-v0-one1.jpeg?width=960&amp;s=3">
+        <img alt="ad" src="https://external-preview.redd.it/nasas-moon-v0-Gv25x7.jpg?width=640">'''
+
+    def catalog(self, pages, link=LINK, access=None):
+        """Every ordinary request is refused with a short wait. `pages` answers a browser's, by part of the address."""
+        refused = requests.Response()
+        refused.status_code, refused._content = 429, b'{"error": 429}'
+        refused.headers.update({'x-ratelimit-remaining': '0.0', 'x-ratelimit-reset': '1'})
+        self.opened = []
+
+        def browse(url, access, context):
+            self.opened.append((url, bool(access)))
+            return next((status, url, body.encode()) for part, (status, body) in pages.items() if part in url)
+
+        with mock.patch.object(requests.Session, 'request', return_value=refused) as ordinary, \
+                mock.patch.object(reddit, '_open', browse), mock.patch.object(gallery.time, 'sleep'):
+            try:
+                return gallery.gallery_catalog({'url': link, 'signIn': access or {}}, consume=True)
+            finally:
+                self.assertLessEqual(ordinary.call_count, 2)
+
+    def test_a_refused_post_is_read_as_a_browser_with_the_account(self):
+        catalog = self.catalog({'.json': (200, json.dumps(self.POST))}, access={'domains': ['reddit.com']})
+        self.assertEqual([file['url'] for file in catalog['files']], ['https://i.redd.it/original.jpg'])
+        self.assertEqual(self.opened, [('https://www.reddit.com/comments/abc123/.json?limit=0&raw_json=1', True)])
+
+    def test_a_public_post_reddit_still_refuses_is_read_from_its_embedded_page(self):
+        catalog = self.catalog({'.json': (403, '<body>Blocked</body>'), 'embed.': (200, self.PAGE)})
+        self.assertEqual([file['url'] for file in catalog['files']],
+                         ['https://i.redd.it/one1.jpeg', 'https://i.redd.it/two2.png'])
+        self.assertEqual((catalog['title'], catalog['author']), ("NASA's Moon", 'nasa'))
+        self.assertEqual(self.opened[-1], ('https://embed.reddit.com/user/nasa/comments/abc123/?embed=true', False))
+
+    def test_a_video_is_left_to_yt_dlp(self):
+        pages = {'.json': (403, 'Blocked'), 'embed.': (200, self.PAGE + '<shreddit-player src="x">')}
+        with self.assertRaises(Exception) as raised:
+            self.catalog(pages, 'https://redd.it/abc123')
+        self.assertNotIsInstance(raised.exception, gallery.GalleryLimitError)
+        self.assertEqual(self.opened[-1][0], 'https://embed.reddit.com/r/pics/comments/abc123/?embed=true')
 
 
 class WatchTests(unittest.TestCase):

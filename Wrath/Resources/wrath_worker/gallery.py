@@ -1,6 +1,7 @@
 """Bounded photo galleries through gallery-dl: single posts and albums, never profiles or feeds."""
 import copy
 import hashlib
+import itertools
 import json
 import logging
 import shutil
@@ -8,6 +9,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
+from . import reddit
 from .runtime import checkpoint, report
 from .signin import browser_agent, cookie_jar
 from .urls import domain_matches, hostname
@@ -24,8 +26,9 @@ ALLOWED_EXTRACTORS = ('PostExtractor', 'ImageExtractor', 'GalleryExtractor', 'Al
 # post it leads to must pass the same checks as any other link.
 SHARE_LINK_EXTRACTORS = ('RedditRedirectExtractor', 'PinterestPinitExtractor', 'TiktokVmpostExtractor')
 GALLERY_LIMIT = 200
-# Seconds to wait for a site that asks for a pause.
+# How long, and how often, to wait for a site that asks for a pause.
 LONGEST_WAIT = 5
+MOST_WAITS = 2
 GALLERY_IMAGE_LIMIT = 100 * 1024 * 1024
 GALLERY_TOTAL_LIMIT = 2 * 1024 * 1024 * 1024
 CACHE_SECONDS = 180
@@ -95,9 +98,11 @@ def _title_and_author(metadata, extractor_name):
 
 
 def _wait_briefly(url):
-    """gallery-dl's `wait`, without its sleeps of up to an hour until a site's request allowance is renewed."""
+    """gallery-dl's `wait`, which could sleep for an hour, or forever repeat a request that the site keeps refusing."""
+    waits = itertools.count(1)
+
     def wait(seconds=None, **_options):
-        if seconds is None or float(seconds) > LONGEST_WAIT:
+        if seconds is None or float(seconds) > LONGEST_WAIT or next(waits) > MOST_WAITS:
             raise GalleryLimitError(f'{hostname(url)} is limiting requests from this account or connection. '
                                     'Try again in a few minutes.')
         time.sleep(float(seconds))
@@ -113,7 +118,8 @@ class _Collector:
         self.catalog = dict(files=[], sessions=[], title='', author='', skippedVideos=0)
         self.visited = set()
         self.media_seen = set()
-        self.cookies = cookie_jar(data['url'], data.get('signIn', {}))
+        self.access = data.get('signIn', {})
+        self.cookies = cookie_jar(data['url'], self.access)
 
     def _configure(self, instance):
         # gallery-dl's messages can contain signed links and aren't shown anywhere, so they are dropped.
@@ -124,7 +130,7 @@ class _Collector:
         timeout = (5, 10) if self.data.get('operation') == 'inspect' else 15
         overrides = {'retries': 1, 'timeout': timeout, 'sleep-request': 0, 'sleep-429': 1,
                      'recursion': 0, 'comments': 0, 'selftext': False, 'cookies-update': False}
-        agent = browser_agent(instance.url, self.data.get('signIn', {}))
+        agent = browser_agent(instance.url, self.access)
         if agent:
             overrides['user-agent'] = agent
         instance.config = lambda name, default=None: overrides.get(name, original_config(name, default))
@@ -138,7 +144,8 @@ class _Collector:
         instance.cookies = instance.session.cookies
         if instance.cookies_domain is not None:
             instance._init_cookies()
-        for cookie in self.cookies:
+        # Anyone can see where a Reddit share link leads, and Reddit refuses the question more often with an account.
+        for cookie in self.cookies if instance.__class__.__name__ != 'RedditRedirectExtractor' else ():
             instance.session.cookies.set_cookie(copy.copy(cookie))
 
     def visit(self, instance, depth=0):
@@ -154,7 +161,10 @@ class _Collector:
         def request(*args, **kwargs):
             checkpoint(self.context)
             contacting(args[0] if args else instance.url)
-            response = original_request(*args, **kwargs)
+            if instance.category == 'reddit':
+                response = self._ask_reddit(original_request, *args, **kwargs)
+            else:
+                response = original_request(*args, **kwargs)
             checkpoint(self.context)
             if response.status_code == 200:
                 # gallery-dl would drop this good answer and wait because no further requests are allowed for now.
@@ -165,15 +175,45 @@ class _Collector:
         instance.wait = _wait_briefly(instance.url)
         try:
             self._open_session(instance)
-            for index, message in enumerate(instance):
-                checkpoint(self.context)
-                if index > 1000:
-                    raise GalleryLimitError('This link contains too much media. Use an individual post or album.')
-                self._handle(message, instance, depth)
+            self._collect(instance, depth)
+        except Exception:
+            if instance.__class__.__name__ != 'RedditSubmissionExtractor' or not self._add_embedded_photos(instance):
+                raise
         finally:
             # Native contexts belong to one bridge call and must never survive
             # in the short-lived inspection cache for a later download thread.
             instance.request = original_request
+
+    def _collect(self, instance, depth):
+        for index, message in enumerate(instance):
+            checkpoint(self.context)
+            if index > 1000:
+                raise GalleryLimitError('This link contains too much media. Use an individual post or album.')
+            self._handle(message, instance, depth)
+
+    def _ask_reddit(self, request, url, **kwargs):
+        """The answer to gallery-dl's request, asked again as a browser if Reddit refuses."""
+        from gallery_dl.exception import HttpError
+        try:
+            response = request(url, **kwargs)
+            if response.status_code < 400:
+                return response
+        except HttpError:
+            pass
+        checkpoint(self.context)
+        return reddit.answer_as_browser(url, kwargs.get('params'), self.access, self.context)
+
+    def _add_embedded_photos(self, instance):
+        """Adds a Reddit post's photos from its public page. Returns whether there were any."""
+        catalog = self.catalog
+        if catalog['files']:
+            return False
+        title, author, photos = reddit.embedded_photos(instance.url, instance.groups[0], self.context)
+        for url in photos:
+            catalog['files'].append(dict(url=url, session=instance.session, headers={}))
+        if photos:
+            catalog['title'], catalog['author'] = title[:300], author[:120]
+        return bool(photos)
 
     def _handle(self, message, instance, depth):
         from gallery_dl.extractor.message import Message
