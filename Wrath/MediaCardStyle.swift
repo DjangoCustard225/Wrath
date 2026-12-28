@@ -35,12 +35,10 @@ struct CapsuleButtonTitle: View {
     var systemImage: String?
 
     var body: some View {
-        Group {
-            if let systemImage {
-                Label(title.uppercased(), systemImage: systemImage)
-            } else {
-                Text(title.uppercased())
-            }
+        // Not a Label: lists space its icon for a settings row.
+        HStack(spacing: 8) {
+            if let systemImage { Image(systemName: systemImage).accessibilityHidden(true) }
+            Text(title.uppercased())
         }
         .font(.system(.subheadline, design: .rounded).weight(.semibold))
         .tracking(1.8).frame(maxWidth: .infinity, minHeight: 28)

@@ -14,30 +14,16 @@ struct DownloadsView: View {
         NavigationStack {
             Group {
                 if showsList {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 24) {
-                            if let item = store.activeItem {
-                                Button {
-                                    showProgress(item.id)
-                                } label: {
-                                    ActiveDownloadRow(item: item)
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityIdentifier("open-download-progress")
-                                .accessibilityHint("Show download details and controls")
-                            } else if store.isDownloadOccupied {
-                                ProgressView("Finishing up…").frame(maxWidth: .infinity).padding(.vertical, 24)
-                            }
-                            if !store.upNext.isEmpty {
-                                UpNextSection(items: store.upNext) { store.removeFromUpNext($0) }
-                            }
-                            if !store.failed.isEmpty {
-                                FailedSection(store: store)
-                            }
-                        }
-                        .padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 24)
-                        .animation(reduceMotion ? nil : .smooth, value: store.upNext.map(\.id) + store.failed.map(\.id))
+                    // A list, so rows can be swiped away.
+                    List {
+                        rows
+                            .listRowInsets(EdgeInsets(top: 6, leading: 18, bottom: 6, trailing: 18))
+                            .listRowSeparator(.hidden).listRowBackground(Color.clear)
                     }
+                    .listStyle(.plain).scrollContentBackground(.hidden)
+                    .environment(\.defaultMinListRowHeight, 0)
+                    .contentMargins(.top, 6, for: .scrollContent).contentMargins(.bottom, 18, for: .scrollContent)
+                    .animation(reduceMotion ? nil : .smooth, value: store.upNext.map(\.id) + store.failed.map(\.id))
                     .wrathSoftScrollEdges()
                 } else {
                     LiquidPlusButton(diameter: 104, action: add)
@@ -59,25 +45,42 @@ struct DownloadsView: View {
             }
         }
     }
-}
 
-/// Links waiting for the current download. Each starts on its own when the one before it finishes.
-private struct UpNextSection: View {
-    let items: [JobItem]
-    let remove: (JobItem) -> Void
-
-    var body: some View {
-        DetailCardSection(title: "Up Next") {
-            VStack(spacing: 12) {
-                ForEach(items) { item in
-                    UpNextRow(item: item) { remove(item) }
-                        .transition(.opacity.combined(with: .move(edge: .top)))
-                }
+    @ViewBuilder private var rows: some View {
+        if let item = store.activeItem {
+            Button {
+                showProgress(item.id)
+            } label: {
+                ActiveDownloadRow(item: item)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("open-download-progress")
+            .accessibilityHint("Show download details and controls")
+        } else if store.isDownloadOccupied {
+            ProgressView("Finishing up…").frame(maxWidth: .infinity).padding(.vertical, 24)
+        }
+        // Links waiting for the current download. Each starts on its own when the one before it finishes.
+        if !store.upNext.isEmpty {
+            header("Up Next")
+            ForEach(store.upNext) { item in
+                UpNextRow(item: item) { store.removeFromUpNext(item) }
+            }
+        }
+        if !store.failed.isEmpty {
+            header("Failed")
+            ForEach(store.failed) { item in
+                FailedRow(item: item, retry: { store.retry(item) }, remove: { store.removeFailed(item) })
+                    .disabled(item.id == store.runningID)
             }
         }
     }
+
+    private func header(_ title: String) -> some View {
+        Text(title).font(.headline).padding(.horizontal, 2).padding(.top, 12).accessibilityAddTraits(.isHeader)
+    }
 }
 
+/// A link waiting its turn. Swiping it left removes it.
 private struct UpNextRow: View {
     let item: JobItem
     let remove: () -> Void
@@ -87,38 +90,23 @@ private struct UpNextRow: View {
             DownloadThumbnail(item: item)
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.downloadTitle).font(.subheadline.weight(.semibold)).lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(item.downloadFormat).font(.caption).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .combine)
-            Button("Remove from Up Next", systemImage: "xmark.circle.fill", action: remove)
-                .labelStyle(.iconOnly).font(.title3).buttonStyle(.borderless)
-                .foregroundStyle(.secondary)
         }
         .modifier(MediaCardStyle())
+        .accessibilityElement(children: .combine)
+        .swipeActions(edge: .trailing) {
+            Button("Remove", systemImage: "trash", role: .destructive, action: remove).tint(.red)
+        }
         .contextMenu {
-            Button("Remove from Up Next", systemImage: "xmark", role: .destructive, action: remove)
+            Button("Remove from Up Next", systemImage: "trash", role: .destructive, action: remove)
         }
     }
 }
 
-/// Downloads that stopped early, with why and a way to continue them.
-private struct FailedSection: View {
-    let store: DownloadStore
-
-    var body: some View {
-        DetailCardSection(title: "Failed") {
-            VStack(spacing: 12) {
-                ForEach(store.failed) { item in
-                    FailedRow(item: item, retry: { store.retry(item) }, remove: { store.removeFailed(item) })
-                        .disabled(item.id == store.runningID)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
-                }
-            }
-        }
-    }
-}
-
+/// A download that stopped early, with why and a way to continue it.
 private struct FailedRow: View {
     let item: JobItem
     let retry: () -> Void
@@ -130,6 +118,7 @@ private struct FailedRow: View {
                 DownloadThumbnail(item: item)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(item.downloadTitle).font(.subheadline.weight(.semibold)).lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text(item.downloadFormat).font(.caption).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -139,8 +128,12 @@ private struct FailedRow: View {
                     .foregroundStyle(.secondary)
             }
             if let error = item.job.error {
-                Label(error, systemImage: "exclamationmark.triangle")
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(4)
+                // Not a Label: lists space its icon for a settings row.
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
+                    Text(error).lineLimit(4).fixedSize(horizontal: false, vertical: true)
+                }
+                .font(.caption).foregroundStyle(.secondary)
             }
             Button(action: retry) {
                 CapsuleButtonTitle(title: "Retry", systemImage: "arrow.clockwise")
@@ -160,8 +153,8 @@ private struct FailedRow: View {
 private struct DownloadThumbnail: View {
     let item: JobItem
     var body: some View {
-        MediaArtwork(url: item.downloadArtwork, kind: item.job.kind, maxPixelSize: 256)
-            .frame(width: 72, height: 54)
+        MediaArtwork(url: item.downloadArtwork, kind: item.job.kind, maxPixelSize: 320, wholeCornerRadius: 10)
+            .frame(width: 96, height: 54)
             .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 }
@@ -189,7 +182,7 @@ private struct ActiveDownloadRow: View {
         HStack(spacing: 12) {
             DownloadThumbnail(item: item)
             VStack(alignment: .leading, spacing: 6) {
-                Text(item.downloadTitle).font(.headline).lineLimit(2)
+                Text(item.downloadTitle).font(.headline).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 Text(status).font(.caption).foregroundStyle(.secondary)
                 if item.progressKnown {
                     ProgressView(value: item.clampedProgress).tint(.orange)
