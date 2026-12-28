@@ -26,7 +26,15 @@ public struct LibraryHistory: Sendable {
     }
 
     public func save(_ jobs: [DownloadJob]) throws {
-        try JSONEncoder().encode(jobs).write(to: file, options: .atomic)
+        try JSONEncoder().encode(jobs.map(Self.record)).write(to: file, options: .atomic)
+    }
+
+    /// Everything a link offered is only needed to download it. It is most of a record's size, and the whole
+    /// file is written with every change.
+    private static func record(_ job: DownloadJob) -> DownloadJob {
+        var job = job
+        if job.state == .completed { job.codecAvailability = nil }
+        return job
     }
 
     /// Copies the current file to the backup. Only call this after `restore` found no problem.
@@ -37,7 +45,7 @@ public struct LibraryHistory: Sendable {
     public func restore() -> Restored {
         let exists = FileManager.default.fileExists(atPath: file.path)
         if exists, let records = Self.records(in: file) {
-            let jobs = records.compactMap(\.job)
+            let jobs = records.compactMap(\.job).map(Self.record)
             let unreadable = records.count - jobs.count
             guard unreadable > 0 else { return Restored(jobs: jobs) }
             let problem =
@@ -46,7 +54,7 @@ public struct LibraryHistory: Sendable {
                 : "\(unreadable) library entries couldn’t be read, so they were left out. Their files are still in Files › Wrath."
             return Restored(jobs: jobs, problem: problem, canSave: keepDamagedFile())
         }
-        let backedUp = Self.records(in: backup)?.compactMap(\.job)
+        let backedUp = Self.records(in: backup)?.compactMap(\.job).map(Self.record)
         guard exists || backedUp != nil else { return Restored() }
         let kept = !exists || keepDamagedFile()
         guard let backedUp else {

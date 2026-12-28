@@ -8,8 +8,7 @@ struct DownloadsView: View {
     @State private var confirmingClear = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var busy: Bool { store.isDownloadOccupied || !store.upNext.isEmpty }
-    private var showsList: Bool { busy || !store.failed.isEmpty }
+    private var showsList: Bool { store.addsToUpNext || !store.failed.isEmpty }
 
     var body: some View {
         NavigationStack {
@@ -41,7 +40,8 @@ struct DownloadsView: View {
                 if showsList {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("Add a link", systemImage: "plus", action: add)
-                            .accessibilityHint(busy ? "Adds a link to Up Next" : "Choose a link to download")
+                            .accessibilityHint(
+                                store.addsToUpNext ? "Adds a link to Up Next" : "Choose a link to download")
                     }
                 }
             }
@@ -116,9 +116,7 @@ private struct UpNextRow: View {
         }
         .modifier(MediaCardStyle())
         .accessibilityElement(children: .combine)
-        .swipeActions(edge: .trailing) {
-            Button("Remove", systemImage: "trash", role: .destructive, action: remove).tint(.red)
-        }
+        .swipeToRemove(remove)
         .contextMenu {
             Button("Remove from Up Next", systemImage: "trash", role: .destructive, action: remove)
             if item.job.playlist != nil {
@@ -138,7 +136,7 @@ struct PlaylistPlaceLabel: View {
     }
 }
 
-/// A download that stopped early, with why and a way to continue it.
+/// A download that stopped early, with why and a way to continue it. Swiping it left removes it.
 private struct FailedRow: View {
     let item: JobItem
     let retry: () -> Void
@@ -146,7 +144,7 @@ private struct FailedRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 12) {
+            HStack(spacing: 12) {
                 DownloadThumbnail(item: item)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(item.downloadTitle).font(.subheadline.weight(.semibold)).lineLimit(2)
@@ -156,9 +154,6 @@ private struct FailedRow: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .combine)
-                Button("Remove failed download", systemImage: "xmark.circle.fill", action: remove)
-                    .labelStyle(.iconOnly).font(.title3).buttonStyle(.borderless)
-                    .foregroundStyle(.secondary)
             }
             if let error = item.job.error {
                 // Not a Label: lists space its icon for a settings row.
@@ -175,10 +170,21 @@ private struct FailedRow: View {
             .accessibilityIdentifier("retry-download")
         }
         .modifier(MediaCardStyle())
+        .swipeToRemove(remove)
         .contextMenu {
             Button("Retry", systemImage: "arrow.clockwise", action: retry)
             Button("Copy link", systemImage: "doc.on.doc") { UIPasteboard.general.url = item.job.sourceURL }
-            Button("Remove", systemImage: "xmark", role: .destructive, action: remove)
+            Button("Remove", systemImage: "trash", role: .destructive, action: remove)
+        }
+    }
+}
+
+extension View {
+    /// The button isn't marked destructive. SwiftUI would take the row away before the download is gone, and the app
+    /// would crash when the row's heading goes with it.
+    fileprivate func swipeToRemove(_ remove: @escaping () -> Void) -> some View {
+        swipeActions(edge: .trailing) {
+            Button("Remove", systemImage: "trash", action: remove).tint(.red)
         }
     }
 }
@@ -234,7 +240,7 @@ private struct ActiveDownloadRow: View {
         switch item.job.state {
         case .resolving: return item.preparationLabel
         case .downloading:
-            return item.progressKnown ? "Downloading · \(Int(item.clampedProgress * 100))%" : "Downloading"
+            return item.progressKnown ? "Downloading · \(item.clampedProgress.formatted(.progress))" : "Downloading"
         default: return item.phase.label
         }
     }

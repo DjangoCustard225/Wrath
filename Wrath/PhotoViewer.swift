@@ -132,12 +132,12 @@ private struct PhotoPage: View {
     let onTap: () -> Void
     let onSwipeDown: () -> Void
     @State private var image: UIImage?
+    @State private var isAnimation = false
 
     var body: some View {
         ZoomablePhoto(
-            image: image ?? preview, animated: isCurrent && url.isAnimation ? url : nil, isCurrent: isCurrent,
-            pageShown: pageShown, onTap: onTap,
-            onSwipeDown: onSwipeDown
+            image: image ?? preview, animated: isCurrent && isAnimation ? url : nil, isCurrent: isCurrent,
+            pageShown: pageShown, onTap: onTap, onSwipeDown: onSwipeDown
         )
         .accessibilityElement().accessibilityLabel(label).accessibilityAddTraits(.isImage)
         .task(id: isNear) {
@@ -148,7 +148,8 @@ private struct PhotoPage: View {
             // The gallery has usually loaded this smaller copy already.
             if image == nil { image = await ThumbnailCache.shared.image(for: url, maxPixelSize: 1200) }
             guard !Task.isCancelled, let full = await FullPhoto.load(url), !Task.isCancelled else { return }
-            image = full
+            image = full.image
+            isAnimation = full.isAnimation
         }
     }
 }
@@ -157,32 +158,21 @@ private enum FullPhoto {
     /// Enough detail to zoom in on, without holding a very large photo's every pixel.
     private static let maxPixelSize = 4096
 
-    static func load(_ url: URL) async -> UIImage? {
-        await Task.detached(priority: .userInitiated) {
-            guard
-                let source = CGImageSourceCreateWithURL(
-                    url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
-                let image = CGImageSourceCreateThumbnailAtIndex(
-                    source, 0,
-                    [
-                        kCGImageSourceCreateThumbnailFromImageAlways: true,
-                        kCGImageSourceCreateThumbnailWithTransform: true,
-                        kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
-                        kCGImageSourceShouldCacheImmediately: true,
-                    ] as CFDictionary)
-            else { return nil }
-            return UIImage(cgImage: image)
-        }.value
+    /// The photo, and whether its file is an animation. Nothing is read for a page already swiped past.
+    @concurrent static func load(_ url: URL) async -> (image: UIImage, isAnimation: Bool)? {
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard !Task.isCancelled, let source = CGImageSourceCreateWithURL(url as CFURL, options),
+            let image = source.thumbnail(maxPixelSize: maxPixelSize)
+        else { return nil }
+        // ImageIO plays only these.
+        let isAnimation = ["gif", "png"].contains(url.pathExtension.lowercased()) && CGImageSourceGetCount(source) > 1
+        return (UIImage(cgImage: image), isAnimation)
     }
-}
-
-extension URL {
-    fileprivate var isAnimation: Bool { ["gif", "png"].contains(pathExtension.lowercased()) }
 }
 
 private struct ZoomablePhoto: UIViewRepresentable {
     let image: UIImage?
-    /// A file to play if it turns out to be animated.
+    /// The file to play, if it is an animation.
     let animated: URL?
     /// Whether this is the page on screen.
     let isCurrent: Bool
@@ -264,8 +254,7 @@ final class ZoomView: UIScrollView, UIScrollViewDelegate {
         guard playback?.url != url else { return }
         playback?.stopped = true
         playback = nil
-        guard let url, let source = CGImageSourceCreateWithURL(url as CFURL, nil), CGImageSourceGetCount(source) > 1
-        else { return }
+        guard let url else { return }
         let playback = Playback(url: url)
         self.playback = playback
         CGAnimateImageAtURLWithBlock(url as CFURL, nil) { [weak self] _, frame, stop in

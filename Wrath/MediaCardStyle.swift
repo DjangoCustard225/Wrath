@@ -29,7 +29,7 @@ struct MediaCardStyle: ViewModifier {
     }
 }
 
-/// The uppercase, tracked title used by Wrath's large capsule buttons.
+/// The title of Wrath's full-width capsule buttons.
 struct CapsuleButtonTitle: View {
     let title: String
     var systemImage: String?
@@ -38,11 +38,8 @@ struct CapsuleButtonTitle: View {
         // Not a Label: lists space its icon for a settings row.
         HStack(spacing: 8) {
             if let systemImage { Image(systemName: systemImage).accessibilityHidden(true) }
-            Text(title.uppercased())
+            Text(title)
         }
-        .font(.system(.subheadline, design: .rounded).weight(.semibold))
-        .tracking(1.8).frame(maxWidth: .infinity, minHeight: 28)
-        // VoiceOver reads uppercase text letter by letter in some languages.
-        .accessibilityLabel(title)
+        .font(.headline).frame(maxWidth: .infinity, minHeight: 28)
     }
 }

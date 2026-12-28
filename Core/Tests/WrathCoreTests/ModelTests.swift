@@ -121,9 +121,9 @@ import Testing
         #expect(DownloadWarnings.summary(both) == "Saved without thumbnail and subtitles")
     }
 
-    @Test func hidesGenericGalleryWarnings() {
-        #expect(DownloadWarnings.visible("Extractor noise", for: .images) == nil)
-        #expect(DownloadWarnings.visible("Extractor noise", for: .video) == "Extractor noise")
+    @Test func hidesTheExtractorsOwnNotes() {
+        #expect(DownloadWarnings.summary("[site] Unable to download webpage: HTTP Error 400") == nil)
+        #expect(DownloadWarnings.summary("Extractor noise · Saved images only; no video.") == "Photos only")
     }
 }
 

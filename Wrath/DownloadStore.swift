@@ -54,7 +54,8 @@ import WrathCore
     var upNext: [JobItem] { items.filter { $0.job.state == .queued } }
     /// Downloads that stopped before finishing. Retry continues them from what they already saved.
     var failed: [JobItem] { items.filter { $0.job.state == .failed } }
-    var canAddDownload: Bool { !clearingCache }
+    /// Whether a new link waits in Up Next instead of starting at once.
+    var addsToUpNext: Bool { isDownloadOccupied || !upNext.isEmpty }
     /// The places of a playlist's videos that are already in the library.
     func savedPlaces(in videos: [PlaylistVideo]) -> Set<Int> {
         // YouTube has several links for one video.
@@ -64,7 +65,9 @@ import WrathCore
     }
 
     init() {
-        kind = MediaKind(rawValue: UserDefaults.standard.string(forKey: PreferenceKey.mediaKind) ?? "video") ?? .video
+        // Photo posts aren't a format to prefer, though earlier builds could save them as one.
+        let savedKind = UserDefaults.standard.string(forKey: PreferenceKey.mediaKind).flatMap(MediaKind.init)
+        kind = savedKind == .audio ? .audio : .video
         quality =
             Quality(rawValue: UserDefaults.standard.object(forKey: PreferenceKey.quality) as? Int ?? 1080) ?? .fullHD
         var restoredOptions =
@@ -130,44 +133,28 @@ import WrathCore
     /// Downloads `url` with this link's choices, which default to the saved ones, or adds it to Up Next while
     /// another download runs. Without `availability`, the download checks the link first: that is how the share
     /// sheet's Download Now starts at once and keeps going if you leave Wrath.
-    @discardableResult func add(
+    func add(
         _ url: URL, availability: CodecAvailability? = nil, kind: MediaKind? = nil, quality: Quality? = nil,
         options: DownloadOptions? = nil
-    ) -> Bool {
-        guard canAddDownload else {
-            message = "Wrath is clearing its cache. Try adding the link again shortly."
-            return false
-        }
+    ) {
         failedSignInLink = nil
         var job = DownloadJob(
             url: url, kind: kind ?? self.kind, quality: quality ?? self.quality,
             options: (options ?? self.options).forSource(url))
         if let availability { Self.configure(&job, with: availability) }
         enqueue([JobItem(job)])
-        return true
     }
 
     /// Adds the chosen videos of a playlist to Up Next, or starts the first when nothing else is running.
-    @discardableResult func add(
-        _ videos: [PlaylistVideo], of title: String, at link: URL, choices: DownloadChoices
-    ) -> Bool {
-        guard canAddDownload else {
-            message = "Wrath is clearing its cache. Try adding the playlist again shortly."
-            return false
-        }
+    func add(_ videos: [PlaylistVideo], of title: String, at link: URL, choices: DownloadChoices) {
         failedSignInLink = nil
         enqueue(DownloadJob.jobs(for: videos, of: title, at: link, choices: choices).map { JobItem($0) })
-        return true
     }
 
     /// Runs a failed download again. Whatever it already downloaded is still in its working folder, so yt-dlp
     /// continues from there.
     func retry(_ item: JobItem) {
         guard item.job.state == .failed, item.id != runningID else { return }
-        guard canAddDownload else {
-            message = "Wrath is clearing its cache. Try again shortly."
-            return
-        }
         failedSignInLink = nil
         item.prepareForRetry()
         items.removeAll { $0 === item }
@@ -196,7 +183,7 @@ import WrathCore
         guard let first = added.first else { return }
         // Adding a failed link again, for example after signing in, replaces its failed entry.
         for old in failed where added.contains(where: { $0.job.isSameDownload(as: old.job) }) { removeFailed(old) }
-        let waits = isDownloadOccupied || !upNext.isEmpty
+        let waits = addsToUpNext
         for item in added { item.job.state = .queued }
         if !waits { first.job.state = .resolving }
         items += added
@@ -226,8 +213,7 @@ import WrathCore
     /// Whether Up Next can move on. In the background that needs silent audio or Picture in Picture; otherwise
     /// iOS may not allow a new download to finish, and opening Wrath starts it.
     private var canContinueUpNext: Bool {
-        !clearingCache && !upNext.isEmpty
-            && (UIApplication.shared.applicationState != .background || keepAlive.isActive)
+        !upNext.isEmpty && (UIApplication.shared.applicationState != .background || keepAlive.isActive)
     }
 
     /// Starts the first link in Up Next once nothing is running.
@@ -258,6 +244,7 @@ import WrathCore
         item.eta = nil
         pauseControl.setPaused(item.isPaused)
         token?.setPaused(item.isPaused)
+        publishProgress(now: true)
     }
     func cancel(_ item: JobItem) {
         if item.job.state == .queued { return removeFromUpNext(item) }
@@ -330,8 +317,6 @@ import WrathCore
         }
         await refreshStorage()
         clearingCache = false
-        // A download that finished meanwhile couldn't start the next one.
-        startNextIfReady()
     }
     func loadFileDetails(_ item: JobItem) async {
         guard item.job.kind != .images, item.job.state == .completed, item.job.savedMediaInfo == nil,
@@ -385,7 +370,10 @@ import WrathCore
         runner = Task { await run(item, token: token) }
     }
     /// Call when Wrath leaves the foreground.
-    func prepareForBackground() { keepAlive.resume() }
+    func prepareForBackground() {
+        keepAlive.resume()
+        publishProgress(now: true)
+    }
 
     /// The running download if a Live Activity button may control it, which App Lock prevents.
     func controllableItem(id: String) -> JobItem? {
@@ -409,7 +397,7 @@ import WrathCore
             item.job.state = .resolving
             item.preparationLabel = item.job.needsCheck ? "Checking link" : "Finding media"
             save()
-            let ticker = startProgressTicker(for: item, background: background)
+            let ticker = startProgressTicker(for: item)
             defer { ticker.cancel() }
             if item.job.needsCheck {
                 try await checkLink(item, token: token)
@@ -486,17 +474,33 @@ import WrathCore
         save()
     }
 
-    private func startProgressTicker(for item: JobItem, background: DownloadBackgroundSession) -> Task<Void, Never> {
+    /// Passes progress on, and lets the speed drop when a download stalls. The numbers on Wrath's own screen come
+    /// straight from the download, so this ticks slowly, and slower still when nobody is looking.
+    private func startProgressTicker(for item: JobItem) -> Task<Void, Never> {
         Task { [weak self] in
             while !Task.isCancelled {
-                do { try await Task.sleep(for: .milliseconds(250)) } catch { break }
+                let watched = !item.isPaused && UIApplication.shared.applicationState == .active
+                let interval = Duration.milliseconds(watched ? 500 : 1_000)
+                do { try await Task.sleep(for: interval, tolerance: interval / 5) } catch { break }
                 guard let self else { break }
                 activeTransfer?.refresh()
-                let glance = glance(at: item)
-                background.update(glance.progress)
-                keepAlive.show(glance)
-                if background.showsSystemProgress { liveActivity.dismiss() } else { liveActivity.update(glance) }
+                publishProgress()
             }
+        }
+    }
+
+    /// Shows the running download outside Wrath: in iOS's own progress or the Live Activity, and in Picture in
+    /// Picture.
+    /// - Parameter now: Rather than when each is next due, such as after a pause or when Wrath is left.
+    private func publishProgress(now: Bool = false) {
+        guard let backgroundSession, let item = activeItem else { return }
+        let glance = glance(at: item)
+        backgroundSession.update(glance.progress)
+        keepAlive.show(glance, now: now)
+        if backgroundSession.showsSystemProgress {
+            liveActivity.dismiss()
+        } else {
+            liveActivity.update(glance, now: now)
         }
     }
 
@@ -530,8 +534,8 @@ import WrathCore
             item.receivedBytes = event.bytes ?? item.receivedBytes
             item.progress = min(1, max(0, event.fraction ?? 0))
             item.progressKnown = true
-            item.speed = event.speed ?? 0
-            item.preparationLabel = "Image \(event.imageIndex ?? 1) of \(event.imageCount ?? 1)"
+            item.speed = item.isPaused ? 0 : event.speed ?? 0
+            item.preparationLabel = "Photo \(event.imageIndex ?? 1) of \(event.imageCount ?? 1)"
         case "progress":
             guard let index = event.index else { return }
             activeTransfer?.update(
@@ -719,7 +723,7 @@ import WrathCore
     }
 
     /// Saves local copies of library thumbnails one at a time. Social sites' image links expire,
-    /// so without a copy the library would lose its artwork. Failures are retried on the next launch.
+    /// so without a copy the library would lose its artwork. Connection failures are retried on the next launch.
     private func keepArtwork(for candidates: [JobItem]) {
         let missing = candidates.filter { item in
             item.job.state == .completed && item.job.kind != .images && item.localArtwork == nil
@@ -741,7 +745,15 @@ import WrathCore
         do {
             try FileManager.default.createDirectory(
                 at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-            _ = try await EmbeddedArtwork.prepare(url: item.job.thumbnail, destination: destination)
+            do {
+                _ = try await EmbeddedArtwork.prepare(url: item.job.thumbnail, destination: destination)
+            } catch is EmbeddedArtwork.Gone {
+                // Asking again at every launch would never find it. A video still has its own frames.
+                item.job.thumbnail = nil
+                save()
+                guard item.job.kind == .video, let video = item.fileURL else { return }
+                _ = try await EmbeddedArtwork.frame(of: video, destination: destination)
+            }
             // The download may have been deleted while its thumbnail loaded.
             if items.contains(where: { $0 === item }) {
                 item.localArtwork = destination

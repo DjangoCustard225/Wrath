@@ -46,6 +46,8 @@ import os
         view.removeFromSuperview()
     }
 
+    var isOpen: Bool { controller?.isPictureInPictureActive == true }
+
     func show(_ glance: DownloadGlance) {
         if view.window == nil { attach() }
         let changed = paused.withLock { value in

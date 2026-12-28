@@ -125,7 +125,7 @@ private struct Percentage: View {
 
     var body: some View {
         if let fraction = state.fraction, state.stage.isRunning {
-            Text(fraction, format: .percent.precision(.fractionLength(0))).monospacedDigit()
+            Text(fraction, format: .percent.precision(.fractionLength(0)).rounded(rule: .down)).monospacedDigit()
                 .contentTransition(.numericText(value: fraction))
         }
     }

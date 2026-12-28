@@ -5,6 +5,7 @@ import WrathCore
 @main struct WrathApp: App {
     @State private var store = DownloadStore()
     @State private var lock = AppLockServices.controller
+    @State private var handoff = LinkHandoff.shared
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
@@ -14,8 +15,14 @@ import WrathCore
                 .scrollIndicators(.hidden)
                 .background(AppPrivacyShield(lock: lock, enabled: lock.isEnabled, locked: !lock.isUnlocked))
         }
+        // Here rather than in WrathRoot, because SwiftUI doesn't update a screen that a photo or video covers.
         .onChange(of: phase) { _, phase in
             if phase == .background { lock.lock() }
+            // Up Next waits while Wrath is in the background, and after a relaunch.
+            if phase == .active { store.startNextIfReady() } else { store.prepareForBackground() }
+        }
+        .onChange(of: handoff.pending) { _, link in
+            if link != nil { FullScreenCover.shared.close() }
         }
     }
 }
@@ -25,10 +32,10 @@ private enum AppTab { case downloads, library, settings }
 struct WrathRoot: View {
     @Bindable var store: DownloadStore
     @Environment(AppLockController.self) private var lock
-    @Environment(\.scenePhase) private var phase
     @State private var tab = AppTab.downloads
     @State private var presentation = AppSheetPresentation()
     @State private var handoff = LinkHandoff.shared
+    @State private var cover = FullScreenCover.shared
     @State private var progressItem: JobItem?
     @State private var reconnectURL: URL?
     @State private var reconnectRevision: UUID?
@@ -46,31 +53,18 @@ struct WrathRoot: View {
             SettingsView(store: store)
                 .tabItem { Label("Settings", systemImage: "gearshape") }.tag(AppTab.settings)
         }
-        .wrathMinimizeTabs()
+        // The empty Downloads screen has nothing to scroll, which is what brings a small tab bar back.
+        .wrathMinimizeTabs(tab != .downloads || store.addsToUpNext || !store.failed.isEmpty)
         .wrathSoftScrollEdges()
         .sheet(
             item: Binding(get: { presentation.sheet }, set: { if $0 == nil { presentation.dismiss() } }),
             onDismiss: sheetDismissed
         ) { sheet in
-            switch sheet {
-            case .addLink: addLinkSheet(link: "")
-            case .prefilledLink(let shared): addLinkSheet(link: shared.url.absoluteString, preset: shared.preset)
-            case .download(let id):
-                if let item = progressItem, item.id == id {
-                    DownloadProgressSheet(
-                        item: item, cancel: { store.cancel(item) }, togglePause: { store.toggleDownloadPause(item) })
-                }
-            case .login(let site):
-                SignInView(site: site)
-            }
+            content(of: sheet).background(AppearanceReporter { presentation.didAppear() })
         }
         .onChange(of: activeDownloadID, initial: true) { _, id in activeDownloadChanged(id) }
         // After the first screen is up, so launching never waits for Python.
         .task { await Task.detached(priority: .utility) { await MediaEngine.shared.prewarm() }.value }
-        // Up Next waits while Wrath is in the background, and after a relaunch.
-        .onChange(of: phase, initial: true) { _, phase in
-            if phase == .active { store.startNextIfReady() } else { store.prepareForBackground() }
-        }
         .onOpenURL { url in
             if url == DownloadActivityAttributes.progressURL {
                 showActiveProgress()
@@ -96,6 +90,7 @@ struct WrathRoot: View {
             isPresented: Binding(
                 get: {
                     lock.isUnlocked && store.message != nil && presentation.sheet == nil && !presentation.isDismissing
+                        && !cover.isOpen
                 },
                 set: {
                     if !$0 {
@@ -121,6 +116,20 @@ struct WrathRoot: View {
         }
     }
 
+    @ViewBuilder private func content(of sheet: AppSheet) -> some View {
+        switch sheet {
+        case .addLink: addLinkSheet(link: "")
+        case .prefilledLink(let shared): addLinkSheet(link: shared.url.absoluteString, preset: shared.preset)
+        case .download(let id):
+            if let item = progressItem, item.id == id {
+                DownloadProgressSheet(
+                    item: item, cancel: { store.cancel(item) }, togglePause: { store.toggleDownloadPause(item) })
+            }
+        case .login(let site):
+            SignInView(site: site)
+        }
+    }
+
     private func addLinkSheet(link: String, preset: SharePreset = .none) -> some View {
         AddLinkSheet(store: store, link: link, preset: preset) {
             tab = .downloads
@@ -141,8 +150,10 @@ struct WrathRoot: View {
     private func showActiveProgress() {
         progressAfterUnlock = !lock.isUnlocked
         guard lock.isUnlocked, let id = activeDownloadID else { return }
-        tab = .downloads
-        showProgress(id)
+        cover.close {
+            tab = .downloads
+            showProgress(id)
+        }
     }
 
     private func activeDownloadChanged(_ id: UUID?) {
@@ -185,11 +196,29 @@ struct WrathRoot: View {
     /// Download Now starts the download straight away, or adds it to Up Next; other links open the
     /// add-link screen on their options.
     private func presentLink(_ link: SharedLink) {
-        tab = .downloads
-        if link.preset.startNow && !YouTubeLink.isCollection(link.url) {
-            store.add(link.url, kind: link.preset.kind, quality: link.preset.quality)
-        } else {
-            presentation.present(.prefilledLink(link))
+        cover.close {
+            tab = .downloads
+            if link.preset.startNow && !YouTubeLink.isCollection(link.url) {
+                store.add(link.url, kind: link.preset.kind, quality: link.preset.quality)
+            } else {
+                presentation.present(.prefilledLink(link))
+            }
+        }
+    }
+}
+
+/// Says when a sheet has finished opening. SwiftUI's `onAppear` runs before it starts to.
+private struct AppearanceReporter: UIViewControllerRepresentable {
+    let appeared: () -> Void
+
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+    func updateUIViewController(_ controller: Controller, context: Context) { controller.appeared = appeared }
+
+    final class Controller: UIViewController {
+        var appeared: () -> Void = {}
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            appeared()
         }
     }
 }

@@ -25,7 +25,7 @@ import WrathCore
         // A photo on its way back doesn't hold up the next one.
         guard opening?.viewer.map(\.isBeingDismissed) ?? true, let presenter = UIViewController.topmost else { return }
         let opening = Opening(index: index)
-        let viewer = UIHostingController(
+        let viewer = Viewer(
             rootView: PhotoViewer(
                 urls: urls, first: index, preview: tile(at: index)?.image,
                 pageChanged: {
@@ -53,10 +53,22 @@ import WrathCore
         }
         opening.viewer = viewer
         self.opening = opening
+        FullScreenCover.shared.opened(viewer)
         presenter.present(viewer, animated: true)
     }
 
-    private func tile(at index: Int) -> UIImageView? { tiles.object(forKey: index as NSNumber) }
+    private final class Viewer: UIHostingController<PhotoViewer> {
+        override func viewDidDisappear(_ animated: Bool) {
+            super.viewDidDisappear(animated)
+            // Something else may just be covering it.
+            if isBeingDismissed || presentingViewController == nil { FullScreenCover.shared.closed(self) }
+        }
+    }
+
+    /// The photo's place in the gallery, unless that has gone from the screen.
+    private func tile(at index: Int) -> UIImageView? {
+        tiles.object(forKey: index as NSNumber).flatMap { $0.window == nil ? nil : $0 }
+    }
 
     private func photoFrame(of photo: ZoomView?, in page: UIView, tile: UIView) -> CGRect? {
         if let photo, photo.isZoomed { return photo.photoFrame(in: page) }
@@ -71,7 +83,7 @@ import WrathCore
 
     /// Whether all of a photo shows between the gallery's bars, so the full-screen one can return to it.
     func isInView(_ index: Int) -> Bool {
-        guard let tile = tile(at: index), tile.window != nil else { return false }
+        guard let tile = tile(at: index) else { return false }
         var parent = tile.superview
         while let view = parent, !(view is UIScrollView) { parent = view.superview }
         guard let scroll = parent as? UIScrollView else { return false }

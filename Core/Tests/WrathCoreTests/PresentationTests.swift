@@ -8,6 +8,7 @@ import Testing
         var presentation = AppSheetPresentation()
         presentation.present(.addLink)
         #expect(presentation.sheet == .addLink)
+        presentation.didAppear()
         presentation.present(.login(.instagram))
         #expect(presentation.sheet == nil)
         #expect(presentation.isDismissing)
@@ -20,6 +21,7 @@ import Testing
         let first = UUID()
         var presentation = AppSheetPresentation()
         presentation.downloadChanged(first)
+        presentation.didAppear()
         presentation.downloadChanged(UUID(), presenting: false)
         // The first download's progress closes rather than showing another download's details.
         #expect(presentation.sheet == nil)
@@ -35,10 +37,36 @@ import Testing
         var presentation = AppSheetPresentation()
         presentation.downloadChanged(id)
         #expect(presentation.sheet == .download(id))
+        presentation.didAppear()
         presentation.downloadChanged(nil)
         #expect(presentation.sheet == nil)
         presentation.didDismiss()
         #expect(presentation.sheet == nil)
+    }
+
+    @Test func closesASheetOnlyOnceItHasOpened() {
+        var presentation = AppSheetPresentation()
+        // A download that fails while its sheet is still sliding up.
+        presentation.downloadChanged(UUID())
+        presentation.downloadChanged(nil)
+        #expect(presentation.sheet != nil)
+        presentation.didAppear()
+        #expect(presentation.sheet == nil && presentation.isDismissing)
+        presentation.didDismiss()
+        #expect(presentation.sheet == nil && !presentation.isDismissing)
+        // The next sheet starts afresh, and the last one asked for wins.
+        presentation.present(.addLink)
+        presentation.present(.login(.instagram))
+        presentation.present(.addLink)
+        presentation.didAppear()
+        #expect(presentation.sheet == .addLink)
+    }
+
+    @Test func theUserCanCloseASheetAtAnyTime() {
+        var presentation = AppSheetPresentation()
+        presentation.present(.addLink)
+        presentation.dismiss()
+        #expect(presentation.sheet == nil && presentation.isDismissing)
     }
 }
 

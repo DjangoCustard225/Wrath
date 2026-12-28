@@ -11,26 +11,43 @@ struct DownloadProgressView: View {
     private var transferring: Bool { item.job.state == .downloading }
     private var status: String {
         if item.isPaused { return "Paused" }
-        if transferring { return "Downloading" }
-        return item.job.state == .resolving ? "Preparing" : "Finishing"
+        return switch item.job.state {
+        case .queued, .resolving: "Preparing"
+        case .downloading: "Downloading"
+        case .processing: "Finishing"
+        // Seen for a moment while the sheet closes.
+        case .completed: "Saved"
+        case .failed: "Failed"
+        case .cancelled: "Cancelled"
+        }
+    }
+    private var symbol: String {
+        if item.isPaused { return "pause" }
+        return switch item.job.state {
+        case .queued, .resolving: "link"
+        case .downloading: "arrow.down"
+        case .processing: "wand.and.stars"
+        case .completed: "checkmark"
+        case .failed: "exclamationmark.triangle"
+        case .cancelled: "xmark"
+        }
     }
     private var stage: String {
         if item.isPaused { return "Download paused" }
-        if item.job.state == .resolving { return item.preparationLabel }
-        return item.phase.label
+        return switch item.job.state {
+        case .queued, .resolving: item.preparationLabel
+        case .downloading, .processing: item.phase.label
+        case .completed, .failed, .cancelled: status
+        }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             mediaHeader
-            Label(
-                status,
-                systemImage: item.isPaused
-                    ? "pause" : transferring ? "arrow.down" : item.job.state == .resolving ? "link" : "wand.and.stars"
-            )
-            .font(.caption.weight(.semibold)).foregroundStyle(.orange)
-            .padding(.horizontal, 10).padding(.vertical, 6)
-            .background(Color.orange.opacity(0.1), in: Capsule())
+            Label(status, systemImage: symbol)
+                .font(.caption.weight(.semibold)).foregroundStyle(.orange)
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(Color.orange.opacity(0.1), in: Capsule())
             content
             if item.job.kind == .images, item.job.state == .downloading {
                 Text(item.preparationLabel).font(.footnote).foregroundStyle(.secondary)
@@ -55,6 +72,7 @@ struct DownloadProgressView: View {
             }
             .wrathGlassButton(clear: true).buttonBorderShape(.capsule).controlSize(.large)
             .foregroundStyle(.primary)
+            .disabled(!item.job.state.isActive)
             .accessibilityIdentifier("cancel-download")
         }.foregroundStyle(.primary).modifier(MediaCardStyle())
     }
@@ -146,7 +164,7 @@ struct DownloadProgressView: View {
 
     @ViewBuilder private var progressLabel: some View {
         if item.progressKnown {
-            Text(item.progress, format: .percent.precision(.fractionLength(0)))
+            Text(item.clampedProgress, format: .progress)
                 .font(.title2.weight(.semibold)).monospacedDigit().accessibilityHidden(true)
         } else if item.isPaused {
             Text("Download paused").font(.subheadline.weight(.medium))

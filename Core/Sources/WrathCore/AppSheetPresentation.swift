@@ -16,26 +16,43 @@ public enum AppSheet: Equatable, Identifiable, Sendable {
     }
 }
 
-/// Hand off native sheets only after the outgoing sheet has finished dismissing.
+/// Hands off native sheets only after the outgoing sheet has finished dismissing, and closes one only after it has
+/// finished opening. SwiftUI loses track of a sheet that is told to close while it slides up, and leaves it there.
 public struct AppSheetPresentation: Sendable {
     public private(set) var sheet: AppSheet?
     public private(set) var isDismissing = false
     private var pending: AppSheet?
+    private var hasAppeared = false
+    private var closesOnceShown = false
     private var activeDownload: UUID?
     public init() {}
 
     public mutating func present(_ sheet: AppSheet) {
-        guard self.sheet != sheet else { return }
-        if self.sheet != nil || isDismissing {
+        if self.sheet == sheet {
+            pending = nil
+            closesOnceShown = false
+        } else if self.sheet != nil || isDismissing {
             pending = sheet
-            dismiss()
+            close()
         } else {
             self.sheet = sheet
         }
     }
+    /// The sheet is all the way up.
+    public mutating func didAppear() {
+        guard sheet != nil else { return }
+        hasAppeared = true
+        if closesOnceShown { dismiss() }
+    }
+    private mutating func close() {
+        if hasAppeared { dismiss() } else { closesOnceShown = sheet != nil }
+    }
+    /// The user is closing the sheet.
     public mutating func dismiss() {
         guard sheet != nil else { return }
         sheet = nil
+        hasAppeared = false
+        closesOnceShown = false
         isDismissing = true
     }
     public mutating func didDismiss() {
@@ -53,7 +70,7 @@ public struct AppSheetPresentation: Sendable {
         } else {
             // Any progress sheet showing or waiting belongs to the previous download.
             if case .download = pending { pending = nil }
-            if case .download = sheet { dismiss() }
+            if case .download = sheet { close() }
         }
     }
 }

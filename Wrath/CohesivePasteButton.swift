@@ -10,17 +10,10 @@ struct CohesivePasteButton: View {
             let clipboard = UIPasteboard.general
             if let value = clipboard.url?.absoluteString ?? clipboard.string { pasted(value) }
         } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "doc.on.clipboard").font(.body.weight(.medium))
-                Text("PASTE LINK")
-                    .font(.system(.subheadline, design: .rounded).weight(.semibold))
-                    .tracking(1.8)
-            }
-            .frame(maxWidth: .infinity, minHeight: 28)
+            CapsuleButtonTitle(title: "Paste link", systemImage: "doc.on.clipboard")
         }
         .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.large)
         .tint(.orange).foregroundStyle(.white).disabled(!canPaste)
-        .accessibilityLabel("Paste link")
         .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
             refreshAvailability()
         }

@@ -48,6 +48,9 @@ import WrathCore
         startedFromUpNext = false
     }
 
+    /// What to call it in questions about it.
+    var noun: String { job.kind == .images ? "gallery" : "file" }
+
     /// The saved file, or a gallery's folder.
     var fileURL: URL? { AppDirectories.saved(job.filename, isDirectory: job.kind == .images) }
 

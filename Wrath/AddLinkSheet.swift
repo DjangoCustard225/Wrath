@@ -114,7 +114,7 @@ struct AddLinkSheet: View {
             || (isYouTube && current.options.sponsorMode != .off && current.options.sponsorCategories.isEmpty)
     }
     private var sourceReady: Bool { validURL != nil && availability?.mediaKinds.isEmpty == false }
-    private var canDownload: Bool { sourceReady && !invalidOptions && store.canAddDownload }
+    private var canDownload: Bool { sourceReady && !invalidOptions }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -216,7 +216,7 @@ struct AddLinkSheet: View {
             }
         }
         .wrathBottomBar {
-            if store.isDownloadOccupied {
+            if store.addsToUpNext {
                 BottomBarActionButton(
                     title: videoCount.map { "Add \($0) to Up Next" } ?? "Add to Up Next",
                     systemImage: "text.badge.plus", enabled: canDownload, action: add)
@@ -265,14 +265,13 @@ struct AddLinkSheet: View {
     private func add() {
         guard canDownload, let url = validURL else { return }
         let current = choices
-        let started =
-            availability?.playlist == nil
-            ? store.add(
+        if let availability, availability.playlist != nil {
+            store.add(selectedVideos, of: availability.title ?? url.siteName ?? "Playlist", at: url, choices: current)
+        } else {
+            store.add(
                 url, availability: availability, kind: current.kind, quality: current.quality,
                 options: current.options)
-            : store.add(
-                selectedVideos, of: availability?.title ?? url.siteName ?? "Playlist", at: url, choices: current)
-        guard started else { return }
+        }
         added()
         dismiss()
     }

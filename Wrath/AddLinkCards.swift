@@ -30,8 +30,7 @@ struct BottomBarActionButton: View {
 
     var body: some View {
         Button(action: action) {
-            Label(title, systemImage: systemImage).font(.headline)
-                .frame(maxWidth: .infinity, minHeight: 28)
+            CapsuleButtonTitle(title: title, systemImage: systemImage)
         }
         .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.large)
         .disabled(!enabled)
@@ -120,7 +119,7 @@ struct GalleryCard: View {
     var body: some View {
         DetailCardSection(title: "Photos") {
             VStack(alignment: .leading, spacing: 14) {
-                LabeledContent("Images", value: String(gallery.count))
+                LabeledContent("Photos", value: String(gallery.count))
                 Divider()
                 LabeledContent("Quality", value: "Original")
                 Divider()
@@ -128,7 +127,7 @@ struct GalleryCard: View {
                     .font(.footnote).foregroundStyle(.secondary)
                 if gallery.skippedVideos > 0 {
                     Divider()
-                    Text("This downloads images only. Video or unsupported linked attachments are not included.")
+                    Text("This saves the photos only. Videos and other attachments aren’t included.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }.modifier(MediaCardStyle(padding: 16))

@@ -3,6 +3,7 @@
 Run after `python3 Scripts/Prepare.py`:  python3 -m unittest discover -s Tests
 """
 import http.server
+import io
 import json
 import os
 import random
@@ -147,7 +148,7 @@ class ExplainTests(unittest.TestCase):
             self.assertNotIn('--', message)
         self.assertEqual(signin.explain(Exception(vimeo), 'https://vimeo.com/1')[0],
                          'vimeo.com asks for an account for this link. Sign in, then try again. '
-                         '([vimeo] 1: The web client only works when logged-in.)')
+                         '(The web client only works when logged-in.)')
 
     def test_youtube_bot_check_says_what_to_do_in_the_app(self):
         youtube = 'https://youtube.com/watch?v=x'
@@ -159,12 +160,23 @@ class ExplainTests(unittest.TestCase):
         for error in ('HTTP Error 403: Forbidden', 'Unsupported URL', 'Unable to download cookies page'):
             self.assertEqual(signin.explain(Exception(error), 'https://example.com/v'), (error, False))
         for error, shown in (
-                ('[x] 1: Bad data; please report this issue on  https://a.b/c , filling out a form', '[x] 1: Bad data'),
+                ('[x] 1: Bad data; please report this issue on  https://a.b/c , filling out a form', 'Bad data'),
                 ('[x] 1: HTTP Error 502: Bad Gateway (caused by <HTTPError 502: Bad Gateway>)',
-                 '[x] 1: HTTP Error 502: Bad Gateway'),
+                 'HTTP Error 502: Bad Gateway'),
+                ('[youtube] aaaaaaaaaaa: This video is unavailable', 'This video is unavailable'),
+                ('[youtube:tab] Unable to download webpage: HTTP Error 404',
+                 'Unable to download webpage: HTTP Error 404'),
                 ('curl: (28) Connection timed out after 20001 milliseconds. (caused by TransportError())',
                  'example.com took too long to answer. Check your connection, then try again.')):
             self.assertEqual(signin.explain(Exception(error), 'https://www.example.com/v'), (shown, False))
+        for error in (
+                "[youtube] x: Unable to download webpage: HTTPSConnection(host='www.example.com', port=443): Failed to "
+                "resolve 'www.example.com' ([Errno 8] nodename nor servname provided, or not known)",
+                "HTTPConnection(host='example.com', port=80): Failed to establish a new connection: [Errno 61] refused",
+                '[TikTok] 1: Unable to download webpage: Failed to perform, curl: (6) Could not resolve host: a.b',
+                '[TikTok] 1: Failed to perform, curl: (7) Failed to connect to a.b port 443 after 3 ms'):
+            self.assertEqual(signin.explain(Exception(error), 'https://www.example.com/v'),
+                             ('Wrath could not reach example.com. Check your connection, then try again.', False))
         blocked = signin.explain(Exception('[TikTok] 1: Video not available, status code 10231; please report'),
                                  'https://www.tiktok.com/@a/video/1')
         self.assertIn('blocked in your region', blocked[0])
@@ -220,6 +232,53 @@ class GalleryTests(unittest.TestCase):
         self.assertEqual(gallery.image_extension(b'0000ftypheic'), 'heic')
         self.assertIsNone(gallery.image_extension(b'0000ftypisom'))
         self.assertIsNone(gallery.image_extension(b'<!doctype html>'))
+
+    def image(self, *answers):
+        """Downloads one image whose requests are answered by each of `answers` in turn."""
+        def reply(answer):
+            if isinstance(answer, Exception):
+                raise answer
+            status, body, length = answer
+            response = requests.Response()
+            response.status_code, response.raw = status, io.BytesIO(body)
+            response.headers.update({'Content-Type': 'image/jpeg', 'Content-Length': str(length)})
+            return response
+
+        session = mock.Mock()
+        session.get.side_effect = map(reply, answers)
+        media = {'url': 'https://example.com/a.jpg?secret=1', 'headers': {}, 'session': session}
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(runtime.time, 'sleep'), \
+                mock.patch.object(gallery, 'report') as report, mock.patch.object(gallery, 'retry_wait') as wait:
+            target = Path(folder) / 'image'
+            try:
+                gallery._download_image(media, target, None, gallery._GalleryProgress(None, 1))
+                return target.read_bytes()
+            finally:
+                self.waits, self.reports = wait.return_value.call_count, report.call_args_list
+
+    def test_an_image_survives_dropped_connections_and_a_busy_server(self):
+        lost = requests.ConnectionError('Max retries exceeded with url: /a.jpg?secret=1')
+        self.assertEqual(self.image(lost, (503, b'', 0), (200, b'half', 8), (200, b'complete', 8)), b'complete')
+        self.assertEqual(self.waits, 3)
+        with self.assertRaisesRegex(ValueError, '^The connection was lost. Retry to continue') as raised:
+            self.image(*[lost] * (gallery.IMAGE_RETRIES + 1))
+        self.assertNotIn('secret', str(raised.exception))
+
+    def test_a_refused_image_is_not_asked_for_again(self):
+        with self.assertRaisesRegex(ValueError, r'HTTP Error 403'):
+            self.image((403, b'', 0))
+        self.assertEqual(self.waits, 0)
+
+    def test_the_speed_leaves_out_pauses_and_images_kept_from_before(self):
+        progress = gallery._GalleryProgress(None, 2)
+        with mock.patch.object(gallery, 'report') as report:
+            progress.finish_image(9_000_000)
+            progress.add_received(1_000_000, 2)
+            progress.index = 1
+            progress.finish_image(1_000_000)
+        first, last = (call.args[1] for call in report.call_args_list)
+        self.assertEqual((first['speed'], last['speed']), (0, 500_000))
+        self.assertEqual((last['bytes'], last['fraction']), (10_000_000, 1))
 
 
 class RateLimitTests(unittest.TestCase):
@@ -574,9 +633,10 @@ class TransferTests(unittest.TestCase):
                           headers={}) for name in 'abc']
             return dict(files=files, sessions=[session], title='Post', author='', skippedVideos=0)
 
-        with mock.patch.object(gallery, 'gallery_catalog', catalog):
+        with mock.patch.object(gallery, 'gallery_catalog', catalog), mock.patch.object(gallery, 'IMAGE_RETRIES', 1):
             Site.failing = {'/b.jpg': 503}
-            self.assertIn('error', self.download('/post', 'images'))
+            self.assertIn('HTTP Error 503', self.download('/post', 'images')['error'])
+            self.assertEqual([path for path, _ in Site.requests], ['/a.jpg', '/b.jpg', '/b.jpg'])
             Site.failing, Site.requests = {}, []
             plan = self.download('/post', 'images')['plan']
         self.assertEqual([path for path, _ in Site.requests], ['/b.jpg', '/c.jpg'])

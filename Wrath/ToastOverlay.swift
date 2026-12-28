@@ -14,7 +14,8 @@ struct ToastOverlay: View {
                     .padding(.top, 8)
                     .transition(.move(edge: .top).combined(with: .opacity))
                     .task(id: message) {
-                        try? await Task.sleep(for: .seconds(2))
+                        // A newer message ends this wait, and must not be hidden by it.
+                        do { try await Task.sleep(for: .seconds(2)) } catch { return }
                         self.message = nil
                     }
                     .accessibilityAddTraits(.isStaticText)

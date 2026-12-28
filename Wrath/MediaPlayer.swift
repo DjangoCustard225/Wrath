@@ -34,8 +34,19 @@ import WrathCore
         self.onClose = onClose
         try? AVAudioSession.sharedInstance().setCategory(
             .playback, mode: item.job.kind == .video ? .moviePlayback : .default)
-        presenter.present(controller, animated: true) { player.play() }
+        present(controller, from: presenter) { player.play() }
         return true
+    }
+
+    private func present(
+        _ controller: AVPlayerViewController, from presenter: UIViewController, completion: @escaping () -> Void
+    ) {
+        FullScreenCover.shared.opened(controller) { [weak self] in
+            // It goes on playing in Picture in Picture.
+            guard let self, !inWindow, controller === self.controller else { return }
+            close()
+        }
+        presenter.present(controller, animated: true, completion: completion)
     }
 
     private func close() {
@@ -106,10 +117,9 @@ extension MediaPlayer: @preconcurrency AVPlayerViewControllerDelegate {
         _ controller: AVPlayerViewController,
         willEndFullScreenPresentationWithAnimationCoordinator coordinator: any UIViewControllerTransitionCoordinator
     ) {
-        coordinator.animate(alongsideTransition: nil) { [weak self] context in
+        coordinator.animate(alongsideTransition: nil) { context in
             // Letting go of a swipe halfway keeps the player open.
-            guard let self, !context.isCancelled, !inWindow, controller === self.controller else { return }
-            close()
+            if !context.isCancelled { FullScreenCover.shared.closed(controller) }
         }
     }
 
@@ -129,7 +139,7 @@ extension MediaPlayer: @preconcurrency AVPlayerViewControllerDelegate {
             completionHandler(controller.presentingViewController != nil)
             return
         }
-        presenter.present(controller, animated: true) { completionHandler(true) }
+        present(controller, from: presenter) { completionHandler(true) }
     }
 
     func playerViewControllerDidStopPictureInPicture(_ controller: AVPlayerViewController) {

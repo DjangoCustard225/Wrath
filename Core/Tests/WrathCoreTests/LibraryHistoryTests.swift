@@ -37,6 +37,21 @@ import Testing
         #expect(restored.problem == nil)
     }
 
+    @Test func whatALinkOfferedIsKeptOnlyUntilItIsDownloaded() throws {
+        let offered = CodecAvailability(choices: [], thumbnailAvailable: true)
+        let jobs = [JobState.failed, .completed].map { state in
+            var job = job("Video")
+            job.state = state
+            job.codecAvailability = offered
+            return job
+        }
+        try history.save(jobs)
+        #expect(history.restore().jobs.map { $0.codecAvailability != nil } == [true, false])
+        // Records saved by earlier builds have it.
+        try JSONEncoder().encode(jobs).write(to: history.file)
+        #expect(history.restore().jobs.map { $0.codecAvailability != nil } == [true, false])
+    }
+
     @Test func leavesOutOnlyTheUnreadableRecordAndKeepsTheOriginalFile() throws {
         try history.save([job("One"), job("Two")])
         var records = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: history.file)) as? [Any])

@@ -46,7 +46,7 @@ public struct BackgroundDownloadProgress: Equatable, Sendable {
             if paused {
                 parts = ["Paused"]
             } else if known {
-                parts = ["Downloading", "\(Int(value * 100))%"]
+                parts = ["Downloading", value.formatted(.progress)]
             } else {
                 parts = [
                     "Downloading", Self.bytes(max(0, receivedBytes)),

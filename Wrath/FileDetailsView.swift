@@ -64,10 +64,14 @@ struct FileDetailsView: View {
                 }
                 mediaDetails
                 if let warning = item.job.warning {
+                    let missing = DownloadWarnings.summary(warning)
                     VStack(alignment: .leading, spacing: 10) {
-                        Label("Saved with changes", systemImage: "exclamationmark.triangle").font(
-                            .subheadline.weight(.semibold)
-                        ).foregroundStyle(.orange)
+                        Label(
+                            missing ?? "Notes from the download",
+                            systemImage: missing == nil ? "info.circle" : "exclamationmark.triangle"
+                        )
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(missing == nil ? Color.secondary : Color.orange)
                         Text(warning).font(.subheadline).textSelection(.enabled)
                     }.frame(maxWidth: .infinity, alignment: .leading).modifier(
                         MediaCardStyle(padding: 16, cornerRadius: 18))
@@ -101,7 +105,7 @@ struct FileDetailsView: View {
                         Task { if await !store.play(item, staysInApp: lock.isEnabled) { previewing = true } }
                     }
                     if let url = item.fileURL {
-                        ShareLink(item: url) { Label("Share file", systemImage: "square.and.arrow.up") }
+                        ShareLink(item: url) { Label("Share", systemImage: "square.and.arrow.up") }
                     }
                     if PhotoLibraryCompatibility.canSave(item.job) {
                         Button("Save to Photos", systemImage: "photo.badge.plus") {
@@ -110,7 +114,7 @@ struct FileDetailsView: View {
                     }
                     Button("Rename", systemImage: "pencil") { renaming = true }
                     Divider()
-                    Button("Delete file", systemImage: "trash", role: .destructive) { confirmingDelete = true }
+                    Button("Delete", systemImage: "trash", role: .destructive) { confirmingDelete = true }
                 } label: {
                     Label("File actions", systemImage: "ellipsis")
                 }.disabled(store.libraryBusyIDs.contains(item.id))
@@ -144,8 +148,7 @@ struct FileDetailsView: View {
                 }
             }
             Text(item.job.title).font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
-                .textSelection(
-                    .enabled)
+                .textSelection(.enabled)
         }.frame(maxWidth: .infinity, alignment: .leading).modifier(MediaCardStyle(padding: 20))
     }
 
@@ -231,7 +234,7 @@ struct RenameFileSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("File name", text: $name).focused($focused)
+                    TextField("\(item.noun.capitalized) name", text: $name).focused($focused)
                         .textInputAutocapitalization(.sentences).autocorrectionDisabled().submitLabel(.done)
                         .onSubmit(save)
                 } footer: {
@@ -244,11 +247,11 @@ struct RenameFileSheet: View {
                     Section {
                         HStack {
                             ProgressView().controlSize(.small)
-                            Text("Renaming file…").foregroundStyle(.secondary)
+                            Text("Renaming \(item.noun)…").foregroundStyle(.secondary)
                         }
                     }
                 }
-            }.navigationTitle("Rename file").navigationBarTitleDisplayMode(.inline)
+            }.navigationTitle("Rename \(item.noun)").navigationBarTitleDisplayMode(.inline)
                 .wrathHideBottomEdge(focused)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(saving) }

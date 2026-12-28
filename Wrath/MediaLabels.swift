@@ -1,6 +1,7 @@
 import Foundation
 
 enum MediaLabels {
+    static func photos(_ count: Int) -> String { count == 1 ? "1 photo" : "\(count) photos" }
     static func bytes(_ value: Int64) -> String { ByteCountFormatter.string(fromByteCount: value, countStyle: .file) }
     static func duration(_ value: Double?) -> String? {
         guard let value, value.isFinite, value > 0, value < 1e9 else { return nil }

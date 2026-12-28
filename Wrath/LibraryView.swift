@@ -113,7 +113,7 @@ struct LibraryView: View {
     }
 
     @ViewBuilder private var deletionActions: some View {
-        Button(deleting.count == 1 ? "Delete file" : "Delete \(deleting.count) files", role: .destructive) {
+        Button("Delete \(deletionNoun)", role: .destructive) {
             let ids = Set(deleting.map(\.id))
             deleting = []
             busyDeleting = true
@@ -179,11 +179,11 @@ struct LibraryView: View {
         Binding(get: { asking }, set: { if !$0 { deleting = [] } })
     }
 
+    private var deletionNoun: String { deleting.count == 1 ? deleting[0].noun : "\(deleting.count) items" }
+
     private var deletionTitle: String {
-        let bytes = deleting.reduce(Int64(0)) { $0 + $1.job.bytes }
-        return deleting.count == 1
-            ? "Delete this file (\(MediaLabels.bytes(bytes))) from Wrath?"
-            : "Delete \(deleting.count) files (\(MediaLabels.bytes(bytes))) from Wrath?"
+        let size = MediaLabels.bytes(deleting.reduce(0) { $0 + $1.job.bytes })
+        return "Delete \(deleting.count == 1 ? "this " : "")\(deletionNoun) (\(size)) from Wrath?"
     }
 
     private func preview(_ item: JobItem) {
@@ -198,15 +198,13 @@ struct LibraryView: View {
 
     @ViewBuilder private func fileActions(for item: JobItem) -> some View {
         Button("Select", systemImage: "checkmark.circle") { startSelecting(with: item) }
-        Button("File details", systemImage: "info.circle") { detail = item }
+        Button("Details", systemImage: "info.circle") { detail = item }
         Button("Rename", systemImage: "pencil") { sheet = .rename(item) }
-        if item.job.kind != .images, let url = item.fileURL {
-            ShareLink(item: url) { Label("Share file", systemImage: "square.and.arrow.up") }
-        }
+        ShareLink(items: item.savedURLs) { Label("Share", systemImage: "square.and.arrow.up") }
         if PhotoLibraryCompatibility.canSave(item.job) {
             Button("Save to Photos", systemImage: "photo.badge.plus") { Task { await store.saveToPhotos([item]) } }
         }
-        Button("Delete file", systemImage: "trash", role: .destructive) { deleting = [item] }
+        Button("Delete", systemImage: "trash", role: .destructive) { deleting = [item] }
     }
 }
 
@@ -237,9 +235,8 @@ struct LibraryCard: View {
                 Text(item.job.title).font(.headline).lineLimit(isInGrid ? 2 : 3, reservesSpace: isInGrid)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Text(details).font(.caption).foregroundStyle(.secondary)
-                if let warning = DownloadWarnings.visible(item.job.warning, for: item.job.kind) {
-                    Label(DownloadWarnings.summary(warning), systemImage: "exclamationmark.triangle").font(.caption)
-                        .foregroundStyle(.orange)
+                if let missing = DownloadWarnings.summary(item.job.warning) {
+                    Label(missing, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
                 }
             }
         }.foregroundStyle(.primary)
@@ -251,7 +248,7 @@ struct LibraryCard: View {
     private var details: String {
         let job = item.job
         let size = MediaLabels.bytes(job.bytes)
-        if job.kind == .images { return "\(job.galleryFiles?.count ?? 0) photos · \(size)" }
+        if job.kind == .images { return MediaLabels.photos(job.galleryFiles?.count ?? 0) + " · " + size }
         let duration = MediaLabels.duration(job.savedMediaInfo?.duration)
         return [job.kind.rawValue.capitalized, duration, size].compactMap { $0 }.joined(separator: " · ")
     }

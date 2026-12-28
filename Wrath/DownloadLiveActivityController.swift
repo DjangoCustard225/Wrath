@@ -1,5 +1,5 @@
 @preconcurrency import ActivityKit
-import Foundation
+import UIKit
 import WrathActivityShared
 import WrathCore
 
@@ -8,6 +8,8 @@ import WrathCore
 /// because iOS only lets an activity start while Wrath is open.
 @MainActor final class DownloadLiveActivityController {
     private typealias State = DownloadActivityAttributes.ContentState
+    /// Seconds between updates. Each one draws the activity again, and nobody sees it while Wrath is open.
+    private static var interval: TimeInterval { UIApplication.shared.applicationState == .active ? 10 : 2 }
     /// Without an update for this long, the activity says the download stopped.
     private static let staleAfter: TimeInterval = 90
     private var activity: Activity<DownloadActivityAttributes>?
@@ -25,15 +27,18 @@ import WrathCore
         }
     }
 
-    func update(_ glance: DownloadGlance) {
+    /// - Parameter now: Rather than when the next update is due.
+    func update(_ glance: DownloadGlance, now isDue: Bool) {
         let state = Self.state(glance)
         guard let activity else {
             start(with: state)
             return
         }
         let now = ProcessInfo.processInfo.systemUptime
+        let moved = state.id != latest?.id || state.stage != latest?.stage
         // Unchanged progress still refreshes now and then, so a long quiet step isn't taken for a stopped one.
-        guard now - lastUpdate >= (state == latest ? Self.staleAfter / 3 : 1) else { return }
+        let wait = state == latest ? Self.staleAfter / 3 : isDue || moved ? 0 : Self.interval
+        guard now - lastUpdate >= wait else { return }
         latest = state
         lastUpdate = now
         Task { await activity.update(Self.content(state)) }

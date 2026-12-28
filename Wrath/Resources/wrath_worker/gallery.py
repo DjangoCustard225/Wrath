@@ -9,8 +9,10 @@ import time
 import urllib.parse
 from pathlib import Path
 
+import requests
+
 from . import reddit
-from .runtime import checkpoint, report
+from .runtime import checkpoint, report, retry_wait
 from .signin import browser_agent, cookie_jar
 from .urls import domain_matches, hostname
 from .watch import contacting
@@ -29,6 +31,8 @@ GALLERY_LIMIT = 200
 # How long, and how often, to wait for a site that asks for a pause.
 LONGEST_WAIT = 5
 MOST_WAITS = 2
+# How often one image is tried again, which waits about 23 seconds in all.
+IMAGE_RETRIES = 6
 GALLERY_IMAGE_LIMIT = 100 * 1024 * 1024
 GALLERY_TOTAL_LIMIT = 2 * 1024 * 1024 * 1024
 CACHE_SECONDS = 180
@@ -312,21 +316,41 @@ def _fetch_image(media, target, context, progress):
             raise ValueError('The website returned a page instead of an image. Check access to this post.')
         total = int(response.headers.get('Content-Length') or 0)
         with target.open('wb') as output:
+            waiting = time.monotonic()
             for chunk in response.iter_content(64 * 1024):
+                progress.add_received(len(chunk), time.monotonic() - waiting)
                 checkpoint(context)
                 output.write(chunk)
                 received += len(chunk)
                 if received > GALLERY_IMAGE_LIMIT:
                     raise ValueError('An image was larger than the 100 MB limit, so the download was stopped.')
                 progress.check_total(received)
-                now = time.monotonic()
+                now = waiting = time.monotonic()
                 if now - last_report >= 0.25:
                     progress.update(received, min(0.99, received / total if total > 0 else 0))
                     last_report = now
     checkpoint(context)
     if received == 0 or (total > 0 and received != total and not response.headers.get('Content-Encoding')):
-        raise ValueError('An image download was incomplete. Retry to continue.')
+        raise requests.ConnectionError('The image was incomplete.')
     return received
+
+
+def _download_image(media, target, context, progress):
+    """Fetches one image, and again after a dropped connection or a busy server, as yt-dlp does for videos."""
+    wait = retry_wait(context, 8)
+    for attempt in range(IMAGE_RETRIES + 1):
+        try:
+            return _fetch_image(media, target, context, progress)
+        except requests.HTTPError as error:
+            status = error.response.status_code
+            busy = status == requests.codes.too_many_requests or status >= requests.codes.server_error
+            if not busy or attempt == IMAGE_RETRIES:
+                raise ValueError(f'The site stopped the download. Retry to continue. (HTTP Error {status})') from error
+        except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError) as error:
+            if attempt == IMAGE_RETRIES:
+                raise ValueError('The connection was lost. Retry to continue where the download stopped.') from error
+        wait(n=attempt)
+    return None
 
 
 class _GalleryProgress:
@@ -335,24 +359,28 @@ class _GalleryProgress:
         self.count = count
         self.index = 0
         self.completed_bytes = 0
-        self.start = time.monotonic()
+        # Only what came over the network, and the time it took. Neither images kept from a failed attempt nor a
+        # pause say anything about the speed.
+        self.received_bytes = 0
+        self.receiving_seconds = 0.0
+
+    def add_received(self, size, seconds):
+        self.received_bytes += size
+        self.receiving_seconds += seconds
 
     def check_total(self, received):
         if self.completed_bytes + received > GALLERY_TOTAL_LIMIT:
             raise ValueError('This gallery was larger than the 2 GB limit, so the download was stopped.')
 
     def update(self, received, image_fraction):
-        total = self.completed_bytes + received
-        report(self.context, dict(type='galleryProgress', bytes=total,
+        report(self.context, dict(type='galleryProgress', bytes=self.completed_bytes + received,
                                   fraction=(self.index + image_fraction) / self.count,
                                   imageIndex=self.index + 1, imageCount=self.count,
-                                  speed=total / max(0.1, time.monotonic() - self.start)))
+                                  speed=self.received_bytes / max(0.1, self.receiving_seconds)))
 
     def finish_image(self, received):
         self.completed_bytes += received
-        report(self.context, dict(type='galleryProgress', bytes=self.completed_bytes,
-                                  fraction=(self.index + 1) / self.count,
-                                  imageIndex=self.index + 1, imageCount=self.count))
+        self.update(0, 1)
 
 
 def _stored_image(media, index, folder, context, progress):
@@ -362,7 +390,7 @@ def _stored_image(media, index, folder, context, progress):
     stored = folder / hashlib.sha256(f'{index}|{path}'.encode()).hexdigest()
     if not stored.is_file():
         partial = stored.with_suffix('.part')
-        _fetch_image(media, partial, context, progress)
+        _download_image(media, partial, context, progress)
         partial.rename(stored)
     return stored
 

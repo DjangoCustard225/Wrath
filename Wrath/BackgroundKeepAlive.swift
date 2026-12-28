@@ -45,10 +45,12 @@ import UIKit
         }
     }
 
-    func show(_ glance: DownloadGlance) {
+    /// - Parameter now: Rather than when the next picture is due.
+    func show(_ glance: DownloadGlance, now isDue: Bool) {
         guard let window else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        guard now - lastFrame >= 1 else { return }
+        // Until iOS opens the window, it only needs a picture to open with.
+        guard isDue || now - lastFrame >= (window.isOpen ? 1 : 5) else { return }
         lastFrame = now
         window.show(glance)
     }

@@ -97,14 +97,20 @@ def cookie_jar(url, access):
     return [cookie for cookie in jar if not cookie.is_expired()]
 
 
+# How urllib3, curl and iOS say that there is no way to reach a website, most often because the iPhone is offline.
+_UNREACHABLE = re.compile(r'Failed to (?:resolve|connect|establish a new connection)|Could not (?:resolve|connect)|'
+                          r'nodename nor servname|Network is (?:down|unreachable)|No route to host', re.I)
+
+
 def _readable(message, host):
     """yt-dlp's message without the parts meant for its developers."""
     if re.search(r'timed out', message, re.I):
         return f'{host or "The website"} took too long to answer. Check your connection, then try again.'
+    if _UNREACHABLE.search(message):
+        return f'Wrath could not reach {host or "the website"}. Check your connection, then try again.'
     if domain_matches(host, ('tiktok.com',)) and re.search(r'Video not available, status code', message):
         return 'TikTok says this video is not available. It may be blocked in your region, under review or removed.'
-    message = re.split(r'\s*\(caused by |;\s*please report this issue on', message)[0]
-    return message.strip()
+    return re.split(r'\s*\(caused by |;\s*please report this issue on', message)[0].strip()
 
 
 def explain(error, url):
@@ -113,6 +119,8 @@ def explain(error, url):
     # yt-dlp's own text suggests command-line cookie options, which the app doesn't have.
     if is_youtube_url(url) and re.search(r'confirm you.{1,2}re not a bot', message, re.I):
         return YOUTUBE_BOT_CHECK, True
+    # Leave out which of yt-dlp's extractors failed, and the site's own name for the video.
+    message = re.sub(r'^\[[\w:+.-]+\] (?:[^\s:]+: )?', '', message)
     host = (hostname(url) or '').removeprefix('www.')
     site = {'instagram.com': 'Instagram', 'reddit.com': 'Reddit'}.get('.'.join(host.split('.')[-2:]))
     if _ACCOUNT_NEEDED.search(message) or (site and re.search(r'cookies|private', message, re.I)):

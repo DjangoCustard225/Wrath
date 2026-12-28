@@ -12,8 +12,15 @@ struct MediaArtwork: View {
     let maxPixelSize: Int
     /// Shows the whole picture with its own rounded corners, instead of filling the frame and cropping.
     var wholeCornerRadius: CGFloat?
-    @State private var image: UIImage?
+    @State private var loaded: UIImage?
+
+    /// The loaded picture, or at once the one the cache still has, so coming back to a screen shows no placeholder.
+    private var image: UIImage? {
+        loaded ?? url.flatMap { ThumbnailCache.shared.cached($0, maxPixelSize: maxPixelSize) }
+    }
+
     var body: some View {
+        let image = image
         // The image overlays a flexible rectangle so decoded dimensions never
         // change the row/card layout or overflow a grid column.
         Rectangle().fill(wholeCornerRadius != nil && image != nil ? .clear : Color(uiColor: .tertiarySystemFill))
@@ -28,11 +35,12 @@ struct MediaArtwork: View {
                 }
             }.clipped().accessibilityHidden(true)
             .task(id: ArtworkRequest(url: url, maxPixelSize: maxPixelSize)) {
-                image = nil
-                if let url {
-                    let loaded = await ThumbnailCache.shared.image(for: url, maxPixelSize: maxPixelSize)
-                    if !Task.isCancelled { image = loaded }
-                }
+                loaded = nil
+                guard let url else { return }
+                let picture = await ThumbnailCache.shared.image(for: url, maxPixelSize: maxPixelSize)
+                if !Task.isCancelled { loaded = picture }
             }
+            // Only the cache, which has a limit, holds pictures that are out of sight.
+            .onDisappear { loaded = nil }
     }
 }

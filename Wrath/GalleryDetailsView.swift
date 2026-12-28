@@ -42,13 +42,13 @@ struct GalleryDetailsView: View {
         }
         .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
         .wrathSoftScrollEdges()
-        .navigationTitle(urls.count == 1 ? "1 photo" : "\(urls.count) photos").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(MediaLabels.photos(urls.count)).navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    Button("Rename gallery", systemImage: "pencil") { sheet = .rename }
+                    Button("Rename", systemImage: "pencil") { sheet = .rename }
                     Divider()
-                    Button("Delete gallery", systemImage: "trash", role: .destructive) { confirmingDelete = true }
+                    Button("Delete", systemImage: "trash", role: .destructive) { confirmingDelete = true }
                 } label: {
                     Label("Gallery actions", systemImage: "ellipsis")
                 }.disabled(store.libraryBusyIDs.contains(item.id))
@@ -78,8 +78,9 @@ struct GalleryDetailsView: View {
             Text(item.job.title).font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled).accessibilityAddTraits(.isHeader)
             details.font(.subheadline).foregroundStyle(.secondary).tint(.secondary)
-            if let warning = DownloadWarnings.visible(item.job.warning, for: item.job.kind) {
-                Label(warning, systemImage: "info.circle").font(.footnote).foregroundStyle(.secondary)
+            if DownloadWarnings.summary(item.job.warning) != nil {
+                Label("Photos only. Videos and other attachments weren’t saved.", systemImage: "info.circle")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) { actions }

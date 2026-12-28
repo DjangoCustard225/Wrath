@@ -42,11 +42,11 @@ extension View {
         #endif
     }
 
-    @ViewBuilder func wrathMinimizeTabs() -> some View {
+    @ViewBuilder func wrathMinimizeTabs(_ minimizes: Bool) -> some View {
         #if WRATH_COMPATIBILITY
             self
         #else
-            if #available(iOS 26, *) { self.tabBarMinimizeBehavior(.onScrollDown) } else { self }
+            if #available(iOS 26, *) { self.tabBarMinimizeBehavior(minimizes ? .onScrollDown : .never) } else { self }
         #endif
     }
 

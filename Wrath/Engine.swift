@@ -37,28 +37,12 @@ struct DownloadEvent: Decodable, Sendable {
 final class MediaEngine: @unchecked Sendable {
     static let shared = MediaEngine()
 
-    // Inspections are serialized separately from long-running upstream downloads.
-    private let condition = NSCondition()
-    private var work: [() -> Void] = []
+    // Link checks are serialized separately from long-running upstream downloads.
+    private let inspectionQueue = DispatchQueue(label: "Wrath.LinkCheck", qos: .utility)
     // Local processing and metadata probing stay off the Python worker threads.
     private let processingQueue = DispatchQueue(label: "Wrath.MediaProcessing", qos: .utility)
     private let downloadQueue = DispatchQueue(label: "Wrath.YtDlpDownload", qos: .utility)
     private let metadataQueue = DispatchQueue(label: "Wrath.LocalMediaInfo", qos: .utility)
-    private lazy var thread: Thread = {
-        let t = Thread { [self] in
-            while true {
-                condition.lock()
-                while work.isEmpty { condition.wait() }
-                let next = work.removeFirst()
-                condition.unlock()
-                autoreleasepool { next() }
-            }
-        }
-        t.name = "Wrath.MediaEngine"
-        t.qualityOfService = .utility
-        t.start()
-        return t
-    }()
 
     private init() {
         wrath_set_bytecode_cache(Self.bytecodeCache().path)
@@ -85,28 +69,18 @@ final class MediaEngine: @unchecked Sendable {
     /// Starts Python and loads the extraction engine, so the first link check doesn't wait for them. Runs after
     /// the first screen is up, behind any check already waiting.
     func prewarm() async {
-        _ = try? await perform {
+        _ = try? await dispatch(on: inspectionQueue) {
             guard let raw = wrath_prewarm(Bundle.main.bundlePath) else { return }
             wrath_free(raw)
         }
     }
 
-    private func perform<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) async throws -> T {
+    /// - Parameter urgent: For work someone is waiting on. It also speeds up whatever is ahead of it in the queue.
+    private func dispatch<T: Sendable>(
+        on queue: DispatchQueue, urgent: Bool = false, operation: @escaping @Sendable () throws -> T
+    ) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
-            _ = thread
-            condition.lock()
-            work.append {
-                do { continuation.resume(returning: try operation()) } catch { continuation.resume(throwing: error) }
-            }
-            condition.signal()
-            condition.unlock()
-        }
-    }
-    private func dispatch<T: Sendable>(on queue: DispatchQueue, operation: @escaping @Sendable () throws -> T)
-        async throws -> T
-    {
-        try await withCheckedThrowingContinuation { continuation in
-            queue.async {
+            queue.async(qos: urgent ? .userInitiated : .utility, flags: .enforceQoS) {
                 autoreleasepool {
                     do { continuation.resume(returning: try operation()) } catch {
                         continuation.resume(throwing: error)
@@ -191,7 +165,7 @@ final class MediaEngine: @unchecked Sendable {
     func inspect(url: URL, item: Int? = nil, cache: URL, token: OperationToken) async throws -> CodecAvailability {
         let signIn = try await SignInStore.shared.snapshot(for: url)
         return try await withTaskCancellationHandler {
-            try await perform {
+            try await dispatch(on: inspectionQueue, urgent: true) {
                 // A cancelled inspection may have waited behind extraction or
                 // remux work. Drop it before entering the embedded interpreter.
                 guard !token.isCancelled else { throw CancellationError() }
@@ -225,10 +199,10 @@ final class MediaEngine: @unchecked Sendable {
             token.cancel()
         }
     }
+    /// Waits only for a link check that is running. A download doesn't mind: yt-dlp reads and writes each cached
+    /// file at once, and fetches what is missing again.
     func clearExtractorCache(in support: URL) async throws {
-        // Wait for downloading, then serialize cache removal with inspections.
-        try await dispatch(on: downloadQueue) {}
-        try await perform {
+        try await dispatch(on: inspectionQueue) {
             let token = OperationToken()
             guard
                 let raw = wrath_extract(
