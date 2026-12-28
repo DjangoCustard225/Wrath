@@ -10,6 +10,7 @@ except ImportError:  # Allows host-side integration tests.
 
 
 NO_INFO = 'yt-dlp did not return media information for this link.'
+CHALLENGE_UNSOLVED = 'Some YouTube qualities may be missing, because a check on its site could not be completed.'
 
 
 class DownloadCancelled(BaseException):
@@ -67,8 +68,10 @@ class QuietLogger:
 
     def warning(self, message):
         check_cancelled(self.context)
-        if re.match(r'^\[youtube\]\s+No supported JavaScript runtime could be found\.', str(message), re.I):
-            return
+        # yt-dlp explains these with technical detail and command-line options.
+        if re.search(r'JavaScript runtime|challenge solving failed|signature solving failed|JS Challenge'
+                     r'|solving .*challenge request', str(message), re.I):
+            message = CHALLENGE_UNSOLVED
         message = safe_message(message)
         if message not in self.warnings and len(self.warnings) < 4:
             self.warnings.append(message)

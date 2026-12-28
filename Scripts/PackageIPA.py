@@ -27,6 +27,8 @@ def install_python(app):
     platform_lib = runtime / f'ios-arm64/lib-arm64/python{PYTHON_VERSION}'
     dynamic = stdlib / 'lib-dynload'
     shutil.copytree(platform_lib / 'lib-dynload', dynamic, dirs_exist_ok=True)
+    for extension in (ROOT / 'Dependencies/PythonExtensions').glob('*.so'):
+        shutil.copyfile(extension, dynamic / extension.name)
     config = platform_lib / '_sysconfigdata__ios_arm64-iphoneos.py'
     shutil.copyfile(config, stdlib / config.name)
     for source in dynamic.glob('*.so'):

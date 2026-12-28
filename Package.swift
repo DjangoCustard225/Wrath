@@ -20,9 +20,15 @@ let package = Package(
     dependencies: [.package(path: "Core"), .package(path: "Dependencies/FFmpegBuild")],
     targets: [
         .binaryTarget(name: "Python", path: "Dependencies/Python.xcframework"),
+        .binaryTarget(
+            name: "CurlImpersonate", path: "Dependencies/CurlImpersonate/libcurl-impersonate.xcframework"),
         .target(
-            name: "WrathBridge", dependencies: ["Python", .product(name: "AetherFFmpegBuild", package: "FFmpegBuild")],
-            path: "Sources/WrathBridge"),
+            name: "CurlWrapper", dependencies: ["Python", "CurlImpersonate"],
+            cSettings: [.headerSearchPath("python")], linkerSettings: [.linkedLibrary("icucore")]),
+        .target(
+            name: "WrathBridge",
+            dependencies: ["CurlWrapper", "Python", .product(name: "AetherFFmpegBuild", package: "FFmpegBuild")],
+            path: "Sources/WrathBridge", linkerSettings: [.linkedFramework("JavaScriptCore")]),
         .target(
             name: "Wrath",
             dependencies: ["WrathBridge", "WrathActivityShared", .product(name: "WrathCore", package: "Core")],

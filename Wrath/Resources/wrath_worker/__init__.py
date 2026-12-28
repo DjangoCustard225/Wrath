@@ -19,6 +19,7 @@ import yt_dlp
 from yt_dlp.networking.exceptions import HTTPError
 from yt_dlp.utils import update_url_query
 
+from . import imitation, javascript  # noqa: F401  Importing javascript gives yt-dlp an engine.
 from .formats import codec_availability, make_plan, selected_formats, selector, supported_format
 from .gallery import GalleryLimitError, clear_gallery_cache, download_gallery, gallery_availability, gallery_catalog
 from .runtime import (
@@ -82,6 +83,7 @@ def request_options(data, logger):
     agent = social_user_agent(data['url'], social)
     if agent:
         result['http_headers'] = {'User-Agent': agent}
+    result['impersonate'] = imitation.target(data['url'], signed_in=bool(agent))
     return result, social_cookie_jar(data['url'], social)
 
 
@@ -128,6 +130,15 @@ def _inspect_gallery(data):
         return None
 
 
+def _inspect_media(data):
+    logger = QuietLogger()
+    params, cookies = request_options(data, logger)
+    with _open(params, cookies, InspectionYoutubeDL) as ydl:
+        info = require_info(ydl.extract_info(data['url'], download=False), logger)
+        check_cancelled()
+        return codec_availability(info, ydl)
+
+
 def prewarm(_request):
     """Loads what a first link check needs, so it finds the engine already warm. Importing this module has
     already loaded yt-dlp; gallery-dl is the other large package."""
@@ -149,12 +160,7 @@ def extract(request):
         availability = _inspect_gallery(data)
         if availability:
             return json.dumps({'availability': availability})
-        logger = QuietLogger()
-        params, cookies = request_options(data, logger)
-        with _open(params, cookies, InspectionYoutubeDL) as ydl:
-            info = require_info(ydl.extract_info(data['url'], download=False), logger)
-            check_cancelled()
-            return json.dumps({'availability': codec_availability(info, ydl)})
+        return json.dumps({'availability': imitation.attempt(data['url'], lambda: _inspect_media(data))})
     except (DownloadCancelled, Exception) as error:
         return _error_reply(error, data)
 
@@ -301,10 +307,11 @@ def _download_tracks(connect, ydl, info, directory, progress):
                     raise ValueError('The downloaded pieces did not add up to the whole file. Retry the download.')
                 tracks.append(track)
                 break
-            except LinkRefused:
+            except LinkRefused as error:
                 refused = True
                 if attempt == LINK_REFRESHES:
                     raise
+                imitation.turn_on(info.get('original_url') or info.get('webpage_url'), error)
                 wait(n=attempt)
                 ydl, info = connect()
                 formats = selected_formats(info)
@@ -333,7 +340,7 @@ def download(request):
                 check_cancelled(context)
                 return ydl, require_info(ydl.extract_info(data['url'], download=False), logger)
 
-            ydl, info = connect()
+            ydl, info = imitation.attempt(data['url'], connect)
             plan = prepare_plan(info, data, ydl)
             formats = selected_formats(info)
             if any(not supported_format(fmt) for fmt in formats):

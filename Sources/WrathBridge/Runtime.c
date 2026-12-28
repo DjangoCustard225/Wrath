@@ -1,4 +1,6 @@
 #include "WrathBridge.h"
+#include "JavaScript.h"
+#include "CurlWrapper.h"
 #ifdef __APPLE__
 #include <Python/Python.h>
 #else
@@ -60,11 +62,26 @@ static PyObject *report(PyObject *self, PyObject *args) {
     }
     Py_RETURN_NONE;
 }
+static PyObject *evaluate_javascript(PyObject *self, PyObject *args) {
+    const char *source;
+    if(!PyArg_ParseTuple(args,"s",&source)) return NULL;
+    char *result, *error;
+    // This can take seconds, while other downloads and link checks go on.
+    Py_BEGIN_ALLOW_THREADS
+    result=wrath_javascript(source,&error);
+    Py_END_ALLOW_THREADS
+    PyObject *text=NULL;
+    if(result) text=PyUnicode_FromString(result);
+    else PyErr_SetString(PyExc_RuntimeError,error ? error : "Out of memory.");
+    free(result); free(error);
+    return text;
+}
 static PyMethodDef methods[] = {
     {"context",operation_context,METH_NOARGS,"Capture this operation for downloader hooks"},
     {"cancelled",cancelled,METH_VARARGS,"Check operation cancellation"},
     {"checkpoint",checkpoint,METH_VARARGS,"Wait while paused without holding the GIL"},
     {"report",report,METH_VARARGS,"Send structured progress to the native UI"},
+    {"evaluate_javascript",evaluate_javascript,METH_VARARGS,"Run a script and return the text of its last statement"},
     {NULL,NULL,0,NULL}
 };
 static struct PyModuleDef module = {PyModuleDef_HEAD_INIT, "wrath_native", NULL, -1, methods};
@@ -127,7 +144,8 @@ static char *initialize(const char *root) {
     if(ensure_standard_descriptors()<0)
         return error_json("Could not initialize the Python runtime's standard streams.");
     if(!module_registered) {
-        if(PyImport_AppendInittab("wrath_native",PyInit_wrath_native)<0)
+        if(PyImport_AppendInittab("wrath_native",PyInit_wrath_native)<0
+            || PyImport_AppendInittab("curl_cffi._wrapper",PyInit__wrapper)<0)
             return error_json("Could not register the native extraction bridge.");
         module_registered=1;
     }

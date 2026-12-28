@@ -38,5 +38,15 @@
     "version": "3.5.3",
     "url": "https://files.pythonhosted.org/packages/d2/0d/07ab8eb9b7015274353eac2add4067bde1ab1b51912bbae505392905eedd/charset_normalizer-3.5.3-py3-none-any.whl",
     "sha256": "96e268b0cbda016ac519513294fcd17032264085b600abaac58b93049477e132"
+  },
+  "curl-cffi": {
+    "version": "0.17.1",
+    "url": "https://files.pythonhosted.org/packages/b7/09/f1ca35bf6b023a07c87392c766dbb031b0f97634574cac14048f407dfec8/curl_cffi-0.17.1-cp310-abi3-macosx_11_0_arm64.whl",
+    "sha256": "0750e2108a9feb614ebeaadba304b864b7cc89a24dcccd1bafd61e6205c02805"
+  },
+  "cffi": {
+    "version": "2.1.1",
+    "url": "https://files.pythonhosted.org/packages/9d/f4/035513d4117049066b4779dc3b7c0c0fdad175fa13731c9f4003f1cd1478/cffi-2.1.1-cp313-cp313-ios_13_0_arm64_iphoneos.whl",
+    "sha256": "b5bdfd1c873d4e093aabc0ca84c4ca6dbc4f752afb5c86f146d9742580c9da2e"
   }
 }

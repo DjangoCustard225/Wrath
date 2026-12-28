@@ -3,6 +3,8 @@
 .bsp/
 xtool/
 Dependencies/Python.xcframework/
+Dependencies/PythonExtensions/
+Dependencies/CurlImpersonate/
 Dependencies/FFmpegBuild/Sources/
 Dependencies/FFmpegBuild/.build/
 Dependencies/FFmpegBuild/.prepared-sha256

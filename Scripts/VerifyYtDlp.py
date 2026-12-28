@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 def pinned_wheel():
     """The pinned version and its checked upstream wheel."""
     manifest = json.loads((ROOT / 'Dependencies/python-packages.json').read_text())['yt-dlp']
-    cache = Path(os.environ.get('WRATH_DEPENDENCY_CACHE', '/tmp/wrath-dependencies'))
+    cache = Path(os.environ.get('WRATH_DEPENDENCY_CACHE', ROOT / '.cache/dependencies'))
     wheel = cache / f'yt-dlp-{manifest["version"]}.whl'
     assert hashlib.sha256(wheel.read_bytes()).hexdigest() == manifest['sha256'], 'Wrong upstream wheel'
     return manifest['version'], wheel

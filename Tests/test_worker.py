@@ -4,7 +4,10 @@ Run after `python3 Scripts/Prepare.py`:  python3 -m unittest discover -s Tests
 """
 import http.server
 import json
+import os
 import random
+import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -22,7 +25,17 @@ native.checkpoint = lambda context=None: False
 sys.modules.setdefault('wrath_native', native)
 
 import wrath_worker  # noqa: E402
-from wrath_worker import formats, gallery, runtime, social, sponsorblock, subtitles, urls  # noqa: E402
+from wrath_worker import (  # noqa: E402
+    formats,
+    gallery,
+    imitation,
+    javascript,
+    runtime,
+    social,
+    sponsorblock,
+    subtitles,
+    urls,
+)
 
 
 class PrewarmTests(unittest.TestCase):
@@ -409,6 +422,105 @@ class TransferTests(unittest.TestCase):
         names = [file['filename'] for file in plan['galleryFiles']]
         self.assertEqual(names, ['001.jpg', '002.jpg', '003.jpg'])
         self.assertEqual(sorted(file.name for file in (self.folder / 'job/gallery').iterdir()), names)
+
+
+class ImitationTests(unittest.TestCase):
+    PAGE = 'https://example.com/video'
+
+    def setUp(self):
+        # Only the app has the native library.
+        patch = mock.patch.object(imitation, 'curl_cffi', object())
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.addCleanup(imitation._hosts.clear)
+
+    def attempts(self, url, *results):
+        """Each attempt's browser, for attempts that end with `results` in turn."""
+        browsers, results = [], iter(results)
+
+        def action():
+            browsers.append(imitation.target(url, signed_in=False))
+            result = next(results)
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+        return imitation.attempt(url, action), browsers
+
+    def test_connects_as_a_browser_only_after_a_site_refuses_and_remembers_it(self):
+        refused = ValueError('Unable to download webpage: HTTP Error 403: Forbidden')
+        self.assertEqual(self.attempts(self.PAGE, 'info'), ('info', [None]))
+        self.assertEqual(self.attempts(self.PAGE, refused, 'info'), ('info', [None, imitation.BROWSER]))
+        self.assertEqual(self.attempts(self.PAGE, 'info'), ('info', [imitation.BROWSER]))
+        self.assertIsNone(imitation.target('https://other.example/video', signed_in=False))
+        self.assertEqual(imitation.target(self.PAGE, signed_in=True), imitation.SIGNED_IN_BROWSER)
+
+    def test_a_refused_browser_is_forgotten_and_its_error_shown(self):
+        with self.assertRaisesRegex(ValueError, 'second'):
+            self.attempts(self.PAGE, ValueError('HTTP Error 403'), ValueError('second'))
+        self.assertIsNone(imitation.target(self.PAGE, signed_in=False))
+
+    def test_other_errors_and_youtube_are_left_to_yt_dlp(self):
+        for url, error in ((self.PAGE, 'HTTP Error 404: Not Found'), ('https://youtu.be/x', 'HTTP Error 403')):
+            with self.assertRaisesRegex(ValueError, 'HTTP Error'):
+                self.attempts(url, ValueError(error))
+
+
+@unittest.skipUnless(shutil.which('node'), 'needs node to stand in for JavaScriptCore')
+class JavaScriptTests(unittest.TestCase):
+    @staticmethod
+    def run_node(script):
+        runner = 'process.stdout.write(String(require("vm").runInNewContext(require("fs").readFileSync(0, "utf8"))))'
+        reply = subprocess.run(['node', '-e', runner], input=script, capture_output=True, text=True, check=False)
+        if reply.returncode:
+            raise RuntimeError(reply.stderr)
+        return reply.stdout
+
+    def setUp(self):
+        patch = mock.patch.object(native, 'evaluate_javascript', self.run_node, create=True)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.addCleanup(javascript._stuck.clear)
+
+    def provider(self):
+        return javascript.JavaScriptCoreJCP(mock.MagicMock(), mock.MagicMock(), {})
+
+    def test_yt_dlp_uses_it_and_reads_what_the_script_prints(self):
+        self.assertTrue(self.provider().is_available())
+        self.assertEqual(self.provider()._run_js_runtime('console.log("a"); console.log(1 + 1)'), 'a2')
+
+    def test_a_broken_script_is_reported_to_yt_dlp(self):
+        with self.assertRaisesRegex(javascript.JsChallengeProviderError, 'nothing'):
+            self.provider()._run_js_runtime('nothing.at.all')
+
+    def test_cancelling_does_not_wait_for_the_script(self):
+        ending = threading.Event()
+        self.addCleanup(ending.set)
+        with mock.patch.object(native, 'evaluate_javascript', lambda _: ending.wait(10)), \
+                mock.patch.object(native, 'cancelled', lambda context=None: True), \
+                self.assertRaises(runtime.DownloadCancelled):
+            javascript.evaluate('')
+
+    def test_a_script_that_never_ends_turns_the_engine_off(self):
+        ending = threading.Event()
+        self.addCleanup(ending.set)
+        with mock.patch.object(native, 'evaluate_javascript', lambda _: ending.wait(10)), \
+                mock.patch.object(javascript, 'TIME_LIMIT', 0.2), self.assertRaises(TimeoutError):
+            javascript.evaluate('')
+        self.assertFalse(self.provider().is_available())
+
+    def test_keeps_only_the_latest_prepared_players(self):
+        with tempfile.TemporaryDirectory() as folder:
+            cache = Path(folder)
+            names = ['old/player1.json', 'new/player1.json', 'new/player2.json', 'new/player3.json', 'new/lib.json']
+            for time, name in enumerate(names):
+                file = cache / f'challenge-solver-{name}'
+                file.parent.mkdir(exist_ok=True)
+                file.write_text('{}')
+                os.utime(file, (time, time))
+            javascript.remove_old_players(cache, 'challenge-solver-new')
+            kept = {file.name for file in cache.rglob('*.json')}
+            self.assertEqual(kept, {'player2.json', 'player3.json', 'lib.json'})
 
 
 class RetryWaitTests(unittest.TestCase):
