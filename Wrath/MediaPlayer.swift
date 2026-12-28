@@ -27,6 +27,9 @@ import WrathCore
         controller.player = player
         controller.delegate = self
         controller.allowsPictureInPicturePlayback = item.job.kind == .video && !staysInApp
+        if item.job.kind == .audio, let artwork, let overlay = controller.contentOverlayView {
+            Self.show(artwork, in: overlay)
+        }
         self.controller = controller
         self.onClose = onClose
         try? AVAudioSession.sharedInstance().setCategory(
@@ -67,6 +70,33 @@ import WrathCore
             items.append(entry(.commonIdentifierArtwork, data as NSData))
         }
         return items
+    }
+
+    /// Shows an audio file's cover in place of the player's QuickTime logo.
+    private static func show(_ artwork: UIImage, in overlay: UIView) {
+        overlay.backgroundColor = .black
+        let view = UIImageView(image: artwork)
+        view.clipsToBounds = true
+        view.layer.cornerRadius = 20
+        view.layer.cornerCurve = .continuous
+        view.translatesAutoresizingMaskIntoConstraints = false
+        // The picture's own size mustn't stretch it past the margins.
+        for axis in [NSLayoutConstraint.Axis.horizontal, .vertical] {
+            view.setContentCompressionResistancePriority(.defaultLow, for: axis)
+            view.setContentHuggingPriority(.defaultLow, for: axis)
+        }
+        overlay.addSubview(view)
+        let ratio = artwork.size.width / max(1, artwork.size.height)
+        let width = view.widthAnchor.constraint(equalTo: overlay.widthAnchor, multiplier: 0.84)
+        width.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            view.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
+            view.centerYAnchor.constraint(equalTo: overlay.centerYAnchor),
+            view.widthAnchor.constraint(equalTo: view.heightAnchor, multiplier: ratio),
+            view.widthAnchor.constraint(lessThanOrEqualTo: overlay.widthAnchor, multiplier: 0.84),
+            view.heightAnchor.constraint(lessThanOrEqualTo: overlay.heightAnchor, multiplier: 0.5),
+            width,
+        ])
     }
 
     private static func topController() -> UIViewController? {
