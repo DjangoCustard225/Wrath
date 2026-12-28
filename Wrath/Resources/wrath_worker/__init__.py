@@ -34,7 +34,7 @@ from .runtime import (
     retry_wait,
     safe_message,
 )
-from .social import social_cookie_jar, social_user_agent, user_error
+from .signin import browser_agent, cookie_jar, explain
 from .sponsorblock import sponsor_segments
 from .subtitles import download_subtitle
 from .urls import is_youtube_media
@@ -81,12 +81,14 @@ def request_options(data, logger):
         # Ten retries each: about 45 seconds for a lost connection, and 17 for a piece the site refuses.
         result['retry_sleep_functions'] = {'http': retry_wait(logger.context, 8),
                                            'fragment': retry_wait(logger.context, 2)}
-    social = data.get('socialAccess') or {}
-    agent = social_user_agent(data['url'], social)
+    access = data.get('signIn') or {}
+    # Imported cookies don't say which browser they came from.
+    own_browser = browser_agent(data['url'], access, imitating=True) is not None
+    result['impersonate'] = imitation.target(data['url'], signed_in=own_browser)
+    agent = browser_agent(data['url'], access, imitating=result['impersonate'] is not None)
     if agent:
         result['http_headers'] = {'User-Agent': agent}
-    result['impersonate'] = imitation.target(data['url'], signed_in=bool(agent))
-    return result, social_cookie_jar(data['url'], social)
+    return result, cookie_jar(data['url'], access)
 
 
 def prepare_plan(info, data, ydl):
@@ -114,7 +116,8 @@ def _error_reply(error, data):
     if isinstance(error, DownloadCancelled):
         return json.dumps({'error': 'Cancelled'})
     if isinstance(data, dict):
-        return json.dumps({'error': user_error(error, data.get('url'))})
+        message, account = explain(error, data.get('url'))
+        return json.dumps({'error': message, 'signIn': account})
     return json.dumps({'error': safe_message(error)})
 
 

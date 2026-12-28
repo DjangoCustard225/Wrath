@@ -6,8 +6,8 @@ import WrathCore
 @Observable @MainActor final class DownloadStore {
     private(set) var items: [JobItem] = []
     var message: String?
-    /// The failed social link, offered for account reconnect only on access errors.
-    var failedSocialLink: URL?
+    /// The failed link, when signing in to its website may help.
+    var failedSignInLink: URL?
     var kind: MediaKind { didSet { UserDefaults.standard.set(kind.rawValue, forKey: PreferenceKey.mediaKind) } }
     var quality: Quality { didSet { UserDefaults.standard.set(quality.rawValue, forKey: PreferenceKey.quality) } }
     var options: DownloadOptions {
@@ -140,7 +140,7 @@ import WrathCore
             message = "Wrath is clearing its cache. Try adding the link again shortly."
             return false
         }
-        failedSocialLink = nil
+        failedSignInLink = nil
         var job = DownloadJob(
             url: url, kind: kind ?? self.kind, quality: quality ?? self.quality,
             options: (options ?? self.options).forSource(url))
@@ -157,7 +157,7 @@ import WrathCore
             message = "Wrath is clearing its cache. Try adding the playlist again shortly."
             return false
         }
-        failedSocialLink = nil
+        failedSignInLink = nil
         enqueue(DownloadJob.jobs(for: videos, of: title, at: link, choices: choices).map { JobItem($0) })
         return true
     }
@@ -170,7 +170,7 @@ import WrathCore
             message = "Wrath is clearing its cache. Try again shortly."
             return
         }
-        failedSocialLink = nil
+        failedSignInLink = nil
         item.prepareForRetry()
         items.removeAll { $0 === item }
         enqueue([item])
@@ -657,14 +657,10 @@ import WrathCore
         Haptics.failure()
         // The rest of a playlist goes on. This one waits under Failed, without an alert for each.
         guard item.job.playlist == nil else { return }
-        failedSocialLink = nil
-        let reason = error.localizedDescription
-        message = reason
-        if SocialPlatform.forURL(item.job.sourceURL) != nil
-            && (reason.localizedCaseInsensitiveContains("may require an authenticated session")
-                || reason.localizedCaseInsensitiveContains("denied access"))
-        {
-            failedSocialLink = item.job.sourceURL
+        failedSignInLink = nil
+        message = error.localizedDescription
+        if (error as? EngineFailure)?.needsSignIn == true, Website(for: item.job.sourceURL) != nil {
+            failedSignInLink = item.job.sourceURL
         }
     }
 

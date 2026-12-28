@@ -7,6 +7,8 @@ import Observation
     public private(set) var sourceURL: URL?
     public private(set) var loading = false
     public private(set) var error: String?
+    /// The check failed because the website asked for an account.
+    public private(set) var needsSignIn = false
     public var revision = 0
 
     private struct Request: Equatable {
@@ -48,6 +50,7 @@ import Observation
         lastRequest = key
         availability = nil
         error = nil
+        needsSignIn = false
         sourceURL = url
         loading = url != nil
         guard let url else {
@@ -85,6 +88,7 @@ import Observation
                     lastRequest = nil
                 } else {
                     self.error = error.localizedDescription
+                    needsSignIn = (error as? EngineFailure)?.needsSignIn ?? false
                 }
             }
         } onCancel: {

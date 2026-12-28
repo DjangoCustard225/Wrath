@@ -1,4 +1,5 @@
 import AVFoundation
+import WrathCore
 
 /// Plays silence on a loop. iOS doesn't suspend an app while it plays audio, and this mixes with whatever else
 /// is playing instead of stopping it.

@@ -16,6 +16,7 @@ struct AddLinkPage<Content: View>: View {
         }
         .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
         .wrathSoftScrollEdges()
+        .scrollIndicators(.hidden)
         .scrollDismissesKeyboard(.interactively)
     }
 }
@@ -39,15 +40,15 @@ struct BottomBarActionButton: View {
     }
 }
 
-/// The link field with its host, validation status and, for Reddit and Instagram, account access.
+/// The link field with its host, validation status and, where an account may be needed, the website's sign-in.
 struct LinkSourceCard: View {
     @Binding var link: String
     let url: URL?
     let checked: Bool
-    let socialSite: SocialPlatform?
+    let signInSite: Website?
     let focus: FocusState<Bool>.Binding
     let submit: () -> Void
-    let connect: (SocialPlatform) -> Void
+    let signIn: (Website) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -71,9 +72,9 @@ struct LinkSourceCard: View {
                 .autocorrectionDisabled().focused(focus).submitLabel(.next).onSubmit(submit)
                 .accessibilityLabel("Media link")
             status.font(.caption)
-            if let socialSite {
+            if let signInSite {
                 Divider()
-                SocialAccessRow(site: socialSite) { connect(socialSite) }
+                SignInRow(site: signInSite) { signIn(signInSite) }
             }
         }
         .modifier(MediaCardStyle(padding: 20))
@@ -92,22 +93,22 @@ struct LinkSourceCard: View {
     }
 }
 
-private struct SocialAccessRow: View {
-    let site: SocialPlatform
-    let connect: () -> Void
-    @State private var access = SocialAccessStore.shared
+struct SignInRow: View {
+    let site: Website
+    let signIn: () -> Void
+    @State private var signIns = SignInStore.shared
 
-    private var connected: Bool { access.hasCookies(for: site) }
+    private var connected: Bool { signIns.hasCookies(for: site) }
 
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text(site.name + " access").font(.subheadline.weight(.medium))
+                Text(site.name + " account").font(.subheadline.weight(.medium))
                 Text(connected ? "Cookies saved" : "Sign in if this link requires an account")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            Button(connected ? "Reconnect" : "Connect", action: connect).buttonStyle(.bordered)
+            Button(connected ? "Sign in again" : "Sign in", action: signIn).buttonStyle(.bordered)
         }
     }
 }

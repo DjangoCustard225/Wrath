@@ -3,53 +3,80 @@ import Testing
 
 @testable import WrathCore
 
-@Suite struct SocialCookiesTests {
+@Suite struct WebsiteCookiesTests {
     private let now = Date(timeIntervalSince1970: 1_000)
 
     private func cookie(
         domain: String = ".reddit.com", name: String = "session", value: String = "abc", expires: Date? = nil,
         httpOnly: Bool = false
-    ) -> SocialBrowserCookie {
-        SocialBrowserCookie(
+    ) -> BrowserCookie {
+        BrowserCookie(
             domain: domain, path: "/", name: name, value: value, expires: expires, secure: true, httpOnly: httpOnly)
     }
 
     @Test func exportsOnlyFirstPartyCookies() throws {
-        let cookies = try SocialCookies(
+        let cookies = try WebsiteCookies(
             browserCookies: [
                 cookie(httpOnly: true),
                 cookie(domain: ".google.com", name: "SID"),
                 cookie(name: "old", expires: Date(timeIntervalSince1970: 10)),
-            ], platform: .reddit, now: now)
+            ], site: .reddit, now: now)
         #expect(cookies.count == 1)
         #expect(
             cookies.contents == "# Netscape HTTP Cookie File\n#HttpOnly_.reddit.com\tTRUE\t/\tTRUE\t0\tsession\tabc\n")
     }
 
     @Test func skipsValuesThatCannotBeExportedSafely() throws {
-        let cookies = try SocialCookies(
-            browserCookies: [cookie(), cookie(name: "bad", value: "a;b")], platform: .reddit, now: now)
+        let cookies = try WebsiteCookies(
+            browserCookies: [cookie(), cookie(name: "bad", value: "a;b")], site: .reddit, now: now)
         #expect(cookies.count == 1)
     }
 
     @Test func requiresAtLeastOneCookie() {
-        #expect(throws: SocialCookiesError.noCookies) {
-            try SocialCookies(browserCookies: [cookie(domain: ".google.com")], platform: .reddit, now: now)
+        #expect(throws: WebsiteCookiesError.noCookies) {
+            try WebsiteCookies(browserCookies: [cookie(domain: ".google.com")], site: .reddit, now: now)
         }
     }
 
     @Test func dropsCookiesThatHaveExpired() throws {
-        let cookies = try SocialCookies(
+        let cookies = try WebsiteCookies(
             browserCookies: [
                 cookie(name: "past", expires: now), cookie(name: "later", expires: now.addingTimeInterval(60.5)),
-            ], platform: .reddit, now: now)
+            ], site: .reddit, now: now)
         #expect(cookies.count == 1 && cookies.contents.hasSuffix("\t1060\tlater\tabc\n"))
+    }
+
+    @Test func importsOnlyThisWebsiteFromACookiesFile() throws {
+        let file = """
+            # Netscape HTTP Cookie File\r
+            #HttpOnly_.vimeo.com\tTRUE\t/\tTRUE\t2000.5\tsession\tabc\r
+            player.vimeo.com\tFALSE\t/\tFALSE\t0\tplain\t\r
+            vimeo.com\tTRUE\t/\tTRUE\t0\tnodot\tx\r
+            .bank.test\tTRUE\t/\tTRUE\t0\tsecret\tdo-not-keep\r
+            """
+        let site = try #require(Website(id: "vimeo.com"))
+        let cookies = try WebsiteCookies(browserCookies: BrowserCookie.reading(file), site: site, now: now)
+        #expect(
+            cookies.contents == """
+                # Netscape HTTP Cookie File
+                #HttpOnly_.vimeo.com\tTRUE\t/\tTRUE\t2000\tsession\tabc
+                player.vimeo.com\tFALSE\t/\tFALSE\t0\tplain\t
+                .vimeo.com\tTRUE\t/\tTRUE\t0\tnodot\tx
+
+                """)
+        #expect(throws: WebsiteCookiesError.notACookieFile) { try BrowserCookie.reading("[{\"name\": \"json\"}]") }
+    }
+
+    @Test func opensSignInsSavedByEarlierBuilds() throws {
+        let saved = Data(##"{"contents": "# Netscape HTTP Cookie File\n", "count": 2}"##.utf8)
+        let cookies = try JSONDecoder().decode(WebsiteCookies.self, from: saved)
+        #expect(cookies.count == 2 && cookies.userAgent == nil)
     }
 
     @Test func refusesASessionTooLargeToSend() {
         let large = cookie(value: String(repeating: "a", count: 512 * 1024))
-        #expect(throws: SocialCookiesError.tooLarge) {
-            try SocialCookies(browserCookies: [large], platform: .reddit, now: now)
+        #expect(throws: WebsiteCookiesError.tooLarge) {
+            try WebsiteCookies(browserCookies: [large], site: .reddit, now: now)
         }
     }
 }

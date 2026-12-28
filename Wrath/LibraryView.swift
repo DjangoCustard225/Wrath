@@ -74,7 +74,7 @@ struct LibraryView: View {
         }.sheet(item: $sheet) { presented in
             switch presented {
             case .preview(let url): FilePreview(url: url)
-            case .rename(let item): RenameFileSheet(item: item, store: store)
+            case .rename(let item): RenameFileSheet(item: item, store: store).scrollIndicators(.hidden)
             case .share(let urls): ActivityShareSheet(urls: urls).presentationDetents([.medium, .large])
             }
         }

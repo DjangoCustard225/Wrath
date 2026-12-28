@@ -1,44 +1,34 @@
-import Foundation
+import CryptoKit
 import SwiftUI
 import WebKit
 import WrathCore
 
-/// One persistent WebKit profile per social service. Cookies in these profiles
+/// One persistent WebKit profile per website. Cookies in these profiles
 /// are never read from Safari or from other installed applications.
-@MainActor enum SocialLoginBrowserProfile {
+@MainActor enum SignInProfile {
     /// Persisted profile identifiers. Changing one discards that site's saved browser session.
-    private static func identifier(for site: SocialPlatform) -> UUID {
-        let suffix: UInt8
+    private static func identifier(for site: Website) -> UUID {
         switch site {
-        case .instagram: suffix = 1
-        case .reddit: suffix = 5
+        case .instagram: return fixed(1)
+        case .reddit: return fixed(5)
+        default:
+            let digest = SHA256.hash(data: Data("app.wrath.website.\(site.id)".utf8))
+            return digest.withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)) }
         }
-        // AB550001-1000-4000-8000-0000000000NN
-        return UUID(uuid: (0xAB, 0x55, 0x00, 0x01, 0x10, 0x00, 0x40, 0x00, 0x80, 0x00, 0, 0, 0, 0, 0, suffix))
     }
 
-    static func store(for site: SocialPlatform) -> WKWebsiteDataStore {
+    // AB550001-1000-4000-8000-0000000000NN
+    private static func fixed(_ suffix: UInt8) -> UUID {
+        UUID(uuid: (0xAB, 0x55, 0x00, 0x01, 0x10, 0x00, 0x40, 0x00, 0x80, 0x00, 0, 0, 0, 0, 0, suffix))
+    }
+
+    static func store(for site: Website) -> WKWebsiteDataStore {
         WKWebsiteDataStore(forIdentifier: identifier(for: site))
     }
 
-    static func clear(_ site: SocialPlatform) async {
+    static func clear(_ site: Website) async {
         let store = store(for: site)
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {
-                continuation.resume()
-            }
-        }
-    }
-}
-
-extension SocialPlatform {
-    fileprivate var loginURL: URL {
-        let address: String
-        switch self {
-        case .instagram: address = "https://www.instagram.com/accounts/login/"
-        case .reddit: address = "https://www.reddit.com/login/"
-        }
-        return URL(string: address)!
+        await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
     }
 }
 
@@ -50,8 +40,8 @@ extension SocialPlatform {
 
 /// Visible, user-controlled sign-in browser. Only native WebKit cookie APIs are
 /// used: no password/DOM scraping, traffic interception, or third-party logins.
-@MainActor struct SocialLoginView: View {
-    let site: SocialPlatform
+@MainActor struct SignInView: View {
+    let site: Website
     @State private var browser = LoginBrowser()
     @State private var currentHost: String?
     @State private var loading = true
@@ -61,9 +51,9 @@ extension SocialPlatform {
     @State private var success = false
     @Environment(\.dismiss) private var dismiss
 
-    init(site: SocialPlatform) {
+    init(site: Website) {
         self.site = site
-        _currentHost = State(initialValue: site.loginURL.host)
+        _currentHost = State(initialValue: site.loginURL.host())
     }
 
     var body: some View {
@@ -79,6 +69,12 @@ extension SocialPlatform {
                     }
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    if site == .youTube {
+                        Text(
+                            "YouTube may restrict accounts used for downloading, so consider a spare one. If Google refuses to sign in here, import a cookies file in Settings › Cookies."
+                        )
+                        .font(.caption).foregroundStyle(.secondary)
+                    }
                     if let currentHost, !site.owns(currentHost) {
                         Text("You are on an external sign-in domain. Check the address before entering credentials.")
                             .font(.caption).foregroundStyle(.orange)
@@ -98,7 +94,7 @@ extension SocialPlatform {
                     .frame(maxWidth: .infinity).padding(16)
                 }
                 if loading { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 3) }
-                SocialLoginWebView(
+                SignInWebView(
                     site: site, browser: browser, loading: $loading, host: $currentHost, failure: $browserError
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -117,7 +113,7 @@ extension SocialPlatform {
                 .padding(16)
             }
             .background(Color(uiColor: .systemGroupedBackground))
-            .navigationTitle("Connect \(site.name)")
+            .navigationTitle("Sign in to \(site.name)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -143,7 +139,7 @@ extension SocialPlatform {
         } message: {
             Text(
                 success
-                    ? "Wrath saved these \(site.name) cookies. Retry your link to check access; saving cookies does not confirm that sign-in succeeded."
+                    ? "Wrath saved these \(site.name) cookies. Saving cookies does not confirm that sign-in succeeded; checking your link again does."
                     : (error ?? ""))
         }
     }
@@ -153,16 +149,12 @@ extension SocialPlatform {
         saving = true
         defer { saving = false }
         // CookieStore includes HttpOnly cookies, unlike JavaScript document.cookie.
-        let cookies: [HTTPCookie] = await withCheckedContinuation { continuation in
-            webView.configuration.websiteDataStore.httpCookieStore.getAllCookies {
-                continuation.resume(returning: $0)
-            }
-        }
+        let cookies = await webView.configuration.websiteDataStore.httpCookieStore.allCookies()
         let userAgent = (try? await webView.evaluateJavaScript("navigator.userAgent")) as? String
         do {
-            try SocialAccessStore.shared.saveBrowserCookies(cookies, for: site, userAgent: userAgent)
+            try SignInStore.shared.save(cookies, for: site, userAgent: userAgent)
             success = true
-        } catch let failure as SocialCookiesError {
+        } catch let failure as WebsiteCookiesError {
             error = failure.localizedDescription + " Finish signing in on the website, then try again."
         } catch {
             self.error = error.localizedDescription
@@ -170,8 +162,8 @@ extension SocialPlatform {
     }
 }
 
-@MainActor private struct SocialLoginWebView: UIViewRepresentable {
-    let site: SocialPlatform
+@MainActor private struct SignInWebView: UIViewRepresentable {
+    let site: Website
     let browser: LoginBrowser
     @Binding var loading: Bool
     @Binding var host: String?
@@ -180,7 +172,7 @@ extension SocialPlatform {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = SocialLoginBrowserProfile.store(for: site)
+        configuration.websiteDataStore = SignInProfile.store(for: site)
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.allowsBackForwardNavigationGestures = true
         webView.scrollView.showsVerticalScrollIndicator = false
@@ -196,8 +188,8 @@ extension SocialPlatform {
     }
 
     @MainActor final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
-        var parent: SocialLoginWebView
-        init(_ parent: SocialLoginWebView) { self.parent = parent }
+        var parent: SignInWebView
+        init(_ parent: SignInWebView) { self.parent = parent }
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
             parent.loading = true
             parent.failure = nil

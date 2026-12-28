@@ -1,6 +1,7 @@
-"""Reddit and Instagram sessions saved by the app, and account-aware error messages.
+"""Saved website sign-ins, and errors that an account could solve.
 
-Social-site session cookies stay isolated from YouTube and other hosts. No browser-wide
+The app sends a link's own sign-in with it: the website's domains, its cookies and the browser that signed in. Both
+the link and every cookie must belong to those domains, so a sign-in never reaches another website. No browser-wide
 cookie file or arbitrary Cookie HTTP header is accepted here.
 """
 import io
@@ -10,19 +11,26 @@ import urllib.parse
 from .runtime import safe_message
 from .urls import domain_matches, hostname, is_youtube_url
 
-SOCIAL_DOMAINS = {'reddit': ('reddit.com', 'redd.it'), 'instagram': ('instagram.com', 'instagr.am')}
 YOUTUBE_BOT_CHECK = ('YouTube is temporarily blocking this connection. '
-                     'Try mobile data, or wait and try again later.')
+                     'Try mobile data, wait and try again later, or sign in to YouTube.')
 COOKIE_HEADER = '# Netscape HTTP Cookie File'
-INVALID_COOKIES = 'Could not read saved social-media cookies. Sign in again in Settings > Cookies.'
+INVALID_COOKIES = 'Could not read this website\'s saved cookies. Sign in again in Settings > Cookies.'
+# Sites that expect the browser that signed in. Others get yt-dlp's own, because many send phones different pages.
+_SAME_BROWSER = ('instagram.com', 'instagr.am', 'reddit.com', 'redd.it')
+_ACCOUNT_NEEDED = re.compile(
+    r'--cookies|(?:log(?:ged|ging)?|sign(?:ed|ing)?)[\s-]?in\b|authentication|account (?:is )?required|registered users'
+    r'|subscribers? only|private (?:video|post|account)', re.I)
 
 
-def _platform_domains(url, access):
-    """The saved platform's domains when the URL is an https link on that platform, else None."""
-    platform = access.get('platform')
-    domains = SOCIAL_DOMAINS.get(platform) if isinstance(platform, str) else None
+def _own_domains(url, access):
+    """The sign-in's domains when the URL is an https link to one of them, else None."""
+    if not isinstance(access, dict):
+        raise ValueError(INVALID_COOKIES)
+    domains = access.get('domains')
+    if not isinstance(domains, list) or not all(isinstance(domain, str) and '.' in domain for domain in domains):
+        return None
     parsed = urllib.parse.urlparse(url)
-    if parsed.scheme != 'https' or not domains or not domain_matches((parsed.hostname or '').lower(), domains):
+    if parsed.scheme != 'https' or not domain_matches((parsed.hostname or '').lower(), domains):
         return None
     return domains
 
@@ -31,8 +39,9 @@ def _printable_ascii(text):
     return not any(ord(c) < 32 or ord(c) >= 127 for c in text)
 
 
-def social_user_agent(url, access):
-    if not isinstance(access, dict) or not _platform_domains(url, access):
+def browser_agent(url, access, imitating=False):
+    """The User-Agent of the browser that signed in, where the site expects it or Wrath connects as that browser."""
+    if not _own_domains(url, access) or not (imitating or domain_matches(hostname(url), _SAME_BROWSER)):
         return None
     agent = access.get('userAgent')
     if agent is not None and (not isinstance(agent, str) or not agent or len(agent) > 1024
@@ -66,14 +75,9 @@ def _cookie_row(original, domains):
     return ('#HttpOnly_' if original.startswith('#HttpOnly_') else '') + '\t'.join(fields)
 
 
-def social_cookie_jar(url, access):
-    if not isinstance(access, dict):
-        raise ValueError(INVALID_COOKIES)
-    if not access:
-        return []
-    domains = _platform_domains(url, access)
+def cookie_jar(url, access):
+    domains = _own_domains(url, access)
     if not domains:
-        # A caller cannot attach a stored social session to another website.
         return []
     text = access.get('cookies')
     if text is None:
@@ -93,25 +97,26 @@ def social_cookie_jar(url, access):
     return [cookie for cookie in jar if not cookie.is_expired()]
 
 
-def user_error(error, url):
-    """The message shown to the user. DownloadStore.recordFailure matches the account phrases below."""
+def explain(error, url):
+    """The message shown to the user, and whether signing in may help."""
     message = safe_message(error) or 'Unable to access this media.'
     # yt-dlp's own text suggests command-line cookie options, which the app doesn't have.
     if is_youtube_url(url) and re.search(r'confirm you.{1,2}re not a bot', message, re.I):
-        return YOUTUBE_BOT_CHECK
-    host = hostname(url)
-    site = next((name for name, domains in SOCIAL_DOMAINS.items() if host and domain_matches(host, domains)), None)
-    if not site:
-        return message
-    site = site.title()
-    if re.search(r'(?:log\s?in|sign\s?in|cookies|authentication|account required|private)', message, re.I):
-        reply = (f'{site} may require an authenticated session or access permission. '
-                 f'Connect or reconnect {site} in Settings > Cookies, then retry.')
-    elif re.search(r'(?:\b429\b|rate.?limit|too many requests)', message, re.I):
-        reply = f'{site} is rate-limiting requests. Try again later.'
-    elif re.search(r'(?:\b403\b|forbidden|access denied|challenge|captcha)', message, re.I):
-        reply = (f'{site} denied access. Check that the link opens in your browser '
-                 'and reconnect your account if needed.')
+        return YOUTUBE_BOT_CHECK, True
+    host = hostname(url) or ''
+    site = {'instagram.com': 'Instagram', 'reddit.com': 'Reddit'}.get('.'.join(host.split('.')[-2:]))
+    if _ACCOUNT_NEEDED.search(message) or (site and re.search(r'cookies|private', message, re.I)):
+        # The rest of yt-dlp's message is about its command line.
+        reason = re.split(r'\s*(?:Use --|See  ?\[link|\(caused by)', message)[0]
+        reply, account = (f'{site or host.removeprefix("www.")} asks for an account for this link. '
+                          'Sign in, then try again.', True)
+    elif site and re.search(r'(?:\b429\b|rate.?limit|too many requests)', message, re.I):
+        reason = message
+        reply, account = f'{site} is rate-limiting requests. Try again later.', False
+    elif site and re.search(r'(?:\b403\b|forbidden|access denied|challenge|captcha)', message, re.I):
+        reason = message
+        reply, account = (f'{site} denied access. Check that the link opens in your browser '
+                          'and reconnect your account if needed.', True)
     else:
-        return message
-    return f'{reply} ({message})'[:1200]
+        return message, False
+    return f'{reply} ({reason})'[:1200], account

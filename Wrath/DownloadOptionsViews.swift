@@ -405,6 +405,7 @@ private struct SponsorRows: View {
                 if options.sponsorCategories.isEmpty { OptionWarning(text: "Choose at least one category.") }
             }
         }
+        .scrollIndicators(.hidden)
         .navigationTitle("Segment categories").navigationBarTitleDisplayMode(.inline)
     }
 }

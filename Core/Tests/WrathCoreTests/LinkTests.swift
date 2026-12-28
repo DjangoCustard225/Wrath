@@ -91,16 +91,43 @@ import Testing
     }
 }
 
-@Suite struct SocialPlatformTests {
+@Suite struct WebsiteTests {
+    private func site(_ link: String) throws -> Website? { Website(for: try #require(URL(string: link))) }
+
     @Test func matchesFirstPartyHostsOnly() throws {
-        #expect(SocialPlatform.forURL(try #require(URL(string: "https://old.reddit.com/r/a"))) == .reddit)
-        #expect(SocialPlatform.forURL(try #require(URL(string: "https://instagram.com.evil.test/p/a"))) == nil)
-        #expect(SocialPlatform.forURL(try #require(URL(string: "http://www.instagram.com/p/a"))) == nil)
+        #expect(try site("https://old.reddit.com/r/a") == .reddit)
+        #expect(try site("https://instagram.com.evil.test/p/a")?.id == "evil.test")
+        #expect(try site("https://twitter.com/a/status/1")?.name == "X")
+        #expect(try site("http://www.instagram.com/p/a") == nil)
     }
 
-    @Test func cookieDomainsFollowThePlatform() {
-        #expect(SocialPlatform.reddit.owns(".reddit.com") && SocialPlatform.reddit.owns("www.reddit.com"))
-        #expect(!SocialPlatform.reddit.owns(".accounts.google.com"))
+    @Test(arguments: [
+        ("https://player.vimeo.com/video/1", "vimeo.com"), ("https://www.bbc.co.uk/iplayer", "bbc.co.uk"),
+        ("https://A.B.example.test./x", "example.test"), ("https://co.uk/", "co.uk"),
+    ])
+    func findsTheWebsiteOfAnyLink(link: String, id: String) throws {
+        guard let found = try site(link) else {
+            #expect(id == "co.uk", "Only a bare ending has no website")
+            return
+        }
+        #expect(found.id == id)
+        // A saved sign-in finds its website again after a relaunch.
+        #expect(Website(id: found.id) == found)
+    }
+
+    @Test func refusesAddressesWithoutADomain() throws {
+        for link in ["https://192.168.1.4/video", "https://localhost/video", "https://[::1]/video"] {
+            #expect(try site(link) == nil, "\(link)")
+        }
+        #expect(Website(id: "www.vimeo.com") == nil && Website(id: "") == nil)
+        #expect(
+            Website(typed: try #require(URL(string: "http://nebula.tv")))?.loginURL.absoluteString
+                == "https://nebula.tv/")
+    }
+
+    @Test func cookieDomainsFollowTheWebsite() {
+        #expect(Website.reddit.owns(".reddit.com") && Website.reddit.owns("www.reddit.com"))
+        #expect(!Website.reddit.owns(".accounts.google.com"))
     }
 
     @Test func namesWebsitesWithoutTheirWWW() throws {

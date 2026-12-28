@@ -1,6 +1,7 @@
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
+import WrathCore
 
 /// Downloads a source thumbnail and writes it as a JPEG for FFmpeg to embed.
 enum EmbeddedArtwork {

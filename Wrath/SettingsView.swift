@@ -76,7 +76,7 @@ struct SettingsView: View {
                 }
                 Section {
                     NavigationLink {
-                        SocialAccessSettingsView()
+                        WebsiteSignInsView()
                     } label: {
                         Label("Cookies", systemImage: "person.crop.circle.badge.checkmark")
                     }

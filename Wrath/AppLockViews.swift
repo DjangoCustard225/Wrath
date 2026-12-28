@@ -45,7 +45,7 @@ struct AppLockSettingsView: View {
         }
         .navigationTitle("App Lock").navigationBarTitleDisplayMode(.inline)
         .sheet(item: $action) { action in
-            AppLockManagementSheet(action: action, lock: lock)
+            AppLockManagementSheet(action: action, lock: lock).scrollIndicators(.hidden)
         }
     }
 }

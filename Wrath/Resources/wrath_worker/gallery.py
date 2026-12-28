@@ -9,7 +9,7 @@ import urllib.parse
 from pathlib import Path
 
 from .runtime import checkpoint, report
-from .social import social_cookie_jar, social_user_agent
+from .signin import browser_agent, cookie_jar
 from .urls import domain_matches
 
 GALLERY_EXTENSIONS = frozenset(('jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'heic'))
@@ -100,7 +100,7 @@ class _Collector:
         self.catalog = dict(files=[], sessions=[], title='', author='', skippedVideos=0)
         self.visited = set()
         self.media_seen = set()
-        self.cookies = social_cookie_jar(data['url'], data.get('socialAccess', {}))
+        self.cookies = cookie_jar(data['url'], data.get('signIn', {}))
 
     def _configure(self, instance):
         # gallery-dl's messages can contain signed links and aren't shown anywhere, so they are dropped.
@@ -109,7 +109,7 @@ class _Collector:
         original_config = instance.config
         overrides = {'retries': 1, 'timeout': 15, 'sleep-request': 0, 'sleep-429': 1,
                      'recursion': 0, 'comments': 0, 'selftext': False, 'cookies-update': False}
-        agent = social_user_agent(instance.url, self.data.get('socialAccess', {}))
+        agent = browser_agent(instance.url, self.data.get('signIn', {}))
         if agent:
             overrides['user-agent'] = agent
         instance.config = lambda name, default=None: overrides.get(name, original_config(name, default))
@@ -192,7 +192,7 @@ def gallery_catalog(data, context=None, consume=False):
 
     Inspection caches the catalog for a few minutes; the download consumes that entry.
     """
-    access = json.dumps(data.get('socialAccess', {}), sort_keys=True).encode()
+    access = json.dumps(data.get('signIn', {}), sort_keys=True).encode()
     key = (data['url'], hashlib.sha256(access).hexdigest())
     _expire_cache()
     if key in GALLERY_CACHE:

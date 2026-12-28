@@ -2,11 +2,6 @@ import Foundation
 import WrathBridge
 import WrathCore
 
-struct EngineFailure: LocalizedError {
-    let message: String
-    var errorDescription: String? { message }
-}
-
 /// Cancellation and pause state shared with the C bridge and the Python worker.
 final class OperationToken: @unchecked Sendable {
     let pointer: OpaquePointer
@@ -124,13 +119,13 @@ final class MediaEngine: @unchecked Sendable {
         job: DownloadJob, cache: URL, directory: URL, token: OperationToken,
         event: @escaping @MainActor @Sendable (DownloadEvent) -> Void
     ) async throws -> MediaPlan {
-        let social = try await SocialAccessStore.shared.snapshot(for: job.sourceURL)
+        let signIn = try await SignInStore.shared.snapshot(for: job.sourceURL)
         let options = try JSONSerialization.jsonObject(with: JSONEncoder().encode(job.effectiveOptions))
         var request: [String: Any] = [
             "url": job.sourceURL.absoluteString, "kind": job.kind.rawValue, "quality": job.quality.rawValue,
             "cache": cache.path, "directory": directory.path, "options": options,
             "exactQuality": job.codecAvailability?.exactQualities ?? false,
-            "socialAccess": social,
+            "signIn": signIn,
             // Zero when never set, which the worker treats as one at a time.
             "parallel": UserDefaults.standard.integer(forKey: PreferenceKey.parallelPieces),
         ]
@@ -168,12 +163,16 @@ final class MediaEngine: @unchecked Sendable {
                     struct Reply: Decodable {
                         let plan: MediaPlan?
                         let error: String?
+                        let signIn: Bool?
                     }
                     // Decoding frees the bridge's buffer, so it runs even when the result is discarded.
                     let decoded = Result { try decodeBridgeReply(raw, as: Reply.self) }
                     guard !token.isCancelled else { throw CancellationError() }
                     let reply = try decoded.get()
-                    guard let plan = reply.plan else { throw EngineFailure(message: reply.error ?? "No media found.") }
+                    guard let plan = reply.plan else {
+                        throw EngineFailure(
+                            message: reply.error ?? "No media found.", needsSignIn: reply.signIn ?? false)
+                    }
                     return plan
                 }
             } onCancel: {
@@ -190,14 +189,14 @@ final class MediaEngine: @unchecked Sendable {
     }
     /// Reads what a link offers, or the video at `item` in its list.
     func inspect(url: URL, item: Int? = nil, cache: URL, token: OperationToken) async throws -> CodecAvailability {
-        let social = try await SocialAccessStore.shared.snapshot(for: url)
+        let signIn = try await SignInStore.shared.snapshot(for: url)
         return try await withTaskCancellationHandler {
             try await perform {
                 // A cancelled inspection may have waited behind extraction or
                 // remux work. Drop it before entering the embedded interpreter.
                 guard !token.isCancelled else { throw CancellationError() }
                 var request: [String: Any] = [
-                    "url": url.absoluteString, "cache": cache.path, "operation": "inspect", "socialAccess": social,
+                    "url": url.absoluteString, "cache": cache.path, "operation": "inspect", "signIn": signIn,
                 ]
                 request["item"] = item
                 let data = try JSONSerialization.data(withJSONObject: request)
@@ -210,12 +209,15 @@ final class MediaEngine: @unchecked Sendable {
                 struct Reply: Decodable {
                     let availability: CodecAvailability?
                     let error: String?
+                    let signIn: Bool?
                 }
                 let decoded = Result { try decodeBridgeReply(raw, as: Reply.self) }
                 guard !token.isCancelled else { throw CancellationError() }
                 let reply = try decoded.get()
                 guard let availability = reply.availability else {
-                    throw EngineFailure(message: reply.error ?? "Could not check available codecs.")
+                    throw EngineFailure(
+                        message: reply.error ?? "Could not check available codecs.",
+                        needsSignIn: reply.signIn ?? false)
                 }
                 return availability
             }

@@ -93,7 +93,7 @@ struct GalleryDetailsView: View {
                 if let first = urls.first {
                     FilePreview(url: first, additionalURLs: Array(urls.dropFirst()), selectedIndex: index)
                 }
-            case .rename: RenameFileSheet(item: item, store: store)
+            case .rename: RenameFileSheet(item: item, store: store).scrollIndicators(.hidden)
             case .share: ActivityShareSheet(urls: urls)
             }
         }

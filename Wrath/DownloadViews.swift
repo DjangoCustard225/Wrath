@@ -256,6 +256,7 @@ struct DownloadProgressSheet: View {
                     .padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 24)
             }
             .wrathSoftScrollEdges()
+            .scrollIndicators(.hidden)
             .navigationTitle("Download").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if let openWindow {

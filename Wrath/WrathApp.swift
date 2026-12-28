@@ -10,7 +10,7 @@ import WrathCore
     var body: some Scene {
         WindowGroup {
             WrathRoot(store: store).tint(.orange).environment(lock)
-                // Sheets inherit this too. The lock screen has its own window, so it sets its own.
+                // Sheets and the lock screen's window don't inherit this, so they set their own.
                 .scrollIndicators(.hidden)
                 .background(AppPrivacyShield(lock: lock, enabled: lock.isEnabled, locked: !lock.isUnlocked))
         }
@@ -62,7 +62,7 @@ struct WrathRoot: View {
                         openWindow: store.hasProgressWindow ? { store.openProgressWindow() } : nil)
                 }
             case .login(let site):
-                SocialLoginView(site: site)
+                SignInView(site: site)
             }
         }
         .onChange(of: activeDownloadID, initial: true) { _, id in activeDownloadChanged(id) }
@@ -101,21 +101,21 @@ struct WrathRoot: View {
                 set: {
                     if !$0 {
                         store.message = nil
-                        store.failedSocialLink = nil
+                        store.failedSignInLink = nil
                     }
                 })
         ) {
-            if let url = store.failedSocialLink, let site = SocialPlatform.forURL(url) {
-                Button("Connect \(site.name)") {
+            if let url = store.failedSignInLink, let site = Website(for: url) {
+                Button("Sign In to \(site.name)") {
                     reconnectURL = url
-                    reconnectRevision = SocialAccessStore.shared.revision
+                    reconnectRevision = SignInStore.shared.revision
                     store.message = nil
                     presentation.present(.login(site))
                 }
             }
             Button("OK") {
                 store.message = nil
-                store.failedSocialLink = nil
+                store.failedSignInLink = nil
             }
         } message: {
             Text(store.message ?? "")
@@ -155,7 +155,7 @@ struct WrathRoot: View {
     }
 
     private func sheetDismissed() {
-        let changed = reconnectRevision != nil && SocialAccessStore.shared.revision != reconnectRevision
+        let changed = reconnectRevision != nil && SignInStore.shared.revision != reconnectRevision
         let link = reconnectURL
         reconnectURL = nil
         reconnectRevision = nil
@@ -165,7 +165,7 @@ struct WrathRoot: View {
         default: progressItem = nil
         }
         if changed, let link, presentation.sheet == nil {
-            store.failedSocialLink = nil
+            store.failedSignInLink = nil
             presentLink(SharedLink(url: link))
         }
     }

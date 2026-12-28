@@ -110,7 +110,7 @@ struct FileDetailsView: View {
         }
         .task { await loadDetails() }
         .refreshable { await loadDetails() }
-        .sheet(isPresented: $renaming) { RenameFileSheet(item: item, store: store) }
+        .sheet(isPresented: $renaming) { RenameFileSheet(item: item, store: store).scrollIndicators(.hidden) }
         .sheet(isPresented: $previewing) { if let url = item.fileURL { FilePreview(url: url) } }
         .confirmationDialog(
             "Delete this file (\(MediaLabels.bytes(item.job.bytes))) from Wrath?", isPresented: $confirmingDelete,

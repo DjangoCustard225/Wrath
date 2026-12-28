@@ -26,10 +26,10 @@ struct AddLinkSheet: View {
     /// The places of its videos that are already in the library.
     @State private var savedVideos: Set<Int> = []
     @State private var inspector = LinkInspector()
-    @State private var socialAccess = SocialAccessStore.shared
+    @State private var signIns = SignInStore.shared
     @State private var keyboardVisible = false
     @State private var path: [Page]
-    @State private var loginSite: SocialPlatform?
+    @State private var loginSite: Website?
     let added: () -> Void
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focused: Bool
@@ -51,7 +51,13 @@ struct AddLinkSheet: View {
     private var validURL: URL? { LinkInput.parse(link) }
     /// The link arrived complete rather than being typed, so it can be checked without waiting.
     private var linkIsComplete: Bool { editedLink == nil && !initialLink.isEmpty }
-    private var socialSite: SocialPlatform? { validURL.flatMap(SocialPlatform.forURL) }
+    private var website: Website? { validURL.flatMap(Website.init(for:)) }
+    /// The link's website where an account is often needed, already saved, or was just asked for.
+    private var signInSite: Website? {
+        guard let site = website else { return nil }
+        let asked = inspector.sourceURL == validURL && inspector.needsSignIn
+        return asked || Website.featured.contains(site) || signIns.hasCookies(for: site) ? site : nil
+    }
     private var isYouTube: Bool { validURL.flatMap(YouTubeLink.videoID) != nil }
     private var selectedVideos: [PlaylistVideo] {
         availability?.playlist?.videos.filter { !skipped.contains($0.item) } ?? []
@@ -115,7 +121,7 @@ struct AddLinkSheet: View {
             AddLinkPage {
                 LinkSourceCard(
                     link: Binding(get: { link }, set: { link = $0 }), url: validURL, checked: sourceReady,
-                    socialSite: socialSite, focus: $focused, submit: continueToOptions
+                    signInSite: signInSite, focus: $focused, submit: continueToOptions
                 ) { site in
                     focused = false
                     loginSite = site
@@ -156,7 +162,7 @@ struct AddLinkSheet: View {
         }
         .sensoryFeedback(.success, trigger: sourceReady) { _, ready in ready }
         .sheet(item: $loginSite) { site in
-            SocialLoginView(site: site)
+            SignInView(site: site)
         }
         .presentationDetents([.large]).presentationDragIndicator(.visible)
         .presentationBackground(Color(uiColor: .systemGroupedBackground))
@@ -169,8 +175,8 @@ struct AddLinkSheet: View {
         .onChange(of: validURL) { _, _ in path = [] }
     }
 
-    /// Saved sign-ins change what a social link can return, so they are part of the inspection key.
-    private var accessRevision: UUID? { socialSite != nil ? socialAccess.revision : nil }
+    /// Saved sign-ins change what a link can return, so they are part of the inspection key.
+    private var accessRevision: UUID? { website != nil ? signIns.revision : nil }
 
     private var downloadPage: some View {
         AddLinkPage {
@@ -200,6 +206,10 @@ struct AddLinkSheet: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(validURL?.host() ?? "Link").font(.headline)
                     SourceInspectionStatus(inspector: inspector, url: validURL)
+                    if inspector.needsSignIn, let signInSite {
+                        Divider()
+                        SignInRow(site: signInSite) { loginSite = signInSite }
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .modifier(MediaCardStyle(padding: 20))

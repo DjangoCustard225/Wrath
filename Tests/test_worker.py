@@ -32,7 +32,7 @@ from wrath_worker import (  # noqa: E402
     javascript,
     playlists,
     runtime,
-    social,
+    signin,
     sponsorblock,
     subtitles,
     urls,
@@ -127,42 +127,63 @@ class HostTests(unittest.TestCase):
         self.assertFalse(urls.domain_matches('notreddit.com', ('reddit.com',)))
 
 
-class UserErrorTests(unittest.TestCase):
-    # DownloadStore.recordFailure offers "Connect account" when it finds these phrases.
-    def test_account_errors_keep_the_phrases_the_app_recognizes(self):
-        login = social.user_error(Exception('Login required'), 'https://www.instagram.com/p/x')
-        self.assertIn('may require an authenticated session', login)
-        denied = social.user_error(Exception('HTTP Error 403: Forbidden'), 'https://www.reddit.com/r/x')
-        self.assertIn('denied access', denied)
+class ExplainTests(unittest.TestCase):
+    def test_says_when_a_website_wants_an_account(self):
+        vimeo = ('[vimeo] 1: The web client only works when logged-in. Use --cookies, --username and --password. '
+                 'See  https://github.com/yt-dlp for how to')
+        for url, error in (('https://www.instagram.com/p/x', 'Login required'), ('https://vimeo.com/1', vimeo),
+                           ('https://www.reddit.com/r/x', 'HTTP Error 403: Forbidden'),
+                           ('https://example.com/v', 'You must be signed in to watch this')):
+            message, account = signin.explain(Exception(error), url)
+            self.assertTrue(account, url)
+            self.assertNotIn('--', message)
+        self.assertEqual(signin.explain(Exception(vimeo), 'https://vimeo.com/1')[0],
+                         'vimeo.com asks for an account for this link. Sign in, then try again. '
+                         '([vimeo] 1: The web client only works when logged-in.)')
 
     def test_youtube_bot_check_says_what_to_do_in_the_app(self):
         youtube = 'https://youtube.com/watch?v=x'
         for apostrophe in "'\u2019":
             error = Exception(f'[youtube] x: Sign in to confirm you{apostrophe}re not a bot. Use --cookies')
-            self.assertEqual(social.user_error(error, youtube), social.YOUTUBE_BOT_CHECK)
-        age = 'Sign in to confirm your age'
-        self.assertEqual(social.user_error(Exception(age), youtube), age)
+            self.assertEqual(signin.explain(error, youtube), (signin.YOUTUBE_BOT_CHECK, True))
 
-    def test_other_sites_keep_the_original_message(self):
-        self.assertEqual(social.user_error(Exception('Login required'), 'https://example.com/v'), 'Login required')
+    def test_other_errors_keep_the_original_message(self):
+        for error in ('HTTP Error 403: Forbidden', 'Unsupported URL', 'Unable to download cookies page'):
+            self.assertEqual(signin.explain(Exception(error), 'https://example.com/v'), (error, False))
+        message, account = signin.explain(Exception('HTTP Error 429'), 'https://www.reddit.com/r/x')
+        self.assertIn('rate-limiting', message)
+        self.assertFalse(account)
 
 
-class CookieTests(unittest.TestCase):
+class SignInTests(unittest.TestCase):
     HEADER = '# Netscape HTTP Cookie File\n'
+    ROWS = '.reddit.com\tTRUE\t/\tTRUE\t0\tsid\tv\n.google.com\tTRUE\t/\tTRUE\t0\tg\tx\n'
 
-    def jar(self, url, rows):
-        access = {'platform': 'reddit', 'cookies': self.HEADER + rows}
-        return [cookie.name for cookie in social.social_cookie_jar(url, access)]
+    def access(self, rows='', domains=('reddit.com', 'redd.it')):
+        return dict(domains=list(domains), cookies=self.HEADER + rows, userAgent='Safari')
+
+    def jar(self, url, rows, **access):
+        return [cookie.name for cookie in signin.cookie_jar(url, self.access(rows, **access))]
 
     def test_sends_saved_cookies_only_to_their_own_site(self):
-        rows = '.reddit.com\tTRUE\t/\tTRUE\t0\tsid\tv\n.google.com\tTRUE\t/\tTRUE\t0\tg\tx\n'
-        self.assertEqual(self.jar('https://www.reddit.com/r/x', rows), ['sid'])
-        self.assertEqual(self.jar('https://example.com/x', rows), [])
-        self.assertEqual(self.jar('http://www.reddit.com/r/x', rows), [])
+        self.assertEqual(self.jar('https://www.reddit.com/r/x', self.ROWS), ['sid'])
+        for url in ('https://example.com/x', 'http://www.reddit.com/r/x', 'https://reddit.com.evil.test/x'):
+            self.assertEqual(self.jar(url, self.ROWS), [], url)
+        for domains in ((), ('com',), (None,)):
+            self.assertEqual(self.jar('https://www.reddit.com/r/x', self.ROWS, domains=domains), [])
+        self.assertEqual(signin.cookie_jar('https://www.reddit.com/r/x', {}), [])
 
     def test_rejects_malformed_rows(self):
         with self.assertRaises(ValueError):
             self.jar('https://www.reddit.com/r/x', '.reddit.com\tTRUE\t/\tTRUE\t0\tbad name\tv\n')
+
+    def test_uses_the_browser_that_signed_in_only_where_it_matters(self):
+        reddit, vimeo = 'https://www.reddit.com/r/x', 'https://vimeo.com/1'
+        self.assertEqual(signin.browser_agent(reddit, self.access()), 'Safari')
+        access = self.access(domains=['vimeo.com'])
+        self.assertIsNone(signin.browser_agent(vimeo, access))
+        self.assertEqual(signin.browser_agent(vimeo, access, imitating=True), 'Safari')
+        self.assertIsNone(signin.browser_agent('https://example.com/', access, imitating=True))
 
 
 class GalleryTests(unittest.TestCase):
@@ -278,7 +299,7 @@ class TransferTests(unittest.TestCase):
         self.addCleanup(patch.stop)
 
     def download(self, path, kind='video', parallel=1):
-        request = dict(parallel=parallel, url=self.base + path, kind=kind, quality=0, options={}, socialAccess={},
+        request = dict(parallel=parallel, url=self.base + path, kind=kind, quality=0, options={}, signIn={},
                        cache=str(self.folder / 'cache'), directory=str(self.folder / 'job'))
         with mock.patch.object(native, 'context', lambda: None, create=True), \
                 mock.patch.object(native, 'report', lambda _, event: self.events.append(event), create=True):

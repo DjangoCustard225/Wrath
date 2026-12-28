@@ -26,6 +26,20 @@ struct KeychainItem {
         return data
     }
 
+    /// The services that have an item for `account`.
+    static func services(account: String) throws -> [String] {
+        let request: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: account,
+            kSecAttrSynchronizable as String: false, kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitAll,
+        ]
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(request as CFDictionary, &result)
+        if status == errSecItemNotFound { return [] }
+        guard status == errSecSuccess, let items = result as? [[String: Any]] else { throw Failure(status: status) }
+        return items.compactMap { $0[kSecAttrService as String] as? String }
+    }
+
     func write(_ data: Data) throws {
         let attributes: [String: Any] = [
             kSecValueData as String: data, kSecAttrAccessible as String: accessibility,
