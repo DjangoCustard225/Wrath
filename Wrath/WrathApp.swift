@@ -58,8 +58,7 @@ struct WrathRoot: View {
             case .download(let id):
                 if let item = progressItem, item.id == id {
                     DownloadProgressSheet(
-                        item: item, cancel: { store.cancel(item) }, togglePause: { store.toggleDownloadPause(item) },
-                        openWindow: store.hasProgressWindow ? { store.openProgressWindow() } : nil)
+                        item: item, cancel: { store.cancel(item) }, togglePause: { store.toggleDownloadPause(item) })
                 }
             case .login(let site):
                 SignInView(site: site)

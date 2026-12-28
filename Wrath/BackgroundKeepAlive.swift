@@ -8,7 +8,6 @@ import UIKit
     private var lastFrame: TimeInterval = 0
 
     var isActive: Bool { silence != nil }
-    var hasWindow: Bool { window != nil }
 
     /// Returns false when `mode` leaves background work to iOS, or audio can't start.
     func start(_ mode: BackgroundMode, setPlaying: @escaping @MainActor @Sendable (Bool) -> Void) -> Bool {
@@ -35,8 +34,6 @@ import UIKit
 
     /// Call when leaving the foreground, in case a video preview took over the audio session.
     func resume() { silence?.resume() }
-
-    func openWindow() { window?.open() }
 
     func show(_ glance: DownloadGlance) {
         guard let window else { return }

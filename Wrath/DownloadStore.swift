@@ -22,8 +22,6 @@ import WrathCore
     private(set) var isDownloadOccupied = false
     /// A link added without the add-link screen that leads to several videos, to be shown there for choosing.
     var linkWithSeveralVideos: URL?
-    /// Whether this download can show its progress in Picture in Picture.
-    private(set) var hasProgressWindow = false
     /// The download whose work hasn't finished, including one that already failed but is still stopping.
     private(set) var runningID: UUID?
     private(set) var libraryBusyIDs: Set<UUID> = []
@@ -384,8 +382,6 @@ import WrathCore
     /// Call when Wrath leaves the foreground.
     func prepareForBackground() { keepAlive.resume() }
 
-    func openProgressWindow() { keepAlive.openWindow() }
-
     /// The running download if a Live Activity button may control it, which App Lock prevents.
     func controllableItem(id: String) -> JobItem? {
         guard !AppLockServices.controller.isEnabled, let item = activeItem, item.id.uuidString == id else { return nil }
@@ -447,7 +443,6 @@ import WrathCore
             guard let self, let item = activeItem, item.isPaused == playing else { return }
             toggleDownloadPause(item)
         }
-        hasProgressWindow = keepAlive.hasWindow
         if awake { return nil }
         let notice = try await background.begin(id: item.id) { [weak self, weak item] in
             guard let self, let item else { return }
@@ -699,7 +694,6 @@ import WrathCore
         guard runner == nil else { return }
         if continuing { liveActivity.end(glance, inForeground: UIApplication.shared.applicationState == .active) }
         keepAlive.stop()
-        hasProgressWindow = false
     }
 
     // MARK: - Library artwork

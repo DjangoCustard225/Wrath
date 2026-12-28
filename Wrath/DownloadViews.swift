@@ -243,10 +243,7 @@ struct DownloadProgressSheet: View {
     let item: JobItem
     let cancel: () -> Void
     let togglePause: () -> Void
-    /// Opens the Picture in Picture window, when that background mode is on.
-    let openWindow: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
-    @State private var detent = PresentationDetent.large
 
     var body: some View {
         NavigationStack {
@@ -259,17 +256,12 @@ struct DownloadProgressSheet: View {
             .scrollIndicators(.hidden)
             .navigationTitle("Download").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if let openWindow {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Picture in Picture", systemImage: "pip.enter", action: openWindow)
-                    }
-                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }.accessibilityIdentifier("dismiss-download-progress")
                 }
             }
         }
-        .presentationDetents([.medium, .large], selection: $detent)
+        .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .presentationBackground(Color(uiColor: .systemGroupedBackground))
         .accessibilityIdentifier("download-progress-sheet")

@@ -38,9 +38,6 @@ import os
         }
     }
 
-    /// Opens the window now, instead of when you leave Wrath.
-    func open() { controller?.startPictureInPicture() }
-
     func close() {
         if let foregroundObserver { NotificationCenter.default.removeObserver(foregroundObserver) }
         foregroundObserver = nil
