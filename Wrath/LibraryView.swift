@@ -79,23 +79,6 @@ struct LibraryView: View {
             case .share(let urls): ActivityShareSheet(urls: urls).presentationDetents([.medium, .large])
             }
         }
-        .confirmationDialog(
-            deletionTitle, isPresented: Binding(get: { !deleting.isEmpty }, set: { if !$0 { deleting = [] } }),
-            titleVisibility: .visible
-        ) {
-            Button(deleting.count == 1 ? "Delete file" : "Delete \(deleting.count) files", role: .destructive) {
-                let ids = Set(deleting.map(\.id))
-                deleting = []
-                busyDeleting = true
-                Task {
-                    let removed = await store.deleteFiles(ids)
-                    selection.subtract(removed)
-                    if selection.isEmpty { stopSelecting() }
-                    busyDeleting = false
-                }
-            }
-            Button("Cancel", role: .cancel) { deleting = [] }
-        }
     }
 
     private func row(for item: JobItem) -> some View {
@@ -106,6 +89,11 @@ struct LibraryView: View {
             LibraryCard(item: item, selected: selected)
         }.buttonStyle(.plain)
             .accessibilityAddTraits(selected == true ? .isSelected : [])
+            // On the card itself, so an iPad's popover points at what it deletes.
+            .confirmationDialog(
+                deletionTitle, isPresented: isDeleting(!selecting && deleting.first?.id == item.id),
+                titleVisibility: .visible
+            ) { deletionActions }
     }
 
     private func startSelecting(with item: JobItem) {
@@ -122,6 +110,21 @@ struct LibraryView: View {
 
     private func toggle(_ item: JobItem) {
         if selection.remove(item.id) == nil { selection.insert(item.id) }
+    }
+
+    @ViewBuilder private var deletionActions: some View {
+        Button(deleting.count == 1 ? "Delete file" : "Delete \(deleting.count) files", role: .destructive) {
+            let ids = Set(deleting.map(\.id))
+            deleting = []
+            busyDeleting = true
+            Task {
+                let removed = await store.deleteFiles(ids)
+                selection.subtract(removed)
+                if selection.isEmpty { stopSelecting() }
+                busyDeleting = false
+            }
+        }
+        Button("Cancel", role: .cancel) { deleting = [] }
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
@@ -161,12 +164,19 @@ struct LibraryView: View {
                 Spacer()
                 Button("Delete", systemImage: "trash", role: .destructive) { deleting = items }
                     .disabled(items.isEmpty).tint(.red)
+                    .confirmationDialog(
+                        deletionTitle, isPresented: isDeleting(!deleting.isEmpty), titleVisibility: .visible
+                    ) { deletionActions }
             }
         }
     }
 
     private var selectionTitle: String {
         selection.isEmpty ? "Select items" : "\(selection.count) selected"
+    }
+
+    private func isDeleting(_ asking: Bool) -> Binding<Bool> {
+        Binding(get: { asking }, set: { if !$0 { deleting = [] } })
     }
 
     private var deletionTitle: String {
@@ -204,6 +214,8 @@ struct LibraryCard: View {
     var item: JobItem
     /// Whether the card is selected, or nil outside selection.
     var selected: Bool?
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    private var isInGrid: Bool { horizontalSizeClass == .regular }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             MediaArtwork(url: item.libraryArtwork, kind: item.job.kind, maxPixelSize: 1200)
@@ -221,7 +233,8 @@ struct LibraryCard: View {
                     }
                 }
             VStack(alignment: .leading, spacing: 5) {
-                Text(item.job.title).font(.headline).lineLimit(3)
+                // Cards side by side line up when each has room for two lines.
+                Text(item.job.title).font(.headline).lineLimit(isInGrid ? 2 : 3, reservesSpace: isInGrid)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Text(details).font(.caption).foregroundStyle(.secondary)
                 if let warning = DownloadWarnings.visible(item.job.warning, for: item.job.kind) {

@@ -5,6 +5,7 @@ struct FileDetailsView: View {
     let item: JobItem
     @Bindable var store: DownloadStore
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.dismiss) private var dismiss
     @State private var loading = false
     @State private var renaming = false
@@ -13,7 +14,10 @@ struct FileDetailsView: View {
     @State private var confirmingDelete = false
 
     private var columns: [GridItem] {
-        Array(repeating: GridItem(.flexible(), spacing: 10), count: dynamicTypeSize.isAccessibilitySize ? 1 : 2)
+        let wide = horizontalSizeClass == .regular
+        return Array(
+            repeating: GridItem(.flexible(), spacing: 10),
+            count: dynamicTypeSize.isAccessibilitySize ? 1 : wide ? 4 : 2)
     }
     private var container: String { item.fileURL?.pathExtension.uppercased() ?? "—" }
     private var resolution: String {
@@ -85,6 +89,7 @@ struct FileDetailsView: View {
                 }
             }.padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 32)
         }
+        .readableColumn()
         .wrathSoftScrollEdges()
         .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
         .navigationTitle("File details").navigationBarTitleDisplayMode(.inline)
@@ -109,21 +114,22 @@ struct FileDetailsView: View {
                 } label: {
                     Label("File actions", systemImage: "ellipsis")
                 }.disabled(store.libraryBusyIDs.contains(item.id))
+                    .confirmationDialog(
+                        "Delete this file (\(MediaLabels.bytes(item.job.bytes))) from Wrath?",
+                        isPresented: $confirmingDelete,
+                        titleVisibility: .visible
+                    ) {
+                        Button("Delete file", role: .destructive) {
+                            Task { if await store.deleteFiles([item.id]).contains(item.id) { dismiss() } }
+                        }
+                        Button("Cancel", role: .cancel) {}
+                    }
             }
         }
         .task { await loadDetails() }
         .refreshable { await loadDetails() }
         .sheet(isPresented: $renaming) { RenameFileSheet(item: item, store: store).scrollIndicators(.hidden) }
         .sheet(isPresented: $previewing) { if let url = item.fileURL { FilePreview(url: url) } }
-        .confirmationDialog(
-            "Delete this file (\(MediaLabels.bytes(item.job.bytes))) from Wrath?", isPresented: $confirmingDelete,
-            titleVisibility: .visible
-        ) {
-            Button("Delete file", role: .destructive) {
-                Task { if await store.deleteFiles([item.id]).contains(item.id) { dismiss() } }
-            }
-            Button("Cancel", role: .cancel) {}
-        }
     }
 
     private var header: some View {

@@ -164,7 +164,7 @@ struct AddLinkSheet: View {
         .sheet(item: $loginSite) { site in
             SignInView(site: site)
         }
-        .presentationDetents([.large]).presentationDragIndicator(.visible)
+        .presentationDetents([.large]).presentationDragIndicator(.visible).tallSheet()
         .presentationBackground(Color(uiColor: .systemGroupedBackground))
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             keyboardVisible = true

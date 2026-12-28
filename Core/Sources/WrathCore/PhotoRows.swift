@@ -2,8 +2,8 @@ import Foundation
 
 /// Arranges photos of different shapes in rows of equal width, keeping their order and without cropping them.
 public enum PhotoRows {
-    /// The height rows aim for, in points.
-    static let height = 230.0
+    /// The height rows aim for, in points: taller on a wide screen, which would otherwise show many small photos.
+    static func height(in width: Double) -> Double { min(340, max(230, width * 0.32)) }
     /// The tallest a large first photo may be.
     static let tallestFirst = 640.0
     /// Panoramas and long screenshots are laid out, and so cropped, as if they were at most this wide or tall.
@@ -27,6 +27,7 @@ public enum PhotoRows {
     }
 
     private static func rows(_ ratios: [Double], from start: Int, width: Double) -> [Range<Int>] {
+        let height = height(in: width)
         var rows: [Range<Int>] = []
         var start = start
         while start < ratios.count {
@@ -51,6 +52,6 @@ public enum PhotoRows {
 
     private static func isFull(_ row: Range<Int>?, _ ratios: [Double], _ width: Double) -> Bool {
         guard let row else { return false }
-        return width / ratios[row].reduce(0, +) <= height * 1.5
+        return width / ratios[row].reduce(0, +) <= height(in: width) * 1.5
     }
 }

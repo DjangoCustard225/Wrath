@@ -30,12 +30,15 @@ struct LibraryListScrollView<Content: View>: View {
 
     private var scrollContent: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 20) { content }
-                .padding(.horizontal, 20)
-                .padding(.top, 12)
-                .padding(.bottom, 20)
-                .environment(\.libraryScrollEffectsEnabled, hasStartedScrolling && !isAnimatingScroll)
-                .environment(\.libraryScrollAtTop, isAtTop)
+            // One column on an iPhone, and as many as fit on an iPad.
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 20, alignment: .top)], spacing: 20) {
+                content
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
+            .padding(.bottom, 20)
+            .environment(\.libraryScrollEffectsEnabled, hasStartedScrolling && !isAnimatingScroll)
+            .environment(\.libraryScrollAtTop, isAtTop)
         }
     }
 

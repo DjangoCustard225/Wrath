@@ -23,6 +23,7 @@ struct DownloadsView: View {
                     }
                     .listStyle(.plain).scrollContentBackground(.hidden)
                     .environment(\.defaultMinListRowHeight, 0)
+                    .readableColumn()
                     .contentMargins(.top, 6, for: .scrollContent).contentMargins(.bottom, 18, for: .scrollContent)
                     .animation(reduceMotion ? nil : .smooth, value: store.upNext.map(\.id) + store.failed.map(\.id))
                     .wrathSoftScrollEdges()

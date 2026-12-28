@@ -17,7 +17,7 @@ import WrathCore
         let asset = AVURLAsset(url: url)
         guard (try? await asset.load(.isPlayable)) == true else { return false }
         let artwork = await Self.artwork(of: item)
-        guard let presenter = Self.topController(), !(presenter is AVPlayerViewController) else { return true }
+        guard let presenter = UIViewController.topmost, !(presenter is AVPlayerViewController) else { return true }
         close()
 
         let playerItem = AVPlayerItem(asset: asset)
@@ -98,17 +98,6 @@ import WrathCore
             width,
         ])
     }
-
-    private static func topController() -> UIViewController? {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        let window = scenes.first { $0.activationState == .foregroundActive }?.windows
-            .first { $0.windowLevel == .normal && !$0.isHidden }
-        var controller = window?.rootViewController
-        while let presented = controller?.presentedViewController, !presented.isBeingDismissed {
-            controller = presented
-        }
-        return controller
-    }
 }
 
 // The player calls these on the main thread, though the protocol doesn't say so.
@@ -136,7 +125,7 @@ extension MediaPlayer: @preconcurrency AVPlayerViewControllerDelegate {
         _ controller: AVPlayerViewController,
         restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void
     ) {
-        guard controller.presentingViewController == nil, let presenter = Self.topController() else {
+        guard controller.presentingViewController == nil, let presenter = UIViewController.topmost else {
             completionHandler(controller.presentingViewController != nil)
             return
         }

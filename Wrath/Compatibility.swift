@@ -2,23 +2,6 @@ import SwiftUI
 
 // Shared controls keep both build variants on the same view and data paths.
 extension View {
-    /// Grows a full-screen cover out of the view marked with `wrathZoomSource`, and lets a swipe down close it.
-    @ViewBuilder func wrathZoom(from id: some Hashable, in namespace: Namespace.ID) -> some View {
-        if #available(iOS 18, *) { self.navigationTransition(.zoom(sourceID: id, in: namespace)) } else { self }
-    }
-
-    @ViewBuilder func wrathZoomSource(_ id: some Hashable, in namespace: Namespace.ID, cornerRadius: CGFloat)
-        -> some View
-    {
-        if #available(iOS 18, *) {
-            self.matchedTransitionSource(id: id, in: namespace) {
-                $0.clipShape(RoundedRectangle(cornerRadius: cornerRadius))
-            }
-        } else {
-            self
-        }
-    }
-
     @ViewBuilder func wrathGlassButton(clear: Bool = false) -> some View {
         #if WRATH_COMPATIBILITY
             self.buttonStyle(.bordered)

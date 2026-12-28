@@ -5,29 +5,46 @@ import WrathCore
 /// controls, and swipe down to close.
 struct PhotoViewer: View {
     let urls: [URL]
-    @Binding var current: Int?
-    @Environment(\.dismiss) private var dismiss
+    let first: Int
+    /// The first photo as the gallery shows it, until the full one is read.
+    let preview: UIImage?
+    let pageChanged: (Int) -> Void
+    let pageShown: (ZoomView) -> Void
+    let close: () -> Void
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @State private var current: Int?
     @State private var controlsHidden = false
-    /// How far down the photo has been pulled to close the viewer.
-    @State private var pull: CGFloat = 0
     @State private var saving = false
     @State private var toast: String?
     @State private var failure: String?
 
+    init(
+        urls: [URL], first: Int, preview: UIImage?, pageChanged: @escaping (Int) -> Void,
+        pageShown: @escaping (ZoomView) -> Void, close: @escaping () -> Void
+    ) {
+        self.urls = urls
+        self.first = first
+        self.preview = preview
+        self.pageChanged = pageChanged
+        self.pageShown = pageShown
+        self.close = close
+        _current = State(initialValue: first)
+    }
+
     private var index: Int { min(max(0, current ?? 0), max(0, urls.count - 1)) }
-    private var showsControls: Bool { (!controlsHidden || voiceOver) && pull == 0 }
-    private var pulled: CGFloat { min(1, max(0, pull) / 300) }
+    private var showsControls: Bool { !controlsHidden || voiceOver }
 
     var body: some View {
         ScrollView(.horizontal) {
             LazyHStack(spacing: 20) {
                 ForEach(urls.indices, id: \.self) { page in
                     PhotoPage(
-                        url: urls[page], isCurrent: page == index, isNear: abs(page - index) <= 1,
+                        url: urls[page], preview: page == first ? preview : nil, isCurrent: page == index,
+                        isNear: abs(page - index) <= 1,
                         label: "Photo \(page + 1) of \(urls.count)",
+                        pageShown: pageShown,
                         onTap: { withAnimation(.easeInOut(duration: 0.2)) { controlsHidden.toggle() } },
-                        onPull: pull(by:ended:)
+                        onSwipeDown: close
                     )
                     .containerRelativeFrame([.horizontal, .vertical])
                 }
@@ -37,17 +54,13 @@ struct PhotoViewer: View {
         .scrollPosition(id: $current)
         .scrollIndicators(.hidden)
         .ignoresSafeArea()
-        .scaleEffect(1 - pulled * 0.2).offset(y: pull)
-        .background(Color.black.opacity(1 - pulled * 0.7).ignoresSafeArea())
-        .presentationBackground(.clear)
-        // The gesture above replaces the system's, which the photos' own scrolling blocks.
-        .interactiveDismissDisabled()
-        .accessibilityAction(.escape) { dismiss() }
+        .background(Color.black.ignoresSafeArea())
+        .accessibilityAction(.escape, close)
+        .onChange(of: index) { _, index in pageChanged(index) }
         .overlay { if showsControls { controls.transition(.opacity) } }
         .overlay(alignment: .top) { ToastOverlay(message: $toast) }
         .statusBarHidden(!showsControls)
         .persistentSystemOverlays(showsControls ? .automatic : .hidden)
-        .preferredColorScheme(.dark)
         .alert(
             "Couldn’t save this photo", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })
         ) {
@@ -57,18 +70,10 @@ struct PhotoViewer: View {
         }
     }
 
-    private func pull(by distance: CGFloat, ended: PullEnd?) {
-        switch ended {
-        case nil: withAnimation(.interactiveSpring) { pull = max(0, distance) }
-        case .close: dismiss()
-        case .stay: withAnimation(.snappy) { pull = 0 }
-        }
-    }
-
     private var controls: some View {
         VStack {
             HStack {
-                button("Close", systemImage: "xmark") { dismiss() }
+                button("Close", systemImage: "xmark") { close() }
                 Spacer()
             }
             .overlay {
@@ -116,23 +121,23 @@ struct PhotoViewer: View {
     }
 }
 
-private enum PullEnd { case close, stay }
-private typealias PullHandler = (CGFloat, PullEnd?) -> Void
-
 private struct PhotoPage: View {
     let url: URL
+    let preview: UIImage?
     let isCurrent: Bool
     /// Only the photo on screen and its neighbors are held at full size, however large the gallery is.
     let isNear: Bool
     let label: String
+    let pageShown: (ZoomView) -> Void
     let onTap: () -> Void
-    let onPull: PullHandler
+    let onSwipeDown: () -> Void
     @State private var image: UIImage?
 
     var body: some View {
         ZoomablePhoto(
-            image: image, animated: isCurrent && url.isAnimation ? url : nil, zooms: isCurrent, onTap: onTap,
-            onPull: onPull
+            image: image ?? preview, animated: isCurrent && url.isAnimation ? url : nil, isCurrent: isCurrent,
+            pageShown: pageShown, onTap: onTap,
+            onSwipeDown: onSwipeDown
         )
         .accessibilityElement().accessibilityLabel(label).accessibilityAddTraits(.isImage)
         .task(id: isNear) {
@@ -179,24 +184,26 @@ private struct ZoomablePhoto: UIViewRepresentable {
     let image: UIImage?
     /// A file to play if it turns out to be animated.
     let animated: URL?
-    let zooms: Bool
+    /// Whether this is the page on screen.
+    let isCurrent: Bool
+    let pageShown: (ZoomView) -> Void
     let onTap: () -> Void
-    let onPull: PullHandler
+    let onSwipeDown: () -> Void
 
     func makeUIView(context: Context) -> ZoomView { ZoomView() }
 
     func updateUIView(_ view: ZoomView, context: Context) {
         view.onTap = onTap
-        view.onPull = onPull
+        view.onSwipeDown = onSwipeDown
         view.show(image)
         view.animate(animated)
-        if !zooms { view.zoomScale = 1 }
+        if isCurrent { pageShown(view) } else { view.zoomScale = 1 }
     }
 
     static func dismantleUIView(_ view: ZoomView, coordinator: ()) { view.animate(nil) }
 }
 
-private final class ZoomView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
+final class ZoomView: UIScrollView, UIScrollViewDelegate {
     /// Tells ImageIO to stop playing an animation.
     private final class Playback {
         let url: URL
@@ -205,9 +212,10 @@ private final class ZoomView: UIScrollView, UIScrollViewDelegate, UIGestureRecog
     }
 
     var onTap: () -> Void = {}
-    var onPull: PullHandler = { _, _ in }
-    private lazy var pull = UIPanGestureRecognizer(target: self, action: #selector(pulled))
+    var onSwipeDown: () -> Void = {}
     private let photo = UIImageView()
+    var isZoomed: Bool { zoomScale > 1.01 }
+    func photoFrame(in view: UIView) -> CGRect { photo.convert(photo.bounds, to: view) }
     private var fittedBounds = CGSize.zero
     private var ratio: CGFloat = 0
     private var playback: Playback?
@@ -215,6 +223,7 @@ private final class ZoomView: UIScrollView, UIScrollViewDelegate, UIGestureRecog
     init() {
         super.init(frame: .zero)
         delegate = self
+        isScrollEnabled = false
         minimumZoomScale = 1
         showsVerticalScrollIndicator = false
         showsHorizontalScrollIndicator = false
@@ -227,9 +236,12 @@ private final class ZoomView: UIScrollView, UIScrollViewDelegate, UIGestureRecog
         double.numberOfTapsRequired = 2
         let single = UITapGestureRecognizer(target: self, action: #selector(tapped))
         single.require(toFail: double)
-        pull.maximumNumberOfTouches = 1
-        pull.delegate = self
-        addGestureRecognizer(pull)
+        if #unavailable(iOS 18) {
+            // Later versions close with a swipe as part of the zoom.
+            let swipe = UISwipeGestureRecognizer(target: self, action: #selector(swiped))
+            swipe.direction = .down
+            addGestureRecognizer(swipe)
+        }
         addGestureRecognizer(double)
         addGestureRecognizer(single)
     }
@@ -295,33 +307,14 @@ private final class ZoomView: UIScrollView, UIScrollViewDelegate, UIGestureRecog
     }
 
     func viewForZooming(in _: UIScrollView) -> UIView? { photo }
-    func scrollViewDidZoom(_: UIScrollView) { center() }
-
-    override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
-        guard gesture === pull else { return super.gestureRecognizerShouldBegin(gesture) }
-        let speed = pull.velocity(in: self)
-        return zoomScale <= 1.01 && speed.y > 0 && speed.y > abs(speed.x) * 1.5
-    }
-
-    /// Swiping between photos waits until it's clear that this isn't a pull, which takes one movement.
-    func gestureRecognizer(
-        _ gesture: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer
-    ) -> Bool {
-        gesture === pull && other is UIPanGestureRecognizer
-    }
-
-    @objc private func pulled() {
-        // Measured against the screen, because the photo moves along.
-        let distance = pull.translation(in: window).y
-        switch pull.state {
-        case .began, .changed: onPull(distance, nil)
-        case .ended: onPull(distance, distance > 110 || pull.velocity(in: window).y > 900 ? .close : .stay)
-        case .cancelled, .failed: onPull(distance, .stay)
-        default: break
-        }
+    func scrollViewDidZoom(_: UIScrollView) {
+        center()
+        // A photo that isn't zoomed in leaves its gestures to the pages and to closing.
+        isScrollEnabled = isZoomed
     }
 
     @objc private func tapped() { onTap() }
+    @objc private func swiped() { if !isZoomed { onSwipeDown() } }
 
     @objc private func doubleTapped(_ gesture: UITapGestureRecognizer) {
         guard zoomScale <= 1.01 else {

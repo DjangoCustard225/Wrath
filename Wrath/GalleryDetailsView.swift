@@ -12,9 +12,9 @@ struct GalleryDetailsView: View {
     @Bindable var store: DownloadStore
     @Environment(\.dismiss) private var dismiss
     @State private var sheet: GallerySheet?
-    @State private var viewing = false
-    @State private var viewedPhoto: Int?
-    @Namespace private var zoom
+    @State private var stage = PhotoStage()
+    /// The photo last shown full screen.
+    @State private var shownPhoto: Int?
     @State private var confirmingDelete = false
     @State private var saving = false
     @State private var ratios: [Double] = []
@@ -24,13 +24,21 @@ struct GalleryDetailsView: View {
 
     var body: some View {
         let urls = item.galleryURLs
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                header(photoCount: urls.count)
-                photoGrid(urls)
+        ScrollViewReader { scroller in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    header(photoCount: urls.count)
+                    photoGrid(urls)
+                }
+                .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
+                .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 24)
             }
-            .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
-            .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 24)
+            // After swiping on to a photo further down, there's a place for it to return to.
+            .onChange(of: shownPhoto) { _, photo in
+                guard let photo, !stage.isInView(photo) else { return }
+                let row = PhotoRows.arrange(ratios, width: width).first { $0.contains(photo) }
+                if let row { scroller.scrollTo(row.lowerBound, anchor: .center) }
+            }
         }
         .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
         .wrathSoftScrollEdges()
@@ -44,21 +52,19 @@ struct GalleryDetailsView: View {
                 } label: {
                     Label("Gallery actions", systemImage: "ellipsis")
                 }.disabled(store.libraryBusyIDs.contains(item.id))
+                    .confirmationDialog(
+                        "Delete this gallery (\(MediaLabels.bytes(item.job.bytes))) from Wrath?",
+                        isPresented: $confirmingDelete,
+                        titleVisibility: .visible
+                    ) {
+                        Button("Delete gallery", role: .destructive) {
+                            Task { if await store.deleteFiles([item.id]).contains(item.id) { dismiss() } }
+                        }
+                        Button("Cancel", role: .cancel) {}
+                    }
             }
         }
         .task(id: urls) { ratios = await PhotoShapes.ratios(of: urls) }
-        .confirmationDialog(
-            "Delete this gallery (\(MediaLabels.bytes(item.job.bytes))) from Wrath?", isPresented: $confirmingDelete,
-            titleVisibility: .visible
-        ) {
-            Button("Delete gallery", role: .destructive) {
-                Task { if await store.deleteFiles([item.id]).contains(item.id) { dismiss() } }
-            }
-            Button("Cancel", role: .cancel) {}
-        }
-        .fullScreenCover(isPresented: $viewing) {
-            PhotoViewer(urls: urls, current: $viewedPhoto).wrathZoom(from: viewedPhoto ?? 0, in: zoom)
-        }
         .sheet(item: $sheet) { presented in
             switch presented {
             case .rename: RenameFileSheet(item: item, store: store).scrollIndicators(.hidden)
@@ -87,7 +93,7 @@ struct GalleryDetailsView: View {
                 HStack(spacing: 10) { actions }
                 VStack(spacing: 10) { actions }
             }
-            .wrathGlassButton().buttonBorderShape(.capsule).controlSize(.large)
+            .wrathGlassButton().buttonBorderShape(.capsule).controlSize(.large).frame(maxWidth: 440)
             .padding(.top, 10)
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 20)
@@ -121,7 +127,8 @@ struct GalleryDetailsView: View {
         // Not a Label: it lines the text up with each icon, so the two buttons' texts sat at different heights.
         HStack(spacing: 7) {
             Image(systemName: systemImage).accessibilityHidden(true)
-            Text(title).lineLimit(1)
+            // Never cut short: the buttons share the width by need, or stack when it isn't enough.
+            Text(title).lineLimit(1).fixedSize()
         }
         .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity).frame(height: actionHeight)
     }
@@ -145,15 +152,12 @@ struct GalleryDetailsView: View {
     private func photo(_ url: URL, number: Int, of count: Int, large: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: 12)
         return Button {
-            viewedPhoto = number - 1
-            viewing = true
+            stage.open(item.galleryURLs, at: number - 1) { shownPhoto = $0 }
         } label: {
-            MediaArtwork(url: url, kind: .images, maxPixelSize: large ? 1200 : 800)
-                .clipShape(shape).contentShape(shape)
+            PhotoTile(url: url, maxPixelSize: large ? 1200 : 800, index: number - 1, stage: stage).contentShape(shape)
         }
         .buttonStyle(.plain)
         .contentShape(.contextMenuPreview, shape)
-        .wrathZoomSource(number - 1, in: zoom, cornerRadius: 12)
         .accessibilityLabel("Photo \(number) of \(count)")
         .contextMenu {
             ShareLink(item: url) { Label("Share photo", systemImage: "square.and.arrow.up") }

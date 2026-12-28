@@ -1,0 +1,127 @@
+import SwiftUI
+import WrathCore
+
+/// Opens a gallery's photos full screen with iOS's own zoom, the one the Photos app uses.
+///
+/// SwiftUI's zoom can only line up whole pages, which shows the photo twice while it moves. UIKit's can be told where
+/// on the page the photo is.
+@MainActor final class PhotoStage {
+    /// The gallery's photos that are on screen, by their place in the gallery.
+    private let tiles = NSMapTable<NSNumber, UIImageView>.strongToWeakObjects()
+    private weak var viewer: UIViewController?
+    private var current = 0
+    private weak var currentPage: ZoomView?
+
+    fileprivate func add(_ tile: UIImageView, at index: Int) { tiles.setObject(tile, forKey: index as NSNumber) }
+
+    /// - Parameter moved: Called with the photo on screen after a swipe.
+    func open(_ urls: [URL], at index: Int, moved: @escaping (Int) -> Void) {
+        guard viewer == nil, let presenter = UIViewController.topmost else { return }
+        current = index
+        let viewer = UIHostingController(
+            rootView: PhotoViewer(
+                urls: urls, first: index, preview: tile(at: index)?.image,
+                pageChanged: { [weak self] in
+                    self?.current = $0
+                    moved($0)
+                },
+                pageShown: { [weak self] in self?.currentPage = $0 },
+                close: { [weak self] in self?.viewer?.dismiss(animated: true) }))
+        viewer.overrideUserInterfaceStyle = .dark
+        viewer.view.backgroundColor = .black
+        viewer.view.tintColor = presenter.view.tintColor
+        viewer.modalPresentationStyle = .fullScreen
+        if #available(iOS 18, *), !UIAccessibility.isReduceMotionEnabled {
+            let options = UIViewController.Transition.ZoomOptions()
+            options.alignmentRectProvider = { [weak self] context in
+                self?.photoFrame(in: context.zoomedViewController.view, tile: context.sourceView)
+            }
+            options.interactiveDismissShouldBegin = { [weak self] context in
+                // A zoomed-in photo moves under the finger instead.
+                context.willBegin && self?.currentPage?.isZoomed != true
+            }
+            viewer.preferredTransition = .zoom(options: options) { [weak self] _ in
+                self.flatMap { $0.tile(at: $0.current) }
+            }
+        } else {
+            viewer.modalTransitionStyle = .crossDissolve
+        }
+        self.viewer = viewer
+        presenter.present(viewer, animated: true)
+    }
+
+    private func tile(at index: Int) -> UIImageView? { tiles.object(forKey: index as NSNumber) }
+
+    private func photoFrame(in page: UIView, tile: UIView) -> CGRect? {
+        if let currentPage, currentPage.isZoomed { return currentPage.photoFrame(in: page) }
+        // While opening, the page has no photo yet, but it will be shown whole in the middle.
+        guard let size = (tile as? UIImageView)?.image?.size, size.width > 0, size.height > 0 else { return nil }
+        let bounds = page.bounds
+        let scale = min(bounds.width / size.width, bounds.height / size.height)
+        return CGRect(
+            x: bounds.midX - size.width * scale / 2, y: bounds.midY - size.height * scale / 2,
+            width: size.width * scale, height: size.height * scale)
+    }
+
+    /// Whether all of a photo shows between the gallery's bars, so the full-screen one can return to it.
+    func isInView(_ index: Int) -> Bool {
+        guard let tile = tile(at: index), tile.window != nil else { return false }
+        var parent = tile.superview
+        while let view = parent, !(view is UIScrollView) { parent = view.superview }
+        guard let scroll = parent as? UIScrollView else { return false }
+        return scroll.bounds.inset(by: scroll.adjustedContentInset).contains(tile.convert(tile.bounds, to: scroll))
+    }
+}
+
+/// A photo in a gallery, which the full-screen viewer grows out of.
+struct PhotoTile: View {
+    let url: URL
+    let maxPixelSize: Int
+    let index: Int
+    let stage: PhotoStage
+    @State private var image: UIImage?
+
+    var body: some View {
+        Tile(image: image, index: index, stage: stage).accessibilityHidden(true)
+            .task(id: url) { image = await ThumbnailCache.shared.image(for: url, maxPixelSize: maxPixelSize) }
+    }
+
+    private struct Tile: UIViewRepresentable {
+        let image: UIImage?
+        let index: Int
+        let stage: PhotoStage
+
+        func makeUIView(context: Context) -> UIImageView {
+            let view = UIImageView()
+            view.contentMode = .scaleAspectFill
+            view.backgroundColor = .tertiarySystemFill
+            view.clipsToBounds = true
+            view.layer.cornerRadius = 12
+            view.layer.cornerCurve = .continuous
+            return view
+        }
+
+        func updateUIView(_ view: UIImageView, context: Context) {
+            view.image = image
+            stage.add(view, at: index)
+        }
+
+        func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIImageView, context: Context) -> CGSize? {
+            proposal.replacingUnspecifiedDimensions()
+        }
+    }
+}
+
+extension UIViewController {
+    /// The screen on top in the app's active window.
+    static var topmost: UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let window = scenes.first { $0.activationState == .foregroundActive }?.windows
+            .first { $0.windowLevel == .normal && !$0.isHidden }
+        var controller = window?.rootViewController
+        while let presented = controller?.presentedViewController, !presented.isBeingDismissed {
+            controller = presented
+        }
+        return controller
+    }
+}

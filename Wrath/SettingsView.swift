@@ -117,6 +117,8 @@ struct SettingsView: View {
                     if phase == .active { Task { await refreshNotificationStatus() } }
                 }
         }
+        // Every page of Settings gets this.
+        .readableColumn()
     }
 
     private func refreshNotificationStatus() async {
