@@ -19,7 +19,7 @@ import yt_dlp
 from yt_dlp.networking.exceptions import HTTPError
 from yt_dlp.utils import update_url_query
 
-from . import imitation, javascript  # noqa: F401  Importing javascript gives yt-dlp an engine.
+from . import imitation, javascript, lookup  # noqa: F401  Importing javascript gives yt-dlp an engine.
 from .formats import codec_availability, make_plan, selected_formats, selector, supported_format
 from .gallery import GalleryLimitError, clear_gallery_cache, download_gallery, gallery_availability, gallery_catalog
 from .playlists import is_list, list_options, listing_url, open_only_video, playlist_availability, single_video
@@ -41,6 +41,9 @@ from .urls import is_youtube_media
 
 __all__ = ['extract', 'download', 'prewarm']
 
+lookup.use()
+# The app stops waiting for a link check after 30 seconds. Shorter limits let the check itself say what went wrong.
+INSPECTION_TIMEOUT = 10
 # How often one track may start a new session with the site after its link is refused.
 LINK_REFRESHES = 5
 # YouTube at times refuses requests for its usual 10 MB, while still answering ones this small.
@@ -73,6 +76,7 @@ def request_options(data, logger):
     result.update(list_options(data.get('item'), inspecting))
     if inspecting:
         result['simulate'] = 'list_only'
+        result['socket_timeout'] = INSPECTION_TIMEOUT
     else:
         # A stream with a missing piece must fail rather than be saved with a gap.
         result['skip_unavailable_fragments'] = False
@@ -128,7 +132,10 @@ def _inspect_gallery(data):
         return gallery_availability(catalog) if catalog else None
     except (DownloadCancelled, GalleryLimitError):
         raise
-    except Exception:
+    except Exception as error:
+        if re.search('timed out', str(error), re.I):
+            # yt-dlp would only wait for the same website again.
+            raise
         # A video post may also match an image extractor. Preserve the
         # existing yt-dlp path when gallery-dl cannot find its images.
         check_cancelled()

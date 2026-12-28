@@ -7,6 +7,7 @@ import json
 import os
 import random
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -31,6 +32,7 @@ from wrath_worker import (  # noqa: E402
     gallery,
     imitation,
     javascript,
+    lookup,
     playlists,
     runtime,
     signin,
@@ -597,6 +599,59 @@ class ImitationTests(unittest.TestCase):
         for url, error in ((self.PAGE, 'HTTP Error 404: Not Found'), ('https://youtu.be/x', 'HTTP Error 403')):
             with self.assertRaisesRegex(ValueError, 'HTTP Error'):
                 self.attempts(url, ValueError(error))
+
+
+class LookupTests(unittest.TestCase):
+    def setUp(self):
+        self.asked = []
+        self.addCleanup(lookup._answers.clear)
+
+    def look_up(self, **replies):
+        """Looks up a website whose IPv4 (`v4`) and IPv6 (`v6`) halves reply with addresses, an error or a delay."""
+        def system(_host, _port, family, *_rest):
+            self.asked.append(family)
+            reply = replies['v4' if family == socket.AF_INET else 'v6']
+            if isinstance(reply, threading.Event):
+                reply.wait(5)
+                return ['late']
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
+
+        with mock.patch.object(lookup, '_system_lookup', system), mock.patch.object(lookup, 'GRACE', 0.05):
+            return lookup.getaddrinfo('example.com', 443, 0, socket.SOCK_STREAM)
+
+    def test_keeps_complete_answers_and_tries_few_addresses_ipv4_first(self):
+        for _ in range(2):
+            self.assertEqual(self.look_up(v4=['a', 'b', 'c'], v6=['x']), ['a', 'b', 'x'])
+        self.assertEqual(len(self.asked), 2)
+
+    def test_does_not_wait_for_a_half_that_never_comes_or_remember_its_absence(self):
+        never = threading.Event()
+        self.addCleanup(never.set)
+        for _ in range(2):
+            self.assertEqual(self.look_up(v4=['a'], v6=never), ['a'])
+        self.assertEqual(len(self.asked), 4)
+
+    def test_works_with_either_kind_and_reports_when_there_is_none(self):
+        missing = socket.gaierror(8, 'nodename nor servname provided')
+        self.assertEqual(self.look_up(v4=missing, v6=['x']), ['x'])
+        lookup._answers.clear()
+        with self.assertRaises(socket.gaierror):
+            self.look_up(v4=missing, v6=missing)
+
+    def test_leaves_numeric_addresses_and_special_requests_alone(self):
+        for args in (('127.0.0.1', 80), ('::1', 80), ('example.com', 80, socket.AF_INET), (None, 80)):
+            with mock.patch.object(lookup, '_system_lookup', return_value='system'):
+                self.assertEqual(lookup.getaddrinfo(*args), 'system')
+
+    def test_a_check_ends_when_the_gallery_lookup_times_out(self):
+        request = {'url': 'https://www.reddit.com/r/a/comments/b/', 'operation': 'inspect', 'cache': ''}
+        with mock.patch.object(wrath_worker, 'gallery_catalog', side_effect=ValueError('Connection timed out')), \
+                mock.patch.object(wrath_worker, '_inspect_media') as media:
+            reply = json.loads(wrath_worker.extract(json.dumps(request)))
+        media.assert_not_called()
+        self.assertEqual(reply['error'], 'reddit.com took too long to answer. Check your connection, then try again.')
 
 
 @unittest.skipUnless(shutil.which('node'), 'needs node to stand in for JavaScriptCore')

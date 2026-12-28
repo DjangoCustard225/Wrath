@@ -107,7 +107,9 @@ class _Collector:
         instance.log = logging.Logger('wrath.gallery')
         instance.log.addHandler(logging.NullHandler())
         original_config = instance.config
-        overrides = {'retries': 1, 'timeout': 15, 'sleep-request': 0, 'sleep-429': 1,
+        # A check has less time than a download: seconds to connect, then to answer.
+        timeout = (5, 10) if self.data.get('operation') == 'inspect' else 15
+        overrides = {'retries': 1, 'timeout': timeout, 'sleep-request': 0, 'sleep-429': 1,
                      'recursion': 0, 'comments': 0, 'selftext': False, 'cookies-update': False}
         agent = browser_agent(instance.url, self.data.get('signIn', {}))
         if agent:
