@@ -136,7 +136,9 @@ int wrath_remux(const char *first, const char *second, const char *output, int a
             AVStream *stream=avformat_new_stream(out,NULL);
             if(!stream) { result=AVERROR(ENOMEM); goto done; }
             result=avcodec_parameters_copy(stream->codecpar,source->codecpar); if(result<0) goto done;
-            stream->codecpar->codec_tag=0;
+            // Apple's players open HEVC in MP4 only under this name, not the "hev1" that FFmpeg and TikTok use.
+            stream->codecpar->codec_tag=source->codecpar->codec_id==AV_CODEC_ID_HEVC && !strcmp(ext,"mp4")
+                ? MKTAG('h','v','c','1') : 0;
             stream->time_base=source->time_base; inputs[i].destination_indices[j]=stream->index;
         }
     }

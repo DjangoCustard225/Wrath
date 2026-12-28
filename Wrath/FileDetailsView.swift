@@ -9,6 +9,7 @@ struct FileDetailsView: View {
     @State private var loading = false
     @State private var renaming = false
     @State private var previewing = false
+    @Environment(AppLockController.self) private var lock
     @State private var confirmingDelete = false
 
     private var columns: [GridItem] {
@@ -91,7 +92,9 @@ struct FileDetailsView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    Button("Preview", systemImage: "play") { previewing = true }
+                    Button("Play", systemImage: "play") {
+                        Task { if await !store.play(item, staysInApp: lock.isEnabled) { previewing = true } }
+                    }
                     if let url = item.fileURL {
                         ShareLink(item: url) { Label("Share file", systemImage: "square.and.arrow.up") }
                     }

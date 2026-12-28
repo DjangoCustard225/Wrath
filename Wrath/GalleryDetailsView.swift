@@ -3,15 +3,8 @@ import SwiftUI
 import WrathCore
 
 private enum GallerySheet: Identifiable {
-    case preview(Int)
     case rename, share
-    var id: String {
-        switch self {
-        case .preview(let index): "preview-\(index)"
-        case .rename: "rename"
-        case .share: "share"
-        }
-    }
+    var id: Self { self }
 }
 
 struct GalleryDetailsView: View {
@@ -19,6 +12,9 @@ struct GalleryDetailsView: View {
     @Bindable var store: DownloadStore
     @Environment(\.dismiss) private var dismiss
     @State private var sheet: GallerySheet?
+    @State private var viewing = false
+    @State private var viewedPhoto: Int?
+    @Namespace private var zoom
     @State private var confirmingDelete = false
     @State private var saving = false
     @State private var ratios: [Double] = []
@@ -60,12 +56,11 @@ struct GalleryDetailsView: View {
             }
             Button("Cancel", role: .cancel) {}
         }
+        .fullScreenCover(isPresented: $viewing) {
+            PhotoViewer(urls: urls, current: $viewedPhoto).wrathZoom(from: viewedPhoto ?? 0, in: zoom)
+        }
         .sheet(item: $sheet) { presented in
             switch presented {
-            case .preview(let index):
-                if let first = urls.first {
-                    FilePreview(url: first, additionalURLs: Array(urls.dropFirst()), selectedIndex: index)
-                }
             case .rename: RenameFileSheet(item: item, store: store).scrollIndicators(.hidden)
             case .share: ActivityShareSheet(urls: urls)
             }
@@ -150,13 +145,15 @@ struct GalleryDetailsView: View {
     private func photo(_ url: URL, number: Int, of count: Int, large: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: 12)
         return Button {
-            sheet = .preview(number - 1)
+            viewedPhoto = number - 1
+            viewing = true
         } label: {
             MediaArtwork(url: url, kind: .images, maxPixelSize: large ? 1200 : 800)
                 .clipShape(shape).contentShape(shape)
         }
         .buttonStyle(.plain)
         .contentShape(.contextMenuPreview, shape)
+        .wrathZoomSource(number - 1, in: zoom, cornerRadius: 12)
         .accessibilityLabel("Photo \(number) of \(count)")
         .contextMenu {
             ShareLink(item: url) { Label("Share photo", systemImage: "square.and.arrow.up") }

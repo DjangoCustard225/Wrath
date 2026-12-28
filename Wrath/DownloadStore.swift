@@ -361,6 +361,11 @@ import WrathCore
         }
     }
 
+    /// Opens a saved video or audio file. Returns false when iOS can't play it.
+    func play(_ item: JobItem, staysInApp: Bool) async -> Bool {
+        await MediaPlayer.shared.play(item, staysInApp: staysInApp) { [keepAlive] in keepAlive.playerClosed() }
+    }
+
     private func save() {
         guard canSaveHistory else { return }
         let snapshot = items.map(\.job)

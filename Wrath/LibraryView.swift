@@ -18,6 +18,7 @@ struct LibraryView: View {
     @Bindable var store: DownloadStore
     @AppStorage(PreferenceKey.librarySort) private var sort: LibrarySort = .newest
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(AppLockController.self) private var lock
     @State private var sheet: LibrarySheet?
     @State private var detail: JobItem?
     @State private var deleting: [JobItem] = []
@@ -176,7 +177,13 @@ struct LibraryView: View {
     }
 
     private func preview(_ item: JobItem) {
-        if item.job.kind == .images { detail = item } else if let url = item.fileURL { sheet = .preview(url) }
+        guard item.job.kind != .images else {
+            detail = item
+            return
+        }
+        Task {
+            if await !store.play(item, staysInApp: lock.isEnabled), let url = item.fileURL { sheet = .preview(url) }
+        }
     }
 
     @ViewBuilder private func fileActions(for item: JobItem) -> some View {

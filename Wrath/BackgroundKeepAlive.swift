@@ -1,3 +1,4 @@
+import AVFoundation
 import UIKit
 
 /// Keeps Wrath running in the background for the silent audio and Picture in Picture modes. It stays on from the
@@ -34,6 +35,15 @@ import UIKit
 
     /// Call when leaving the foreground, in case a video preview took over the audio session.
     func resume() { silence?.resume() }
+
+    /// Gives the audio session back after a video or audio file played, so other apps' audio can continue.
+    func playerClosed() {
+        if let silence {
+            silence.restart()
+        } else {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
+    }
 
     func show(_ glance: DownloadGlance) {
         guard let window else { return }

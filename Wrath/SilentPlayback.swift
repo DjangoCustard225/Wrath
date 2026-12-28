@@ -31,8 +31,11 @@ import WrathCore
     /// Plays again if something else, such as a video preview, took over the audio session.
     func resume() {
         guard player?.isPlaying != true else { return }
-        try? play()
+        restart()
     }
+
+    /// Plays again with this audio's own session settings.
+    func restart() { try? play() }
 
     func stop() {
         observers.forEach(NotificationCenter.default.removeObserver)
