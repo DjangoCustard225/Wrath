@@ -25,6 +25,7 @@ native.checkpoint = lambda context=None: False
 sys.modules.setdefault('wrath_native', native)
 
 import wrath_worker  # noqa: E402
+import yt_dlp  # noqa: E402
 from wrath_worker import (  # noqa: E402
     formats,
     gallery,
@@ -37,6 +38,8 @@ from wrath_worker import (  # noqa: E402
     subtitles,
     urls,
 )
+from yt_dlp.networking.common import Request  # noqa: E402
+from yt_dlp.networking.exceptions import CertificateVerifyError, TransportError  # noqa: E402
 
 
 class PrewarmTests(unittest.TestCase):
@@ -150,6 +153,16 @@ class ExplainTests(unittest.TestCase):
     def test_other_errors_keep_the_original_message(self):
         for error in ('HTTP Error 403: Forbidden', 'Unsupported URL', 'Unable to download cookies page'):
             self.assertEqual(signin.explain(Exception(error), 'https://example.com/v'), (error, False))
+        for error, shown in (
+                ('[x] 1: Bad data; please report this issue on  https://a.b/c , filling out a form', '[x] 1: Bad data'),
+                ('[x] 1: HTTP Error 502: Bad Gateway (caused by <HTTPError 502: Bad Gateway>)',
+                 '[x] 1: HTTP Error 502: Bad Gateway'),
+                ('curl: (28) Connection timed out after 20001 milliseconds. (caused by TransportError())',
+                 'example.com took too long to answer. Check your connection, then try again.')):
+            self.assertEqual(signin.explain(Exception(error), 'https://www.example.com/v'), (shown, False))
+        blocked = signin.explain(Exception('[TikTok] 1: Video not available, status code 10231; please report'),
+                                 'https://www.tiktok.com/@a/video/1')
+        self.assertIn('blocked in your region', blocked[0])
         message, account = signin.explain(Exception('HTTP Error 429'), 'https://www.reddit.com/r/x')
         self.assertIn('rate-limiting', message)
         self.assertFalse(account)
@@ -517,6 +530,7 @@ class ImitationTests(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
         self.addCleanup(imitation._hosts.clear)
+        self.addCleanup(imitation._unreachable.clear)
 
     def attempts(self, url, *results):
         """Each attempt's browser, for attempts that end with `results` in turn."""
@@ -543,6 +557,41 @@ class ImitationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'second'):
             self.attempts(self.PAGE, ValueError('HTTP Error 403'), ValueError('second'))
         self.assertIsNone(imitation.target(self.PAGE, signed_in=False))
+
+    def open_page(self, *results, **params):
+        """Opens a page yt-dlp wants a browser for. Returns the browser and timeout of each connection made."""
+        made, results = [], iter(results)
+
+        def urlopen(_session, request):
+            made.append((request.extensions.get('impersonate'), request.extensions.get('timeout')))
+            result = next(results)
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+        with mock.patch.object(yt_dlp.YoutubeDL, 'urlopen', urlopen), \
+                imitation.Session({'quiet': True, 'logger': mock.Mock(), **params}) as session:
+            session.urlopen(Request(self.PAGE, extensions={'impersonate': imitation.BROWSER}))
+        return made
+
+    def test_uses_the_ordinary_connection_where_a_browsers_cannot_get_through(self):
+        browser, ordinary = (imitation.BROWSER, imitation.BROWSER_TIMEOUT), (None, None)
+        self.assertEqual(self.open_page('page'), [browser])
+        self.assertEqual(self.open_page(TransportError('timed out'), 'page'), [browser, ordinary])
+        self.assertEqual(self.open_page('page'), [ordinary], 'It should remember the site')
+
+    def test_the_browser_is_tried_again_after_the_whole_connection_was_lost(self):
+        with self.assertRaisesRegex(TransportError, 'offline'):
+            self.open_page(TransportError('timed out'), TransportError('offline'))
+        self.assertEqual(len(self.open_page('page')), 1)
+        self.assertFalse(imitation._unreachable)
+
+    def test_certificates_and_sites_that_refuse_wrath_do_not_fall_back(self):
+        with self.assertRaises(CertificateVerifyError):
+            self.open_page(CertificateVerifyError('bad certificate'))
+        with self.assertRaises(TransportError), \
+                mock.patch.object(yt_dlp.YoutubeDL, '_impersonate_target_available', return_value=True):
+            self.open_page(TransportError('timed out'), impersonate=imitation.BROWSER)
 
     def test_other_errors_and_youtube_are_left_to_yt_dlp(self):
         for url, error in ((self.PAGE, 'HTTP Error 404: Not Found'), ('https://youtu.be/x', 'HTTP Error 403')):

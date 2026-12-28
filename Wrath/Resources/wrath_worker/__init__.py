@@ -51,7 +51,7 @@ class LinkRefused(ValueError):
     """The site answered 403 for a media link that it gave out itself."""
 
 
-class InspectionYoutubeDL(yt_dlp.YoutubeDL):
+class InspectionYoutubeDL(imitation.Session):
     # Presentation only: the app renders the same structured -F catalog.
     def list_formats(self, info_dict):
         check_cancelled()
@@ -105,7 +105,7 @@ def prepare_plan(info, data, ydl):
 
 
 @contextmanager
-def _open(params, cookies, ydl_class=yt_dlp.YoutubeDL):
+def _open(params, cookies, ydl_class=imitation.Session):
     with ydl_class(params) as ydl:
         for cookie in cookies:
             ydl.cookiejar.set_cookie(cookie)

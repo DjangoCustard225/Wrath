@@ -97,18 +97,28 @@ def cookie_jar(url, access):
     return [cookie for cookie in jar if not cookie.is_expired()]
 
 
+def _readable(message, host):
+    """yt-dlp's message without the parts meant for its developers."""
+    if re.search(r'timed out', message, re.I):
+        return f'{host or "The website"} took too long to answer. Check your connection, then try again.'
+    if domain_matches(host, ('tiktok.com',)) and re.search(r'Video not available, status code', message):
+        return 'TikTok says this video is not available. It may be blocked in your region, under review or removed.'
+    message = re.split(r'\s*\(caused by |;\s*please report this issue on', message)[0]
+    return message.strip()
+
+
 def explain(error, url):
     """The message shown to the user, and whether signing in may help."""
     message = safe_message(error) or 'Unable to access this media.'
     # yt-dlp's own text suggests command-line cookie options, which the app doesn't have.
     if is_youtube_url(url) and re.search(r'confirm you.{1,2}re not a bot', message, re.I):
         return YOUTUBE_BOT_CHECK, True
-    host = hostname(url) or ''
+    host = (hostname(url) or '').removeprefix('www.')
     site = {'instagram.com': 'Instagram', 'reddit.com': 'Reddit'}.get('.'.join(host.split('.')[-2:]))
     if _ACCOUNT_NEEDED.search(message) or (site and re.search(r'cookies|private', message, re.I)):
         # The rest of yt-dlp's message is about its command line.
         reason = re.split(r'\s*(?:Use --|See  ?\[link|\(caused by)', message)[0]
-        reply, account = (f'{site or host.removeprefix("www.")} asks for an account for this link. '
+        reply, account = (f'{site or host} asks for an account for this link. '
                           'Sign in, then try again.', True)
     elif site and re.search(r'(?:\b429\b|rate.?limit|too many requests)', message, re.I):
         reason = message
@@ -118,5 +128,5 @@ def explain(error, url):
         reply, account = (f'{site} denied access. Check that the link opens in your browser '
                           'and reconnect your account if needed.', True)
     else:
-        return message, False
+        return _readable(message, host), False
     return f'{reply} ({reason})'[:1200], account

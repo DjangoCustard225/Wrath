@@ -2,11 +2,14 @@
 
 Some sites look at how an app opens its secure connection and refuse anything but a browser. yt-dlp can connect
 like one through curl_cffi. It is slower and most sites don't need it, so Wrath turns it on only after a site refuses,
-and remembers that site until the app closes.
+and remembers that site until the app closes. For a few sites, such as TikTok, yt-dlp itself asks for it.
 """
 import re
 
+from yt_dlp import YoutubeDL
 from yt_dlp.dependencies import curl_cffi
+from yt_dlp.networking.common import Request
+from yt_dlp.networking.exceptions import CertificateVerifyError, TransportError
 from yt_dlp.networking.impersonate import ImpersonateTarget
 
 from .urls import hostname, is_youtube_url
@@ -16,7 +19,36 @@ BROWSER = ImpersonateTarget.from_str('chrome')
 # A saved sign-in comes from Safari's engine on this device, and a site may tie it to that browser.
 SIGNED_IN_BROWSER = ImpersonateTarget.from_str('safari:ios')
 _REFUSED = re.compile(r'\b403\b|forbidden|cloudflare|impersonat|connection reset|handshake failure', re.I)
+# Seconds without an answer before trying the ordinary connection instead.
+BROWSER_TIMEOUT = 10
 _hosts = set()
+_unreachable = set()
+
+
+class Session(YoutubeDL):
+    """yt-dlp, using its ordinary connection where a network lets that through but not a browser's."""
+
+    def urlopen(self, req):
+        # With `impersonate` set for the whole session, the site has already refused the ordinary connection.
+        if (not isinstance(req, Request) or not req.extensions.get('impersonate')
+                or self.params.get('impersonate')):
+            return super().urlopen(req)
+        host = hostname(req.url)
+        ordinary = req.copy()
+        del ordinary.extensions['impersonate']
+        if host in _unreachable:
+            return super().urlopen(ordinary)
+        req.extensions.setdefault('timeout', BROWSER_TIMEOUT)
+        try:
+            return super().urlopen(req)
+        except CertificateVerifyError:
+            raise
+        except TransportError:
+            # Logging also stops here if the user has cancelled.
+            self.params['logger'].debug(f'Connecting to {host} without a browser identity')
+        response = super().urlopen(ordinary)
+        _unreachable.add(host)
+        return response
 
 
 def target(url, signed_in):
