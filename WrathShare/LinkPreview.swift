@@ -3,11 +3,40 @@ import ImageIO
 @preconcurrency import LinkPresentation
 import UIKit
 import UniformTypeIdentifiers
+import WrathCore
 
 /// The title and image a web page offers for link previews, like the ones Messages shows.
 struct LinkPreview: Sendable {
     let title: String?
     let imageData: Data?
+
+    private static let session: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 5
+        configuration.timeoutIntervalForResource = 8
+        return URLSession(configuration: configuration)
+    }()
+
+    /// The website's own answer about the page, which is quicker and more exact than reading the page.
+    static func info(about link: URL) async -> PageInfo? {
+        guard let address = PageInfo.address(for: link), let answer = await data(at: address) else { return nil }
+        return PageInfo(answer: answer, about: link)
+    }
+
+    /// The first of `addresses` that has a picture.
+    static func image(at addresses: [URL]) async -> UIImage? {
+        for address in addresses where !Task.isCancelled {
+            if let data = await data(at: address), let image = await image(from: data) { return image }
+        }
+        return nil
+    }
+
+    private static func data(at address: URL) async -> Data? {
+        guard let (data, response) = try? await session.data(from: address),
+            (response as? HTTPURLResponse)?.statusCode == 200
+        else { return nil }
+        return data
+    }
 
     /// Waits a few seconds at most; a page that doesn't answer shows its address instead.
     @MainActor static func load(for url: URL) async -> LinkPreview {
@@ -17,14 +46,14 @@ struct LinkPreview: Sendable {
     }
 
     /// A small image for the share sheet, which has little memory to spare.
-    static func image(from data: Data) -> UIImage? {
+    @concurrent static func image(from data: Data) async -> UIImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
             let image = CGImageSourceCreateThumbnailAtIndex(
                 source, 0,
                 [
                     kCGImageSourceCreateThumbnailFromImageAlways: true,
                     kCGImageSourceCreateThumbnailWithTransform: true,
-                    kCGImageSourceThumbnailMaxPixelSize: 900,
+                    kCGImageSourceThumbnailMaxPixelSize: 1080,
                 ] as CFDictionary)
         else { return nil }
         return UIImage(cgImage: image)
@@ -39,7 +68,8 @@ struct LinkPreview: Sendable {
             withExtendedLifetime(provider) {}
             let title = metadata?.title?.trimmingCharacters(in: .whitespacesAndNewlines)
             let shownTitle = title?.isEmpty == false ? title : nil
-            guard let images = metadata?.imageProvider ?? metadata?.iconProvider else {
+            // A page with only an icon shows no picture, as an icon that large would be a blur.
+            guard let images = metadata?.imageProvider else {
                 completion(LinkPreview(title: shownTitle, imageData: nil))
                 return
             }

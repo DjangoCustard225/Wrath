@@ -158,3 +158,58 @@ import Testing
         #expect(try #require(URL(string: "https://m.youtube.com/watch")).siteName == "m.youtube.com")
     }
 }
+
+struct PageInfoTests {
+    private func info(_ answer: String, _ link: String) throws -> PageInfo? {
+        PageInfo(answer: Data(answer.utf8), about: try #require(URL(string: link)))
+    }
+
+    @Test func asksTheRightWebsite() throws {
+        func address(_ link: String) throws -> String? {
+            PageInfo.address(for: try #require(URL(string: link)))?.absoluteString
+        }
+        #expect(
+            try address("https://m.youtube.com/watch?v=jNQXAC9IVRw&pp=0gcJ")
+                == "https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v%3DjNQXAC9IVRw&format=json")
+        #expect(try address("https://youtu.be/jNQXAC9IVRw?si=a")?.contains("v%3DjNQXAC9IVRw&format") == true)
+        #expect(
+            try address("https://www.instagram.com/p/CUbHfhpswxt/?a=1&b=2")
+                == "https://www.instagram.com/api/v1/oembed/?url=https://www.instagram.com/p/CUbHfhpswxt/?a%3D1%26b%3D2&format=json"
+        )
+        #expect(try address("https://twitter.com/a/status/1")?.hasPrefix("https://publish.x.com/") == true)
+        #expect(try address("https://example.com/video") == nil)
+        #expect(try address("https://notyoutube.com/watch?v=jNQXAC9IVRw") == nil)
+    }
+
+    @Test func readsTitleAuthorAndPicture() throws {
+        let video = try #require(
+            try info(
+                #"{"title":"Me at the zoo","author_name":"jawed","thumbnail_url":"https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg"}"#,
+                "https://youtu.be/jNQXAC9IVRw"))
+        #expect(video.title == "Me at the zoo" && video.author == "jawed")
+        #expect(video.pictures.map(\.lastPathComponent) == ["hq720.jpg", "hqdefault.jpg"])
+        let caption = try #require(
+            try info(
+                #"{"title":"First line\n\n#tag","author_name":"a","thumbnail_url":"http://example.com/a.jpg"}"#,
+                "https://www.instagram.com/p/1/"))
+        #expect(caption.title == "First line #tag" && caption.pictures.isEmpty)
+    }
+
+    @Test func readsAPostOnX() throws {
+        let post = try #require(
+            try info(
+                #"{"author_name":"Interior","html":"<blockquote class=\"t\"><p lang=\"en\">Don&#39;t miss &amp;lt; <a href=\"https://x.com/a\">@Parks</a>.<br>Now <a href=\"http://t.co/Yu\">pic.twitter.com/Yu</a></p>&mdash; Interior</blockquote>"}"#,
+                "https://x.com/Interior/status/1"))
+        #expect(post.title == "Don't miss &lt; @Parks. Now" && post.author == "Interior")
+        let picture = try #require(
+            try info(
+                #"{"author_name":"A","html":"<p><a href=\"x\">pic.twitter.com/Yu</a></p>"}"#, "https://x.com/a/status/1"
+            ))
+        #expect(picture.title == nil && picture.author == "A")
+    }
+
+    @Test(arguments: ["", "Not Found", "[]", "{}", #"{"title":"  "}"#, #"{"title":5}"#])
+    func ignoresAnswersWithoutNames(answer: String) throws {
+        #expect(try info(answer, "https://youtu.be/jNQXAC9IVRw") == nil)
+    }
+}

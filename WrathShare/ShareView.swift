@@ -23,6 +23,7 @@ struct ShareView: View {
     // The extension keeps its own last choice; Wrath's settings live in the app's container.
     @AppStorage("shareKind") private var kind = MediaKind.video
     @AppStorage("shareQuality") private var quality = Quality.fullHD.rawValue
+    @Environment(\.verticalSizeClass) private var height
 
     var body: some View {
         NavigationStack {
@@ -46,6 +47,7 @@ struct ShareView: View {
                     if links.count > 1 { LinkChoices(links: links, selection: $model.selected) }
                     FormatChoices(kind: $kind, quality: $quality)
                 }
+                .frame(maxWidth: 600).frame(maxWidth: .infinity)
                 .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 24)
             }
             .bottomActions { actions(for: link) }
@@ -61,7 +63,9 @@ struct ShareView: View {
     /// Download Now takes the lead; the two buttons stay separate, with room between them. A playlist's videos are
     /// chosen in Wrath.
     private func actions(for link: URL) -> some View {
-        VStack(spacing: 12) {
+        // Next to each other on an iPhone held sideways, which has little height.
+        let layout = height == .compact ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 12))
+        return layout {
             if YouTubeLink.isCollection(link) {
                 Button {
                     open(link, preset(startNow: false))
@@ -75,6 +79,7 @@ struct ShareView: View {
             }
         }
         .buttonBorderShape(.capsule).controlSize(.large)
+        .frame(maxWidth: 600).frame(maxWidth: .infinity)
         .padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 8)
     }
 
@@ -119,51 +124,93 @@ extension View {
     }
 }
 
-/// The page's title and image when it has them, otherwise its address.
+/// The page's title, author and image when it has them, otherwise its address.
 private struct LinkPreviewCard: View {
     let link: URL
     @State private var title: String?
+    @State private var author: String?
     @State private var image: UIImage?
     @State private var loading = true
+    @Environment(\.verticalSizeClass) private var height
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let layout =
+            height == .compact
+            ? AnyLayout(HStackLayout(spacing: 14)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
+        layout {
             if image != nil || loading {
-                Rectangle().fill(Color(uiColor: .tertiarySystemFill))
-                    .aspectRatio(16 / 9, contentMode: .fit)
-                    .overlay {
-                        if let image {
-                            Image(uiImage: image).resizable().scaledToFill()
-                        } else {
-                            ProgressView()
-                        }
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
-                    .accessibilityHidden(true)
+                PreviewPicture(image: image).frame(maxWidth: height == .compact ? 180 : .infinity)
             }
             VStack(alignment: .leading, spacing: 6) {
-                Text(title ?? host).font(.headline).lineLimit(3)
-                Text(address).font(.subheadline).foregroundStyle(.secondary)
+                Text(title ?? host).font(.headline).lineLimit(2)
+                Text(detail).font(.subheadline).foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.middle)
             }
-            .padding(.horizontal, 4).padding(.bottom, 4)
+            .padding(.horizontal, 4).padding(.vertical, image != nil || loading ? 0 : 4).padding(.bottom, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .modifier(ShareCardStyle(padding: 12))
         .accessibilityElement(children: .combine)
-        .task(id: link) {
-            loading = true
-            title = nil
-            image = nil
-            let preview = await LinkPreview.load(for: link)
-            guard !Task.isCancelled else { return }
-            title = preview.title
-            image = preview.imageData.flatMap(LinkPreview.image(from:))
-            loading = false
-        }
+        .task(id: link) { await load() }
     }
 
     private var host: String { ShareAddress.host(link) }
-    private var address: String { ShareAddress.display(link) }
+    private var detail: String {
+        guard title != nil else { return ShareAddress.display(link) }
+        return [author, host].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private func load() async {
+        loading = true
+        title = nil
+        author = nil
+        image = nil
+        let info = await LinkPreview.info(about: link)
+        guard !Task.isCancelled else { return }
+        title = info?.title ?? info?.author
+        author = info?.title == nil ? nil : info?.author
+        var picture = await LinkPreview.image(at: info?.pictures ?? [])
+        if picture == nil, !Task.isCancelled {
+            let page = await LinkPreview.load(for: link)
+            if let data = page.imageData { picture = await LinkPreview.image(from: data) }
+            guard !Task.isCancelled else { return }
+            title = title ?? page.title
+        }
+        guard !Task.isCancelled else { return }
+        withAnimation(.smooth) {
+            image = picture
+            loading = false
+        }
+    }
+}
+
+/// The whole picture. A wide one fills the space; a tall or square one stands in front of a blurred copy of itself.
+private struct PreviewPicture: View {
+    let image: UIImage?
+
+    var body: some View {
+        Rectangle().fill(Color(uiColor: .tertiarySystemFill))
+            .aspectRatio(16 / 9, contentMode: .fit)
+            .overlay {
+                if let image {
+                    let filling = Image(uiImage: image).resizable().scaledToFill()
+                    if image.size.width >= image.size.height * 1.3 {
+                        filling
+                    } else {
+                        filling.blur(radius: 24, opaque: true).overlay(.black.opacity(0.3))
+                    }
+                } else {
+                    ProgressView()
+                }
+            }
+            .overlay {
+                if let image, image.size.width < image.size.height * 1.3 {
+                    Image(uiImage: image).resizable().scaledToFit()
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .accessibilityHidden(true)
+    }
 }
 
 /// Shared text with several links: pick the one to download.
@@ -210,6 +257,8 @@ private struct FormatChoices: View {
     @Binding var quality: Int
 
     private static let qualities = [0, 2160, 1440, 1080, 720, 480]
+    private static let videoNote = "Wrath picks the closest quality the video offers."
+    private static let audioNote = "Wrath uses the audio format from its settings."
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -222,7 +271,10 @@ private struct FormatChoices: View {
                 .pickerStyle(.segmented)
                 if kind == .video {
                     Divider()
-                    LabeledContent("Quality") {
+                    HStack {
+                        // The menu is already called this.
+                        Text("Quality").accessibilityHidden(true)
+                        Spacer()
                         Picker("Quality", selection: $quality) {
                             ForEach(Self.qualities, id: \.self) { value in
                                 Text(Quality(rawValue: value)?.label ?? "").tag(value)
@@ -234,20 +286,21 @@ private struct FormatChoices: View {
             }
             .font(.subheadline)
             .modifier(ShareCardStyle(padding: 16))
-            Text("Wrath picks the closest quality the video offers. Photo posts save as photos.")
+            Text((kind == .video ? Self.videoNote : Self.audioNote) + " Photo posts save as photos.")
                 .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 2)
         }
     }
 }
 
 private enum ShareAddress {
-    static func host(_ link: URL) -> String { link.siteName ?? link.absoluteString }
+    /// The website, such as "youtube.com" for its mobile version too.
+    static func host(_ link: URL) -> String { String(short(link.host() ?? link.absoluteString)) }
 
-    /// The link without its scheme, for showing rather than opening.
-    static func display(_ link: URL) -> String {
-        let text = link.absoluteString
-        guard let scheme = link.scheme, text.hasPrefix(scheme + "://") else { return text }
-        return String(text.dropFirst(scheme.count + 3))
+    /// The whole link, for showing rather than opening.
+    static func display(_ link: URL) -> String { String(short(link.absoluteString)) }
+
+    private static func short(_ address: String) -> Substring {
+        address.trimmingPrefix(#/(https?:\/\/)?((www|m|mobile)\.)?/#.ignoresCase())
     }
 }
 
