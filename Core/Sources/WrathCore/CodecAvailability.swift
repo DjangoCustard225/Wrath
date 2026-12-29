@@ -234,6 +234,15 @@ public struct CodecAvailability: Codable, Equatable, Sendable {
             matches($0, kind: kind, quality: quality) && $0.audioCodec == options.audioCodec
                 && (kind == .audio || $0.videoCodec == options.videoCodec)
         }?.estimatedBytes
+        if kind == .audio, options.audioFormat != .original, let duration, duration.isFinite {
+            let track = effectiveAudioTrack(options)
+            // An MP3 is saved as it is.
+            if options.audioFormat != .mp3 || track?.codec != "mp3" {
+                return options.audioFormat.estimatedBytes(
+                    seconds: duration, bitrate: options.mp3Bitrate, sampleRate: track?.sampleRate,
+                    channels: track?.channels)
+            }
+        }
         guard let track = selectedAudioTrack(options) else { return standard }
         if kind == .audio { return track.estimatedBytes }
         // Swap the best track's share of the estimate for the chosen one.
@@ -244,6 +253,8 @@ public struct CodecAvailability: Codable, Equatable, Sendable {
     }
     public func resolving(_ options: DownloadOptions, kind: MediaKind, quality: Quality) -> DownloadOptions {
         var resolved = options
+        // Converting starts from the best audio there is.
+        if kind == .audio && options.audioFormat != .original { resolved.audioCodec = .automatic }
         if kind == .video && !videoCodecs(quality: quality).contains(resolved.videoCodec) {
             resolved.videoCodec = .automatic
         }

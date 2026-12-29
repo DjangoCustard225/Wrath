@@ -26,8 +26,14 @@ let package = Package(
             name: "CurlWrapper", dependencies: ["Python", "CurlImpersonate"],
             cSettings: [.headerSearchPath("python")], linkerSettings: [.linkedLibrary("icucore")]),
         .target(
+            name: "Lame", path: "Dependencies/Lame", sources: ["libmp3lame"],
+            cSettings: [
+                .define("HAVE_CONFIG_H"), .headerSearchPath("."), .headerSearchPath("libmp3lame"),
+                .headerSearchPath("libmp3lame/vector"),
+            ]),
+        .target(
             name: "WrathBridge",
-            dependencies: ["CurlWrapper", "Python", .product(name: "AetherFFmpegBuild", package: "FFmpegBuild")],
+            dependencies: ["CurlWrapper", "Lame", "Python", .product(name: "AetherFFmpegBuild", package: "FFmpegBuild")],
             path: "Sources/WrathBridge", linkerSettings: [.linkedFramework("JavaScriptCore")]),
         .target(
             name: "Wrath",

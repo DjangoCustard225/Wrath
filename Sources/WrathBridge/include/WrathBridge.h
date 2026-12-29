@@ -17,6 +17,7 @@ char *wrath_prewarm(const char *root);
 // Where compiled Python modules are cached. Call before the first request; later calls have no effect.
 void wrath_set_bytecode_cache(const char *path);
 const char *wrath_ffmpeg_version(void);
+const char *wrath_lame_version(void);
 typedef void (*WrathStatus)(int phase, double progress, void *context);
 // Read local media only. Result is JSON owned by the caller; release with wrath_free.
 char *wrath_probe_media(const char *path, WrathToken *token);
@@ -29,5 +30,12 @@ int wrath_remux(const char *first, const char *second, const char *output, int a
                 char *extension, int extension_size, const char *cover_path,
                 const WrathSegment *segments, int segment_count,
                 const WrathSubtitleCue *subtitles, int subtitle_count, const char *language, const char *subtitle_name,
-                WrathStatus status);
+                const char *title, const char *artist, WrathStatus status);
+typedef enum { WRATH_MP3, WRATH_FLAC, WRATH_WAV } WrathAudioFormat;
+// Saves the audio of a local file at `destination`, leaving out `segments`. `bitrate`, in kilobits per second, is for
+// MP3. Fails and reports progress as wrath_remux does.
+int wrath_convert_audio(const char *path, const char *destination, WrathAudioFormat format, int bitrate,
+                        const char *title, const char *artist, const char *cover_path,
+                        const WrathSegment *segments, int segment_count, WrathToken *token, void *context,
+                        char *error, int error_size, WrathStatus status);
 #endif

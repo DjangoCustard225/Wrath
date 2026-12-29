@@ -84,6 +84,21 @@ private struct OptionMenuRow<Choices: View>: View {
     }
 }
 
+/// One choice in a menu, with a second line about it. A picker's choices show only their first line.
+private struct MenuChoice<Value: Equatable>: View {
+    let title: String
+    let detail: String?
+    let value: Value
+    @Binding var selection: Value
+
+    var body: some View {
+        Toggle(isOn: Binding(get: { selection == value }, set: { _ in selection = value })) {
+            Text(title)
+            if let detail { Text(detail) }
+        }
+    }
+}
+
 private struct OptionWarning: View {
     let text: String
 
@@ -126,11 +141,12 @@ struct FormatCard: View {
                         }
                     }
                 }
-                AudioTrackRow(availability: availability, dividerAbove: kind == .video, options: $options)
-                CodecRows(
-                    kind: kind, quality: quality, availability: availability,
-                    dividerAbove: kind == .video || !availability.audioTracks(codec: options.audioCodec).isEmpty,
-                    options: $options)
+                if kind == .audio { AudioFormatRows(options: $options) }
+                AudioTrackRow(availability: availability, options: $options)
+                // Converting starts from the best codec, whichever that is.
+                if kind == .video || options.audioFormat == .original {
+                    CodecRows(kind: kind, quality: quality, availability: availability, options: $options)
+                }
                 if availability.supports(kind: kind, quality: quality, options: options) {
                     Divider()
                     SizeRow(bytes: availability.estimatedSize(kind: kind, quality: quality, options: options))
@@ -146,6 +162,7 @@ struct FormatCard: View {
 struct PlaylistFormatCard: View {
     @Binding var kind: MediaKind
     @Binding var quality: Quality
+    @Binding var options: DownloadOptions
 
     private static let qualities = [0, 2160, 1440, 1080, 720, 480].compactMap(Quality.init(rawValue:))
     private var qualities: [Quality] {
@@ -166,7 +183,43 @@ struct PlaylistFormatCard: View {
                     }
                 }
                 .optionCard()
+            } else {
+                VStack(spacing: 0) { AudioFormatRows(options: $options) }.optionCard()
             }
+        }
+    }
+}
+
+/// The file an audio download becomes, and an MP3's bitrate.
+private struct AudioFormatRows: View {
+    @Binding var options: DownloadOptions
+
+    var body: some View {
+        OptionMenuRow(title: "Format", value: options.audioFormat.label) {
+            ForEach(AudioFormat.allCases, id: \.self) { format in
+                MenuChoice(
+                    title: format.label, detail: format.summary, value: format, selection: $options.audioFormat)
+            }
+        }
+        if options.audioFormat == .mp3 {
+            Divider()
+            OptionMenuRow(title: "Bitrate", value: "\(options.mp3Bitrate) kbps") {
+                Picker("Bitrate", selection: $options.mp3Bitrate) {
+                    ForEach(AudioFormat.mp3Bitrates, id: \.self) { Text("\($0) kbps").tag($0) }
+                }
+            }
+        }
+    }
+}
+
+extension AudioFormat {
+    /// What sets it apart, in a few words.
+    fileprivate var summary: String {
+        switch self {
+        case .original: "The website’s own audio"
+        case .mp3: "Plays on everything"
+        case .flac: "Lossless, larger files"
+        case .wav: "Uncompressed, largest files"
         }
     }
 }
@@ -190,7 +243,6 @@ private struct SizeRow: View {
 /// each track's sample rate and channels underneath.
 private struct AudioTrackRow: View {
     let availability: CodecAvailability
-    let dividerAbove: Bool
     @Binding var options: DownloadOptions
 
     var body: some View {
@@ -198,25 +250,17 @@ private struct AudioTrackRow: View {
         if let best = tracks.first {
             let languages = availability.hasMultipleAudioLanguages
             let current = availability.selectedAudioTrack(options) ?? best
-            if dividerAbove { Divider() }
+            Divider()
             OptionMenuRow(title: "Audio", value: current.label(showingLanguage: languages)) {
-                Picker("Audio", selection: $options.audioTrack) {
-                    item("Best", detail: best, languages: languages).tag(String?.none)
-                    ForEach(tracks) { track in
-                        item(track.label(showingLanguage: languages), detail: track, languages: false)
-                            .tag(String?.some(track.id))
-                    }
+                MenuChoice(
+                    title: "Best", detail: best.label(showingLanguage: languages), value: String?.none,
+                    selection: $options.audioTrack)
+                ForEach(tracks) { track in
+                    MenuChoice(
+                        title: track.label(showingLanguage: languages), detail: track.details, value: track.id,
+                        selection: $options.audioTrack)
                 }
             }
-        }
-    }
-
-    /// A menu row: the choice, with the track's details as its subtitle.
-    private func item(_ title: String, detail track: AudioTrackChoice, languages: Bool) -> some View {
-        let parts = [title == "Best" ? track.label(showingLanguage: languages) : nil, track.details]
-        return VStack {
-            Text(title)
-            Text(parts.compactMap { $0 }.joined(separator: " · "))
         }
     }
 }
@@ -226,7 +270,6 @@ private struct CodecRows: View {
     let kind: MediaKind
     let quality: Quality
     let availability: CodecAvailability
-    let dividerAbove: Bool
     @Binding var options: DownloadOptions
     @State private var expanded = false
 
@@ -241,7 +284,7 @@ private struct CodecRows: View {
     }
 
     var body: some View {
-        if dividerAbove { Divider() }
+        Divider()
         if kind == .video && hasAudio {
             Button {
                 withAnimation(.snappy) { expanded.toggle() }

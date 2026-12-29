@@ -226,9 +226,54 @@ final class MediaEngine: @unchecked Sendable {
             return try decodeBridgeReply(raw, as: SavedMediaInfo.self)
         }
     }
+    /// Passes the bridge's progress on. Kept alive by the call it reports on.
+    private final class ProcessingReporter {
+        let callback: @Sendable (ProcessingPhase, Double?) -> Void
+        init(_ callback: @escaping @Sendable (ProcessingPhase, Double?) -> Void) { self.callback = callback }
+
+        static let status: WrathStatus = { phase, value, context in
+            guard let context, let stage = ProcessingPhase(rawValue: phase) else { return }
+            Unmanaged<ProcessingReporter>.fromOpaque(context).takeUnretainedValue().callback(
+                stage, value.isFinite && value >= 0 ? min(1, value) : nil)
+        }
+    }
+
+    /// Reads a NUL-terminated C string the bridge wrote into a fixed buffer.
+    private static func text(_ buffer: [CChar]) -> String {
+        String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+    }
+
+    /// Saves the audio of a local file as an MP3, FLAC or WAV file next to `output`, returning the new file.
+    func convert(
+        _ input: URL, output: URL, to format: AudioFormat, bitrate: Int, title: String, artist: String, cover: URL?,
+        segments: [SponsorSegment], token: OperationToken,
+        progress: @escaping @Sendable (ProcessingPhase, Double?) -> Void
+    ) async throws -> URL {
+        let native: WrathAudioFormat =
+            switch format {
+            case .original: throw EngineFailure(message: "Choose a format to convert to.")
+            case .mp3: WRATH_MP3
+            case .flac: WRATH_FLAC
+            case .wav: WRATH_WAV
+            }
+        let file = output.appendingPathExtension(format.rawValue)
+        return try await dispatch(on: processingQueue) {
+            let reporter = ProcessingReporter(progress)
+            var error = [CChar](repeating: 0, count: 512)
+            let nativeSegments = segments.map { WrathSegment(start: $0.start, end: $0.end) }
+            let result = wrath_convert_audio(
+                input.path, file.path, native, Int32(bitrate), title, artist, cover?.path ?? "", nativeSegments,
+                Int32(nativeSegments.count), token.pointer, Unmanaged.passUnretained(reporter).toOpaque(), &error,
+                Int32(error.count), ProcessingReporter.status)
+            withExtendedLifetime(reporter) {}
+            if result < 0 { throw EngineFailure(message: Self.text(error)) }
+            return file
+        }
+    }
+
     /// Combines one or two local files into `output`, returning the file with its chosen extension.
     func remux(
-        inputs: [URL], output: URL, audioOnly: Bool, token: OperationToken,
+        inputs: [URL], output: URL, audioOnly: Bool, title: String, artist: String, token: OperationToken,
         cover: URL?, segments: [SponsorSegment], subtitle: MediaSubtitle?,
         progress: @escaping @Sendable (ProcessingPhase, Double?) -> Void
     ) async throws -> URL {
@@ -236,16 +281,8 @@ final class MediaEngine: @unchecked Sendable {
             throw EngineFailure(message: "Media processing needs one or two inputs.")
         }
         let second = inputs.dropFirst().first
-        /// Reads a NUL-terminated C string the bridge wrote into a fixed buffer.
-        @Sendable func text(_ buffer: [CChar]) -> String {
-            String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
-        }
         return try await dispatch(on: processingQueue) {
-            final class Reporter {
-                let callback: @Sendable (ProcessingPhase, Double?) -> Void
-                init(_ c: @escaping @Sendable (ProcessingPhase, Double?) -> Void) { callback = c }
-            }
-            let reporter = Reporter(progress)
+            let reporter = ProcessingReporter(progress)
             let context = Unmanaged.passUnretained(reporter).toOpaque()
             var error = [CChar](repeating: 0, count: 512)
             var ext = [CChar](repeating: 0, count: 16)
@@ -264,17 +301,12 @@ final class MediaEngine: @unchecked Sendable {
                         token.pointer, context, &error, Int32(error.count), &ext, Int32(ext.count),
                         cover?.path ?? "", buffer.baseAddress, Int32(buffer.count),
                         captions.baseAddress, Int32(captions.count), subtitle?.language ?? "und",
-                        subtitle?.name ?? "Subtitles",
-                        { phase, value, context in
-                            guard let context, let stage = ProcessingPhase(rawValue: phase) else { return }
-                            Unmanaged<Reporter>.fromOpaque(context).takeUnretainedValue().callback(
-                                stage, value.isFinite && value >= 0 ? min(1, value) : nil)
-                        })
+                        subtitle?.name ?? "Subtitles", title, artist, ProcessingReporter.status)
                 }
             }
             withExtendedLifetime(reporter) {}
-            if result < 0 { throw EngineFailure(message: text(error)) }
-            return output.appendingPathExtension(text(ext))
+            if result < 0 { throw EngineFailure(message: Self.text(error)) }
+            return output.appendingPathExtension(Self.text(ext))
         }
     }
 }

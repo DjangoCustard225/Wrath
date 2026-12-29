@@ -19,6 +19,9 @@ FFMPEG_SHA = 'd3be77423948ceb178a11129701718c1727810aa31b04ce224b576f5c3cbfd9f'
 CURL_URL = ('https://github.com/lexiforest/curl-impersonate/releases/download/v2.4.2/'
             'libcurl-impersonate-v2.4.2.ios-xcframework.tar.gz')
 CURL_SHA = '8732e8fdb85e1f048537acfdf51a82aa39b9111897efe6516ca9aeb3aa635656'
+# FFmpeg can't write MP3 without it.
+LAME_URL = 'https://downloads.sourceforge.net/project/lame/lame/4.1/lame-4.1.tar.gz'
+LAME_SHA = '9e429838b6f7d222c1c8b13aba22adf51a3dbb5e85ef835a1a9dc3d17967bb11'
 
 
 def download(url, sha, filename):
@@ -93,6 +96,25 @@ def prepare_curl(dependencies):
     return curl
 
 
+def prepare_lame(dependencies):
+    """The encoder's sources, built with the app. Dependencies/Lame/config.h stands in for its configure script."""
+    lame = dependencies / 'Lame'
+    if is_current(lame / '.prepared-sha256', LAME_SHA):
+        return lame
+    with tempfile.TemporaryDirectory() as staging, tarfile.open(download(LAME_URL, LAME_SHA, 'Lame.tar.gz')) as source:
+        source.extractall(staging, filter='data')
+        root = next(Path(staging).iterdir())
+        for name in ('libmp3lame', 'include'):
+            shutil.rmtree(lame / name, ignore_errors=True)
+            # Reading MP3s, which FFmpeg does, needs more than these.
+            shutil.copytree(root / name, lame / name, ignore=lambda folder, names: [
+                name for name in names
+                if name == 'mpglib_interface.c' or not (name.endswith(('.c', '.h')) or (Path(folder) / name).is_dir())])
+        shutil.copyfile(root / 'COPYING', lame / 'COPYING')
+    (lame / '.prepared-sha256').write_text(LAME_SHA)
+    return lame
+
+
 def prepare_packages(dependencies):
     packages = ROOT / 'Wrath/Resources/packages'
     # Start empty, so files from an earlier version of a package never ship.
@@ -119,7 +141,7 @@ def prepare_packages(dependencies):
     return packages
 
 
-def copy_licenses(python, ffmpeg, curl, packages):
+def copy_licenses(python, ffmpeg, curl, lame, packages):
     licenses = ROOT / 'Wrath/Resources/Licenses'
     licenses.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(ffmpeg / 'LICENSE', licenses / 'FFmpeg.txt')
@@ -128,6 +150,7 @@ def copy_licenses(python, ffmpeg, curl, packages):
             name = file.name if file.suffix == '.txt' else file.name + '.txt'
             shutil.copyfile(file, licenses / ('FFmpeg-' + name))
     shutil.copyfile(python / 'lib/python3.13/LICENSE.txt', licenses / 'Python.txt')
+    shutil.copyfile(lame / 'COPYING', licenses / 'LAME.txt')
     for file in curl.glob('LICENSE*'):
         shutil.copyfile(file, licenses / f'curl-impersonate-{file.name}.txt')
     for folder in packages.glob('*.dist-info'):
@@ -141,8 +164,9 @@ def prepare():
     python = prepare_python(dependencies)
     ffmpeg = prepare_ffmpeg(dependencies)
     curl = prepare_curl(dependencies)
+    lame = prepare_lame(dependencies)
     packages = prepare_packages(dependencies)
-    copy_licenses(python, ffmpeg, curl, packages)
+    copy_licenses(python, ffmpeg, curl, lame, packages)
     print('Pinned dependencies prepared.', flush=True)
 
 

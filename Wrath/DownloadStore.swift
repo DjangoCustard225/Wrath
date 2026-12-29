@@ -615,32 +615,51 @@ import WrathCore
     ) async throws -> URL {
         // Media bytes are already local; FFmpeg only processes local inputs.
         let inputs = plan.tracks.map(\.url)
+        let conversion = await conversion(of: inputs, for: item, token: token)
+        defer { item.processingAttempt = nil }
         let processed = try await ArtworkRecovery.finish(cover: cover) { artwork in
+            if let conversion {
+                return try await MediaEngine.shared.convert(
+                    inputs[0], output: directory.appendingPathComponent("finished"), to: conversion,
+                    bitrate: item.job.effectiveOptions.mp3Bitrate, title: plan.title, artist: plan.author,
+                    cover: artwork, segments: plan.sponsorSegments ?? [], token: token,
+                    progress: beginProcessing(item))
+            }
             let captions = try await SubtitleRecovery.finish(subtitle: plan.subtitle) { subtitle in
-                let attempt = UUID()
-                item.processingAttempt = attempt
-                defer { if item.processingAttempt == attempt { item.processingAttempt = nil } }
-                return try await MediaEngine.shared.remux(
+                try await MediaEngine.shared.remux(
                     inputs: inputs, output: directory.appendingPathComponent("finished"),
-                    audioOnly: item.job.kind == .audio, token: token,
-                    cover: artwork, segments: plan.sponsorSegments ?? [], subtitle: subtitle
-                ) { [weak item] phase, progress in
-                    Task { @MainActor in
-                        guard let item, item.job.state == .processing, !item.isPaused,
-                            item.processingAttempt == attempt
-                        else { return }
-                        let samePhase = item.phase == phase
-                        item.phase = phase
-                        item.progressKnown = progress != nil
-                        item.progress = progress.map { samePhase ? max(item.progress, $0) : $0 } ?? 0
-                    }
-                }
+                    audioOnly: item.job.kind == .audio, title: plan.title, artist: plan.author, token: token,
+                    cover: artwork, segments: plan.sponsorSegments ?? [], subtitle: subtitle,
+                    progress: beginProcessing(item))
             }
             if let warning = captions.warning { addWarning(warning, to: item) }
             return captions.url
         }
         if let warning = processed.warning { addWarning(warning, to: item) }
         return processed.url
+    }
+
+    /// The file to convert a finished audio download to, or nil to keep the website's audio.
+    private func conversion(of inputs: [URL], for item: JobItem, token: OperationToken) async -> AudioFormat? {
+        guard item.job.kind == .audio, let input = inputs.first else { return nil }
+        let codec = await MediaEngine.shared.probe(input, token: token)?.audioCodec
+        return item.job.effectiveOptions.audioFormat.conversion(from: codec)
+    }
+
+    /// Returns what shows how far an attempt at processing is, ignoring anything that still arrives from an earlier one.
+    private func beginProcessing(_ item: JobItem) -> @Sendable (ProcessingPhase, Double?) -> Void {
+        let attempt = UUID()
+        item.processingAttempt = attempt
+        return { [weak item] phase, progress in
+            Task { @MainActor in
+                guard let item, item.job.state == .processing, !item.isPaused, item.processingAttempt == attempt
+                else { return }
+                let samePhase = item.phase == phase
+                item.phase = phase
+                item.progressKnown = progress != nil
+                item.progress = progress.map { samePhase ? max(item.progress, $0) : $0 } ?? 0
+            }
+        }
     }
 
     private func addWarning(_ warning: String, to item: JobItem) {

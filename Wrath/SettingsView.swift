@@ -28,6 +28,14 @@ struct SettingsView: View {
                     Picker("Video quality", selection: $store.quality) {
                         ForEach(qualities, id: \.self) { Text($0.label).tag($0) }
                     }
+                    Picker("Audio format", selection: $store.options.audioFormat) {
+                        ForEach(AudioFormat.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    if store.options.audioFormat == .mp3 {
+                        Picker("MP3 bitrate", selection: $store.options.mp3Bitrate) {
+                            ForEach(AudioFormat.mp3Bitrates, id: \.self) { Text("\($0) kbps").tag($0) }
+                        }
+                    }
                     Toggle("Notify when finished", isOn: $notifyWhenFinished)
                         .onChange(of: notifyWhenFinished) { _, enabled in
                             guard enabled else { return }
@@ -46,7 +54,9 @@ struct SettingsView: View {
                 } header: {
                     Text("Downloads")
                 } footer: {
-                    Text("Wrath uses the closest quality each video offers.")
+                    Text(
+                        "Wrath uses the closest quality each video offers. Original keeps the website’s own audio, which no conversion improves."
+                    )
                 }
                 Section {
                     Picker("Parallel downloading", selection: $parallelPieces) {
@@ -199,6 +209,7 @@ private struct AboutSettingsView: View {
                 LabeledContent("yt-dlp", value: AppVersion.component("yt-dlp"))
                 LabeledContent("FFmpeg", value: String(cString: wrath_ffmpeg_version()))
                 LabeledContent("gallery-dl", value: AppVersion.component("gallery-dl"))
+                LabeledContent("LAME", value: String(cString: wrath_lame_version()))
             }
             Section {
                 NavigationLink("Open-source licenses") { LicenseView().navigationBarTitleDisplayMode(.inline) }

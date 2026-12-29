@@ -6,6 +6,8 @@ Dependencies/Python.xcframework/
 Dependencies/PythonExtensions/
 Dependencies/CurlImpersonate/
 Dependencies/FFmpegBuild/Sources/
+Dependencies/Lame/*
+!Dependencies/Lame/config.h
 Dependencies/FFmpegBuild/.build/
 Dependencies/FFmpegBuild/.prepared-sha256
 Wrath/Resources/packages/

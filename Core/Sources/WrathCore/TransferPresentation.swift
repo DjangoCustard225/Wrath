@@ -29,7 +29,7 @@ public struct TransferPresentationMeter {
 
 public enum ProcessingPhase: Int32, Sendable {
     case preparing = 0
-    case cutting, subtitles, artwork, copying, finalizing, saving
+    case cutting, subtitles, artwork, copying, finalizing, saving, converting
     public var label: String {
         switch self {
         case .preparing: "Preparing file"
@@ -39,6 +39,7 @@ public enum ProcessingPhase: Int32, Sendable {
         case .copying: "Writing media"
         case .finalizing: "Finalizing file"
         case .saving: "Saving file"
+        case .converting: "Converting audio"
         }
     }
 }

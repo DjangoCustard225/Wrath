@@ -56,7 +56,7 @@ int wrath_remux(const char *first, const char *second, const char *output, int a
                 char *extension, int extension_size, const char *cover_path,
                 const WrathSegment *segments, int segment_count,
                 const WrathSubtitleCue *subtitles, int subtitle_count, const char *language, const char *subtitle_name,
-                WrathStatus status) {
+                const char *title, const char *artist, WrathStatus status) {
     Input inputs[2] = {0}; int count=0, result=0;
     AVFormatContext *out=NULL;
     AVPacket *picture=NULL;
@@ -142,6 +142,8 @@ int wrath_remux(const char *first, const char *second, const char *output, int a
             stream->time_base=source->time_base; inputs[i].destination_indices[j]=stream->index;
         }
     }
+    if(title && title[0]) av_dict_set(&out->metadata,"title",title,0);
+    if(artist && artist[0]) av_dict_set(&out->metadata,"artist",artist,0);
     if(cut_count>0) {
         av_dict_set(&out->metadata,"comment","Uses SponsorBlock data from https://sponsor.ajay.app/ (CC BY-NC-SA 4.0).",0);
     }

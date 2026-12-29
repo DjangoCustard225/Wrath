@@ -16,6 +16,43 @@ public enum AudioCodec: String, Codable, CaseIterable, Sendable {
     case automatic, aac, opus
     public var label: String { self == .automatic ? "Automatic" : rawValue.uppercased() }
 }
+/// The kind of file an audio download becomes.
+public enum AudioFormat: String, Codable, CaseIterable, Sendable {
+    /// The website's own audio, untouched.
+    case original
+    case mp3, flac, wav
+
+    /// Kilobits per second offered for MP3, best first.
+    public static let mp3Bitrates = [320, 256, 192, 128]
+
+    public var label: String { self == .original ? "Original" : rawValue.uppercased() }
+
+    /// What to convert audio in `codec`, as FFmpeg names it, to. Nil when its file can be kept as it is.
+    public func conversion(from codec: String?) -> AudioFormat? {
+        guard self == .original else { return self }
+        // An MP3 is copied unchanged. The others go into files that lose nothing either.
+        return switch codec {
+        case nil, "aac", "alac", "opus": nil
+        case "mp3": .mp3
+        case let codec? where codec.hasPrefix("pcm"): .wav
+        default: .flac
+        }
+    }
+
+    /// About how many bytes `seconds` of audio take, or nil for the original.
+    func estimatedBytes(seconds: Double, bitrate: Int, sampleRate: Int?, channels: Int?) -> Int64? {
+        let uncompressed = Double(sampleRate ?? 48_000) * Double(min(2, channels ?? 2)) * 2
+        let perSecond: Double? =
+            switch self {
+            case .original: nil
+            case .mp3: Double(bitrate) * 125
+            // Music usually shrinks to a little over half.
+            case .flac: uncompressed * 0.6
+            case .wav: uncompressed
+            }
+        return perSecond.flatMap { Int64(exactly: ($0 * seconds).rounded()) }
+    }
+}
 public enum SponsorMode: String, Codable, Sendable {
     case off, remove
     /// Only in records from early builds, which could mark segments instead of removing them.
@@ -52,10 +89,13 @@ public struct DownloadOptions: Codable, Equatable, Sendable {
     public var sponsorCategories: Set<SponsorCategory> = [.sponsor]
     /// A specific audio track for this link, by format ID, or nil for the best one.
     public var audioTrack: String?
+    /// For audio downloads. Videos keep the website's audio.
+    public var audioFormat: AudioFormat = .original
+    public var mp3Bitrate = AudioFormat.mp3Bitrates[0]
     public init() {}
     private enum CodingKeys: String, CodingKey {
         case videoCodec, audioCodec, embedThumbnail, embedSubtitles, subtitleTrack, sponsorMode, sponsorCategories,
-            audioTrack
+            audioTrack, audioFormat, mp3Bitrate
     }
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -68,6 +108,8 @@ public struct DownloadOptions: Codable, Equatable, Sendable {
         sponsorCategories =
             try values.decodeIfPresent(Set<SponsorCategory>.self, forKey: .sponsorCategories) ?? [.sponsor]
         audioTrack = try values.decodeIfPresent(String.self, forKey: .audioTrack)
+        audioFormat = try values.decodeIfPresent(AudioFormat.self, forKey: .audioFormat) ?? .original
+        mp3Bitrate = try values.decodeIfPresent(Int.self, forKey: .mp3Bitrate) ?? AudioFormat.mp3Bitrates[0]
     }
     /// Applies only the settings that differ between `old` and `new`, keeping every other saved setting.
     /// Editing a link's adjusted options this way never saves an adjustment the user didn't make.
@@ -84,6 +126,8 @@ public struct DownloadOptions: Codable, Equatable, Sendable {
         apply(\.sponsorMode)
         apply(\.sponsorCategories)
         apply(\.audioTrack)
+        apply(\.audioFormat)
+        apply(\.mp3Bitrate)
         return result
     }
 

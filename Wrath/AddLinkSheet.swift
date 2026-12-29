@@ -190,7 +190,7 @@ struct AddLinkSheet: View {
                 if let gallery = availability.gallery {
                     GalleryCard(gallery: gallery)
                 } else if let playlist = availability.playlist {
-                    PlaylistFormatCard(kind: kindChoice, quality: qualityChoice)
+                    PlaylistFormatCard(kind: kindChoice, quality: qualityChoice, options: optionsChoice)
                     ExtrasCard(
                         availability: availability, kind: current.kind, isYouTube: hasYouTubeVideos,
                         options: optionsChoice)
