@@ -43,7 +43,7 @@ char *wrath_probe_media(const char *path, WrathToken *token) {
         if(stream->codecpar->codec_type==AVMEDIA_TYPE_AUDIO && !audio) audio=stream->codecpar;
     }
     AVBPrint json;
-    av_bprint_init(&json,256,65536);
+    av_bprint_init(&json,256,1<<20);
     av_bprintf(&json,"{\"duration\":");
     if(input->duration!=AV_NOPTS_VALUE && input->duration>0) av_bprintf(&json,"%.6f",input->duration/(double)AV_TIME_BASE);
     else av_bprintf(&json,"null");
@@ -61,6 +61,16 @@ char *wrath_probe_media(const char *path, WrathToken *token) {
         if(!name) name=av_dict_get(stream->metadata,"handler_name",NULL,0);
         av_bprintf(&json,"%s{\"language\":",count++ ? "," : ""); json_string(&json,language ? language->value : NULL);
         av_bprintf(&json,",\"name\":"); json_string(&json,name ? name->value : NULL);
+        av_bprintf(&json,"}");
+    }
+    av_bprintf(&json,"],\"chapters\":[");
+    count=0;
+    for(unsigned i=0;i<input->nb_chapters && i<500;i++) {
+        AVChapter *chapter=input->chapters[i];
+        AVDictionaryEntry *title=av_dict_get(chapter->metadata,"title",NULL,0);
+        double start=chapter->start*av_q2d(chapter->time_base);
+        if(!title || !title->value[0] || !isfinite(start) || start<0) continue;
+        av_bprintf(&json,"%s{\"start\":%.3f,\"title\":",count++ ? "," : "",start); json_string(&json,title->value);
         av_bprintf(&json,"}");
     }
     av_bprintf(&json,"]}");

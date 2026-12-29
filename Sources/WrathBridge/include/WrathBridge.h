@@ -23,6 +23,8 @@ typedef void (*WrathStatus)(int phase, double progress, void *context);
 char *wrath_probe_media(const char *path, WrathToken *token);
 typedef struct { double start; double end; } WrathSegment;
 typedef struct { double start; double end; const char *text; } WrathSubtitleCue;
+// In order, each ending where the next starts. Times are those of the downloaded file, before `segments` are left out.
+typedef struct { double start; double end; const char *title; } WrathChapter;
 // Remuxes one or two local files into `output` plus the chosen extension, leaving out `segments`. Returns a
 // negative value and fills `error` on failure. `status` receives a ProcessingPhase and progress in 0...1 (or -1).
 int wrath_remux(const char *first, const char *second, const char *output, int audio_only,
@@ -30,12 +32,14 @@ int wrath_remux(const char *first, const char *second, const char *output, int a
                 char *extension, int extension_size, const char *cover_path,
                 const WrathSegment *segments, int segment_count,
                 const WrathSubtitleCue *subtitles, int subtitle_count, const char *language, const char *subtitle_name,
-                const char *title, const char *artist, WrathStatus status);
+                const char *title, const char *artist, const WrathChapter *chapters, int chapter_count,
+                WrathStatus status);
 typedef enum { WRATH_MP3, WRATH_FLAC, WRATH_WAV } WrathAudioFormat;
 // Saves the audio of a local file at `destination`, leaving out `segments`. `bitrate`, in kilobits per second, is for
 // MP3. Fails and reports progress as wrath_remux does.
 int wrath_convert_audio(const char *path, const char *destination, WrathAudioFormat format, int bitrate,
-                        const char *title, const char *artist, const char *cover_path,
+                        const char *title, const char *artist, const WrathChapter *chapters, int chapter_count,
+                        const char *cover_path,
                         const WrathSegment *segments, int segment_count, WrathToken *token, void *context,
                         char *error, int error_size, WrathStatus status);
 #endif

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import requests
 
-from . import reddit
+from . import posts, reddit
 from .runtime import checkpoint, report, retry_wait
 from .signin import browser_agent, cookie_jar
 from .urls import domain_matches, hostname
@@ -92,16 +92,26 @@ def _remember(key, catalog):
     GALLERY_CACHE[key] = (time.monotonic(), catalog)
 
 
-def _title_and_author(metadata, extractor_name):
-    title = metadata.get('title') or metadata.get('description') or metadata.get('caption') or ''
-    if not title and extractor_name == 'DirectlinkExtractor':
-        title = metadata.get('filename') or ''
+# Where websites keep a post's text. A photo's own "description" can be its text for blind people instead, so this
+# is only for what describes the whole post.
+POST_TEXTS = ('content', 'text', 'selftext', 'caption', 'description', 'body')
+
+
+def _describe(catalog, metadata, extractor_name, post):
+    """Fills in the post's title, author and text from `metadata`, which describes all of it if `post` is set."""
+    title = metadata.get('title')
+    texts = [metadata.get(key) for key in POST_TEXTS] if post else []
+    text = next((text for text in texts if isinstance(text, str) and text.strip()), '')
+    if not text:
+        title = title or metadata.get('description') or metadata.get('caption')
+        if not title and extractor_name == 'DirectlinkExtractor':
+            title = metadata.get('filename')
+    catalog['title'], catalog['text'] = posts.title_and_text(title, text)
     user = (metadata.get('author') or metadata.get('user') or metadata.get('uploader')
             or metadata.get('username') or '')
     if isinstance(user, dict):
-        user = user.get('name') or user.get('username') or ''
-    return (str(title).strip()[:300] if isinstance(title, str) else '',
-            str(user)[:120] if isinstance(user, str) else '')
+        user = next((user[key] for key in ('name', 'displayName', 'username', 'handle') if user.get(key)), '')
+    catalog['author'] = user[:120] if isinstance(user, str) else ''
 
 
 def _wait_briefly(url):
@@ -122,7 +132,7 @@ class _Collector:
     def __init__(self, data, context):
         self.data = data
         self.context = context
-        self.catalog = dict(files=[], sessions=[], title='', author='', skippedVideos=0)
+        self.catalog = dict(files=[], sessions=[], title='', author='', text='', skippedVideos=0)
         self.visited = set()
         self.media_seen = set()
         self.access = data.get('signIn', {})
@@ -241,7 +251,7 @@ class _Collector:
             return
         metadata = message[2]
         if not catalog['title']:
-            catalog['title'], catalog['author'] = _title_and_author(metadata, instance.__class__.__name__)
+            _describe(catalog, metadata, instance.__class__.__name__, message[0] == Message.Directory)
         if message[0] != Message.Url:
             return
         url = message[1]
@@ -436,7 +446,7 @@ def download_gallery(data, context):
     if catalog is None:
         raise ValueError('No supported photos were found. Check the post link again.')
     plan = dict(title=catalog['title'], author=catalog['author'], thumbnail=_thumbnail(catalog),
-                tracks=[], galleryFiles=[], warnings=[])
+                postText=catalog['text'], tracks=[], galleryFiles=[], warnings=[])
     if catalog['skippedVideos']:
         plan['warnings'].append('Some attachments were not included')
     # Files collect in one folder, which survives a failed attempt, then move to the finished gallery.

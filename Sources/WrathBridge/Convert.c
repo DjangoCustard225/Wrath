@@ -46,7 +46,10 @@ static void add(Bytes *bytes, const void *data, size_t size) {
 static void add_big(Bytes *bytes, uint32_t value) { uint8_t raw[4]; AV_WB32(raw,value); add(bytes,raw,4); }
 static void add_little(Bytes *bytes, uint32_t value) { uint8_t raw[4]; AV_WL32(raw,value); add(bytes,raw,4); }
 
-typedef struct { const char *title, *artist, *comment; Bytes cover; int png; } Tags;
+typedef struct {
+    const char *title, *artist, *comment; Bytes cover; int png;
+    WrathChapter *chapters; int chapter_count;
+} Tags;
 
 static int read_cover(const char *path, Tags *tags) {
     if(!path || !path[0]) return 0;
@@ -89,6 +92,27 @@ static void add_id3_text(Bytes *tag, const char *name, const char *text) {
     add_id3_frame(tag,name,&body);
     free(body.data);
 }
+static void add_id3_chapters(Bytes *tag, const Tags *tags) {
+    if(!tags->chapter_count) return;
+    // The list of them, which is ordered and not part of another. It counts them in one byte.
+    Bytes list={0};
+    add(&list,"toc\0\3",5); add(&list,&(uint8_t){tags->chapter_count},1);
+    for(int i=0;i<tags->chapter_count;i++) {
+        const WrathChapter *chapter=&tags->chapters[i];
+        char name[16];
+        snprintf(name,sizeof(name),"chp%d",i);
+        add(&list,name,strlen(name)+1);
+        Bytes body={0};
+        add(&body,name,strlen(name)+1);
+        add_big(&body,(uint32_t)llround(chapter->start*1000)); add_big(&body,(uint32_t)llround(chapter->end*1000));
+        add_big(&body,UINT32_MAX); add_big(&body,UINT32_MAX); // Its place in bytes, which the times already give.
+        add_id3_text(&body,"TIT2",chapter->title);
+        add_id3_frame(tag,"CHAP",&body);
+        free(body.data);
+    }
+    add_id3_frame(tag,"CTOC",&list);
+    free(list.data);
+}
 static Bytes id3_tag(const Tags *tags) {
     Bytes tag={0};
     add(&tag,"ID3\3\0\0\0\0\0\0",10);
@@ -103,6 +127,7 @@ static Bytes id3_tag(const Tags *tags) {
         add_id3_frame(&tag,"APIC",&body);
         free(body.data);
     }
+    add_id3_chapters(&tag,tags);
     // The size leaves out this header, and uses seven bits of each byte.
     if(!tag.failed) for(int i=0;i<4;i++) tag.data[6+i]=(tag.size-10)>>(7*(3-i))&0x7f;
     return tag;
@@ -125,10 +150,19 @@ static Bytes flac_header(const Tags *tags) {
     add_flac_block(&header,0,&info);
     int title=tags->title && tags->title[0], artist=tags->artist && tags->artist[0], comment=tags->comment && tags->comment[0];
     add_little(&comments,5); add(&comments,"Wrath",5);
-    add_little(&comments,title+artist+comment);
+    add_little(&comments,title+artist+comment+2*tags->chapter_count);
     if(title) add_vorbis_comment(&comments,"TITLE=",tags->title);
     if(artist) add_vorbis_comment(&comments,"ARTIST=",tags->artist);
     if(comment) add_vorbis_comment(&comments,"COMMENT=",tags->comment);
+    for(int i=0;i<tags->chapter_count;i++) {
+        long long start=llround(tags->chapters[i].start*1000);
+        char name[32], time[32];
+        snprintf(name,sizeof(name),"CHAPTER%03d=",i+1);
+        snprintf(time,sizeof(time),"%02lld:%02lld:%02lld.%03lld",start/3600000,start/60000%60,start/1000%60,start%1000);
+        add_vorbis_comment(&comments,name,time);
+        snprintf(name,sizeof(name),"CHAPTER%03dNAME=",i+1);
+        add_vorbis_comment(&comments,name,tags->chapters[i].title);
+    }
     size_t last=header.size;
     add_flac_block(&header,4,&comments);
     free(comments.data);
@@ -439,11 +473,12 @@ static int decode(Input *input, Output *output, const AVPacket *packet, int bitr
 }
 
 int wrath_convert_audio(const char *path, const char *destination, WrathAudioFormat format, int bitrate,
-                        const char *title, const char *artist, const char *cover_path,
+                        const char *title, const char *artist, const WrathChapter *chapters, int chapter_count,
+                        const char *cover_path,
                         const WrathSegment *segments, int segment_count, WrathToken *token, void *context,
                         char *error, int error_size, WrathStatus status) {
     Input input={0};
-    Tags tags={title,artist,NULL,{0},0};
+    Tags tags={.title=title,.artist=artist};
     Output output={.format=format,.tags=&tags};
     av_log_set_level(AV_LOG_ERROR);
     if(status) status(0,-1,context);
@@ -457,6 +492,9 @@ int wrath_convert_audio(const char *path, const char *destination, WrathAudioFor
     result=wrath_prepare_segments(NULL,-1,duration,segments,segment_count,token,&input.cuts,&input.cut_count);
     if(result<0) goto done;
     if(input.cut_count) tags.comment=SPONSORBLOCK_CREDIT;
+    result=wrath_place_chapters(chapters,FFMIN(chapter_count,255),input.cuts,input.cut_count,duration,
+                                &tags.chapters,&tags.chapter_count);
+    if(result<0) goto done;
     if((result=read_cover(cover_path,&tags))<0) goto done;
     errno=0;
     if(!(output.file=fopen(destination,"wb"))) { result=AVERROR(errno); goto done; }
@@ -500,6 +538,6 @@ done:
     av_freep(&input.data);
     swr_free(&input.converter); av_channel_layout_uninit(&input.layout);
     avcodec_free_context(&input.decoder); av_frame_free(&input.frame); av_packet_free(&input.packet);
-    avformat_close_input(&input.format); av_free(input.cuts); free(tags.cover.data);
+    avformat_close_input(&input.format); av_free(input.cuts); av_free(tags.chapters); free(tags.cover.data);
     return result;
 }

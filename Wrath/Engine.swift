@@ -35,6 +35,36 @@ struct DownloadEvent: Decodable, Sendable {
     let isVideo: Bool?
 }
 
+/// What a finished file says about itself.
+struct MediaTags: Sendable {
+    let title: String
+    let artist: String
+    let chapters: [MediaChapter]
+
+    init(_ plan: MediaPlan) {
+        title = plan.title
+        artist = plan.author
+        chapters = plan.chapters ?? []
+    }
+
+    /// Calls `body` with the chapters as the bridge takes them, which stay valid only until it returns.
+    func withChapters<Result>(_ body: (UnsafeBufferPointer<WrathChapter>) throws -> Result) rethrows -> Result {
+        try withCStrings(chapters.map(\.title)) { titles in
+            try zip(chapters, titles).map { WrathChapter(start: $0.start, end: $0.end, title: $1) }
+                .withUnsafeBufferPointer(body)
+        }
+    }
+}
+
+/// Calls `body` with C copies of `texts`, freed when it returns.
+private func withCStrings<Result>(
+    _ texts: [String], _ body: ([UnsafePointer<CChar>?]) throws -> Result
+) rethrows -> Result {
+    let copies = texts.map { strdup($0) }
+    defer { for copy in copies { free(copy) } }
+    return try body(copies.map { UnsafePointer($0) })
+}
+
 final class MediaEngine: @unchecked Sendable {
     static let shared = MediaEngine()
 
@@ -246,7 +276,7 @@ final class MediaEngine: @unchecked Sendable {
 
     /// Saves the audio of a local file as an MP3, FLAC or WAV file next to `output`, returning the new file.
     func convert(
-        _ input: URL, output: URL, to format: AudioFormat, bitrate: Int, title: String, artist: String, cover: URL?,
+        _ input: URL, output: URL, to format: AudioFormat, bitrate: Int, tags: MediaTags, cover: URL?,
         segments: [SponsorSegment], token: OperationToken,
         progress: @escaping @Sendable (ProcessingPhase, Double?) -> Void
     ) async throws -> URL {
@@ -262,10 +292,13 @@ final class MediaEngine: @unchecked Sendable {
             let reporter = ProcessingReporter(progress)
             var error = [CChar](repeating: 0, count: 512)
             let nativeSegments = segments.map { WrathSegment(start: $0.start, end: $0.end) }
-            let result = wrath_convert_audio(
-                input.path, file.path, native, Int32(bitrate), title, artist, cover?.path ?? "", nativeSegments,
-                Int32(nativeSegments.count), token.pointer, Unmanaged.passUnretained(reporter).toOpaque(), &error,
-                Int32(error.count), ProcessingReporter.status)
+            let result = tags.withChapters { chapters in
+                wrath_convert_audio(
+                    input.path, file.path, native, Int32(bitrate), tags.title, tags.artist, chapters.baseAddress,
+                    Int32(chapters.count), cover?.path ?? "", nativeSegments, Int32(nativeSegments.count),
+                    token.pointer, Unmanaged.passUnretained(reporter).toOpaque(), &error, Int32(error.count),
+                    ProcessingReporter.status)
+            }
             withExtendedLifetime(reporter) {}
             if result < 0 { throw EngineFailure(message: Self.text(error)) }
             return file
@@ -274,8 +307,8 @@ final class MediaEngine: @unchecked Sendable {
 
     /// Combines one or two local files into `output`, returning the file with its chosen extension.
     func remux(
-        inputs: [URL], output: URL, audioOnly: Bool, title: String, artist: String, token: OperationToken,
-        cover: URL?, segments: [SponsorSegment], subtitle: MediaSubtitle?,
+        inputs: [URL], output: URL, audioOnly: Bool, tags: MediaTags, token: OperationToken, cover: URL?,
+        segments: [SponsorSegment], subtitle: MediaSubtitle?,
         progress: @escaping @Sendable (ProcessingPhase, Double?) -> Void
     ) async throws -> URL {
         guard let first = inputs.first, inputs.count <= 2 else {
@@ -288,21 +321,17 @@ final class MediaEngine: @unchecked Sendable {
             var error = [CChar](repeating: 0, count: 512)
             var ext = [CChar](repeating: 0, count: 16)
             let nativeSegments = segments.map { WrathSegment(start: $0.start, end: $0.end) }
-            let texts = (subtitle?.cues ?? []).map { strdup($0.text) }
-            defer {
-                for text in texts { free(text) }
-            }
-            let nativeCues = zip(subtitle?.cues ?? [], texts).map {
-                WrathSubtitleCue(start: $0.0.start, end: $0.0.end, text: $0.1.map { UnsafePointer($0) })
-            }
-            let result = nativeSegments.withUnsafeBufferPointer { buffer in
-                nativeCues.withUnsafeBufferPointer { captions in
+            let cues = subtitle?.cues ?? []
+            let result = withCStrings(cues.map(\.text)) { texts in
+                let nativeCues = zip(cues, texts).map { WrathSubtitleCue(start: $0.start, end: $0.end, text: $1) }
+                return tags.withChapters { chapters in
                     wrath_remux(
                         first.path, second?.path ?? "", output.path, audioOnly ? 1 : 0,
                         token.pointer, context, &error, Int32(error.count), &ext, Int32(ext.count),
-                        cover?.path ?? "", buffer.baseAddress, Int32(buffer.count),
-                        captions.baseAddress, Int32(captions.count), subtitle?.language ?? "und",
-                        subtitle?.name ?? "Subtitles", title, artist, ProcessingReporter.status)
+                        cover?.path ?? "", nativeSegments, Int32(nativeSegments.count),
+                        nativeCues, Int32(nativeCues.count), subtitle?.language ?? "und",
+                        subtitle?.name ?? "Subtitles", tags.title, tags.artist, chapters.baseAddress,
+                        Int32(chapters.count), ProcessingReporter.status)
                 }
             }
             withExtendedLifetime(reporter) {}

@@ -15,6 +15,11 @@ int wrath_prepare_segments(AVFormatContext *video, int video_index, double durat
                           const WrathSegment *segments, int count, WrathToken *token,
                           WrathCut **cuts, int *cut_count);
 double wrath_removed_before(const WrathCut *cuts, int count, double time, int *skip);
+// Finds where chapters are once `cuts` are left out, without those that are mostly gone. Free `placed` with av_free;
+// it uses the titles in `chapters`.
+int wrath_place_chapters(const WrathChapter *chapters, int count, const WrathCut *cuts, int cut_count, double duration,
+                         WrathChapter **placed, int *placed_count);
+int wrath_add_chapters(AVFormatContext *output, const WrathChapter *chapters, int count);
 int wrath_add_artwork(AVFormatContext *output, const char *path, const char *extension, WrathToken *token, AVPacket **picture);
 typedef struct {
     WrathSubtitleCue *cues;

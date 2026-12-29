@@ -56,12 +56,14 @@ int wrath_remux(const char *first, const char *second, const char *output, int a
                 char *extension, int extension_size, const char *cover_path,
                 const WrathSegment *segments, int segment_count,
                 const WrathSubtitleCue *subtitles, int subtitle_count, const char *language, const char *subtitle_name,
-                const char *title, const char *artist, WrathStatus status) {
+                const char *title, const char *artist, const WrathChapter *chapters, int chapter_count,
+                WrathStatus status) {
     Input inputs[2] = {0}; int count=0, result=0;
     AVFormatContext *out=NULL;
     AVPacket *picture=NULL;
     WrathCut *cuts=NULL; int cut_count=0;
     WrathCaptions captions={0};
+    WrathChapter *placed=NULL; int placed_count=0;
     char destination[4096]={0};
     const char *stage="Media processing";
     av_log_set_level(AV_LOG_ERROR);
@@ -147,6 +149,9 @@ int wrath_remux(const char *first, const char *second, const char *output, int a
     if(cut_count>0) {
         av_dict_set(&out->metadata,"comment","Uses SponsorBlock data from https://sponsor.ajay.app/ (CC BY-NC-SA 4.0).",0);
     }
+    result=wrath_place_chapters(chapters,chapter_count,cuts,cut_count,duration,&placed,&placed_count);
+    if(result>=0) result=wrath_add_chapters(out,placed,placed_count);
+    if(result<0) goto done;
     stage="Subtitle embedding";
     if(subtitle_count>0 && !audio_only) {
         if(status) status(2,-1,context);
@@ -228,7 +233,7 @@ done:
         char reason[128]; av_strerror(result,reason,sizeof(reason));
         snprintf(error,error_size,"%s: %s",stage,reason);
     }
-    av_packet_free(&picture); av_free(cuts); av_free(captions.cues);
+    av_packet_free(&picture); av_free(cuts); av_free(captions.cues); av_free(placed);
     for(int i=0;i<2;i++) { av_packet_free(&inputs[i].packet); avformat_close_input(&inputs[i].format); }
     if(out) { if(out->pb) avio_closep(&out->pb); avformat_free_context(out); }
     if(result<0 && destination[0]) unlink(destination);

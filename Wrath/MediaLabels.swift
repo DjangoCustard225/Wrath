@@ -19,6 +19,8 @@ enum MediaLabels {
         if seconds >= 3600 { return String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60) }
         return String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
+    /// A place in a video, "0:00" at its start.
+    static func time(_ seconds: Double) -> String { seconds < 1 ? "0:00" : duration(seconds) ?? "0:00" }
     static func shortETA(_ value: Double) -> String? {
         guard value.isFinite, value > 0, value < 1e9 else { return nil }
         if value < 60 { return "< 1 min" }

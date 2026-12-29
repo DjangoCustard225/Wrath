@@ -3,6 +3,7 @@ import math
 import re
 import urllib.parse
 
+from .posts import chapters, post_text
 from .runtime import NO_INFO, check_cancelled
 from .subtitles import subtitle_catalog
 from .urls import thumbnail_url
@@ -89,7 +90,9 @@ def make_plan(info):
         raise ValueError('No compatible media tracks were found.')
     return dict(title=info.get('title') or info.get('id') or 'Download',
                 author=info.get('uploader') or info.get('channel') or '',
-                thumbnail=thumbnail_url(info), tracks=tracks)
+                thumbnail=thumbnail_url(info), tracks=tracks, chapters=chapters(info),
+                # What people write under a YouTube video is mostly links, and can be pages long.
+                postText='' if info.get('extractor_key') == 'Youtube' else post_text(info))
 
 
 def _positive(value):

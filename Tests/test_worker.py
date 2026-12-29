@@ -36,6 +36,7 @@ from wrath_worker import (  # noqa: E402
     javascript,
     lookup,
     playlists,
+    posts,
     reddit,
     runtime,
     signin,
@@ -216,7 +217,81 @@ class SignInTests(unittest.TestCase):
         self.assertIsNone(signin.browser_agent('https://example.com/', access, imitating=True))
 
 
+class PostTests(unittest.TestCase):
+    def test_a_post_without_a_title_is_called_by_the_first_line_of_its_text(self):
+        text = '✨\r\n  Golden hour in Lisbon  \n.\n.\n\n\n\n#lisbon #travel\n'
+        self.assertEqual(posts.title_and_text('', text),
+                         ('Golden hour in Lisbon', '✨\nGolden hour in Lisbon\n.\n.\n\n#lisbon #travel'))
+        # TikTok gives the text as the title.
+        self.assertEqual(posts.title_and_text(text, ''), posts.title_and_text('', text))
+        self.assertEqual(posts.title_and_text(None, '✨✨'), ('✨✨', ''))
+        self.assertEqual(posts.title_and_text(None, None), ('', ''))
+
+    def test_keeps_a_title_and_leaves_out_a_text_that_repeats_it(self):
+        self.assertEqual(posts.title_and_text('Our cat', 'She is 12.'), ('Our cat', 'She is 12.'))
+        self.assertEqual(posts.title_and_text('Our cat', ' Our cat\n'), ('Our cat', ''))
+        self.assertEqual(posts.title_and_text('', 'Our cat'), ('Our cat', ''))
+
+    def test_shortens_a_long_title_between_words_and_keeps_the_whole_text(self):
+        text = 'A sentence that goes on, ' * 40
+        title, kept = posts.title_and_text('', text)
+        self.assertEqual(kept, text.strip())
+        self.assertLessEqual(len(title), posts.SHORT_TITLE_LIMIT + 1)
+        self.assertRegex(title, r'\w…$')
+        self.assertEqual(len(posts.title_and_text('', '字' * 500)[0]), posts.SHORT_TITLE_LIMIT + 1)
+        self.assertEqual(len(posts.title_and_text('Title', '字' * 20_000)[1]), posts.TEXT_LIMIT + 1)
+
+    def test_reads_html_and_leaves_other_brackets_alone(self):
+        self.assertEqual(posts.title_and_text('Art', '<p>One &amp; two</p><p>See <a href="x">this</a><br/>End</p>')[1],
+                         'One & two\nSee this\nEnd')
+        self.assertEqual(posts.title_and_text('Art', 'I <3 this & <that>')[1], 'I <3 this & <that>')
+
+    def test_a_videos_text_is_kept_except_from_youtube(self):
+        info = dict(title='Video by someone', url='https://example.com/a.mp4', description='Full caption #tag')
+        self.assertEqual(formats.make_plan(info)['postText'], 'Full caption #tag')
+        self.assertEqual(formats.make_plan(info | dict(title='Full caption #tag'))['postText'], '')
+        self.assertEqual(formats.make_plan(info | dict(extractor_key='Youtube'))['postText'], '')
+        self.assertEqual(formats.make_plan(dict(title='No text', url=info['url']))['postText'], '')
+
+    def chapters(self, *chapters, duration=100):
+        entries = [dict(zip(('start_time', 'end_time', 'title'), chapter, strict=True)) for chapter in chapters]
+        return [(chapter['start'], chapter['end'], chapter['title'])
+                for chapter in posts.chapters(dict(chapters=entries, duration=duration))]
+
+    def test_reads_chapters_and_names_those_without_a_title(self):
+        self.assertEqual(
+            self.chapters((0, 10, '<Untitled Chapter 1>'), (10, 40, ' The \n start '), (40, 120, None)),
+            [(0, 10, 'Start'), (10, 40, 'The start'), (40, 100, 'Chapter 3')])
+        # Each ends where the next starts, and the last with the video.
+        self.assertEqual(self.chapters((0, None, 'A'), (50, None, 'B')), [(0, 50, 'A'), (50, 100, 'B')])
+
+    def test_leaves_out_chapters_that_make_no_sense(self):
+        self.assertEqual(self.chapters((0, 100, 'All of it')), [])
+        self.assertEqual(self.chapters((0, 50, 'A'), (50, None, 'B'), duration=None), [])
+        self.assertEqual(self.chapters((0, 50, 'A'), (0, 50, 'Again'), (50, 90, 'B'), (200, 300, 'After the end')),
+                         [(0, 50, 'A'), (50, 90, 'B')])
+        self.assertEqual(posts.chapters(dict(duration=5)), [])
+        many = [(second, second + 1, str(second)) for second in range(400)]
+        self.assertEqual(len(self.chapters(*many, duration=400)), posts.CHAPTER_LIMIT)
+
+
 class GalleryTests(unittest.TestCase):
+    def test_describes_a_post_by_its_own_text_not_that_of_a_photo(self):
+        def describe(metadata, post=True):
+            catalog = {}
+            gallery._describe(catalog, metadata, 'PostExtractor', post)
+            return catalog['title'], catalog['author'], catalog['text']
+
+        self.assertEqual(describe(dict(text='Launch day\nMore soon', author=dict(name='NASA'))),
+                         ('Launch day', 'NASA', 'Launch day\nMore soon'))
+        self.assertEqual(describe(dict(title='Our cat', selftext='She is 12.', author='someone')),
+                         ('Our cat', 'someone', 'She is 12.'))
+        # DeviantArt keeps the file's details under this name.
+        self.assertEqual(describe(dict(title='Art', content={'src': 'x'}, description='About it')),
+                         ('Art', '', 'About it'))
+        self.assertEqual(describe(dict(description='A rocket on a pad, seen from below'), post=False),
+                         ('A rocket on a pad, seen from below', '', ''))
+
     def test_accepts_the_short_links_apps_share(self):
         for url in ('https://www.reddit.com/r/pics/s/abc456GHIJ', 'https://pin.it/AbCdEf123',
                     'https://vm.tiktok.com/ZMabc123/', 'https://www.tiktok.com/t/ZTabc123/', 'https://flic.kr/p/2abcDE'):
@@ -676,7 +751,7 @@ class TransferTests(unittest.TestCase):
             session = requests.Session()
             files = [dict(url=f'{self.base}/{name}.jpg?signature={len(Site.requests)}', session=session,
                           headers={}, video=False) for name in 'abc']
-            return dict(files=files, sessions=[session], title='Post', author='', skippedVideos=0)
+            return dict(files=files, sessions=[session], title='Post', author='', text='', skippedVideos=0)
 
         with mock.patch.object(gallery, 'gallery_catalog', catalog), mock.patch.object(gallery, 'FILE_RETRIES', 1):
             Site.failing = {'/b.jpg': 503}

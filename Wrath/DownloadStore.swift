@@ -380,8 +380,11 @@ import WrathCore
     }
 
     /// Opens a saved video or audio file. Returns false when iOS can't play it.
-    func play(_ item: JobItem, staysInApp: Bool) async -> Bool {
-        await MediaPlayer.shared.play(item, staysInApp: staysInApp) { [keepAlive] in keepAlive.playerClosed() }
+    /// - Parameter start: Where to start, in seconds.
+    func play(_ item: JobItem, from start: Double = 0, staysInApp: Bool) async -> Bool {
+        await MediaPlayer.shared.play(item, from: start, staysInApp: staysInApp) { [keepAlive] in
+            keepAlive.playerClosed()
+        }
     }
 
     /// Call when a video in a gallery stops, as `play` does for the library's videos.
@@ -669,6 +672,7 @@ import WrathCore
         item.phase = .saving
         item.progressKnown = false
         item.job.warning = plan.warnings?.joined(separator: " · ")
+        item.job.postText = plan.postText
         try await publish(directory.appendingPathComponent("gallery"), of: plan, for: item)
         item.job.galleryFiles = galleryFiles
         item.job.bytes = galleryFiles.reduce(0) { $0 + $1.bytes }
@@ -679,6 +683,7 @@ import WrathCore
     {
         item.job.sponsorSegmentsFound = plan.sponsorSegments?.count ?? 0
         item.job.warning = plan.subtitleWarning
+        item.job.postText = plan.postText
         for warning in plan.warnings ?? [] { addWarning(warning, to: item) }
         try await pauseControl.wait()
         item.job.state = .processing
@@ -729,15 +734,15 @@ import WrathCore
             if let conversion {
                 return try await MediaEngine.shared.convert(
                     inputs[0], output: directory.appendingPathComponent("finished"), to: conversion,
-                    bitrate: item.job.effectiveOptions.mp3Bitrate, title: plan.title, artist: plan.author,
-                    cover: artwork, segments: plan.sponsorSegments ?? [], token: token,
+                    bitrate: item.job.effectiveOptions.mp3Bitrate, tags: MediaTags(plan), cover: artwork,
+                    segments: plan.sponsorSegments ?? [], token: token,
                     progress: beginProcessing(item))
             }
             let captions = try await SubtitleRecovery.finish(subtitle: plan.subtitle) { subtitle in
                 try await MediaEngine.shared.remux(
                     inputs: inputs, output: directory.appendingPathComponent("finished"),
-                    audioOnly: item.job.kind == .audio, title: plan.title, artist: plan.author, token: token,
-                    cover: artwork, segments: plan.sponsorSegments ?? [], subtitle: subtitle,
+                    audioOnly: item.job.kind == .audio, tags: MediaTags(plan), token: token, cover: artwork,
+                    segments: plan.sponsorSegments ?? [], subtitle: subtitle,
                     progress: beginProcessing(item))
             }
             if let warning = captions.warning { addWarning(warning, to: item) }

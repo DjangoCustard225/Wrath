@@ -79,6 +79,12 @@ public struct MediaSubtitle: Codable, Sendable {
     public let name: String
     public let cues: [SubtitleCue]
 }
+/// A part of a video, in the times of the downloaded file.
+public struct MediaChapter: Codable, Sendable {
+    public let start: Double
+    public let end: Double
+    public let title: String
+}
 public struct MediaPlan: Codable, Sendable {
     public let title: String
     public let author: String
@@ -89,6 +95,9 @@ public struct MediaPlan: Codable, Sendable {
     public let subtitleWarning: String?
     public let warnings: [String]?
     public let galleryFiles: [GalleryFile]?
+    public let chapters: [MediaChapter]?
+    /// All of the text that a post came with, or empty when `title` is all of it.
+    public let postText: String?
 }
 public enum JobState: String, Codable, Sendable {
     case queued, resolving, downloading, processing, completed, failed, cancelled
@@ -98,6 +107,10 @@ public struct SavedSubtitleInfo: Codable, Sendable, Equatable {
     public let language: String?
     public let name: String?
 }
+public struct SavedChapter: Codable, Sendable, Hashable {
+    public let start: Double
+    public let title: String
+}
 public struct SavedMediaInfo: Codable, Sendable, Equatable {
     public let duration: Double?
     public let width: Int?
@@ -105,6 +118,8 @@ public struct SavedMediaInfo: Codable, Sendable, Equatable {
     public let videoCodec: String?
     public let audioCodec: String?
     public let subtitles: [SavedSubtitleInfo]
+    /// Nil in records from before Wrath saved chapters.
+    public let chapters: [SavedChapter]?
 }
 public struct DownloadJob: Identifiable, Codable, Sendable {
     public var id = UUID()
@@ -130,12 +145,26 @@ public struct DownloadJob: Identifiable, Codable, Sendable {
     public var codecAvailability: CodecAvailability?
     public var savedMediaInfo: SavedMediaInfo?
     public var galleryFiles: [GalleryFile]?
+    /// The text of the post, such as an Instagram caption.
+    public var postText: String?
     /// The playlist this was added from.
     public var playlist: PlaylistPlace?
     /// The folder outside Wrath that it is saved in, or nil for Wrath's own.
     public var folder: UUID?
     /// Its website's folder in there.
     public var subfolder: String?
+    /// The post's text to show under the title, without the first line if that is the title.
+    public var caption: String? {
+        guard let postText else { return nil }
+        let rest = postText.hasPrefix(title + "\n") ? String(postText.dropFirst(title.count)) : postText
+        let caption = rest.trimmingCharacters(in: .whitespacesAndNewlines)
+        return caption.isEmpty || caption == title ? nil : caption
+    }
+    /// Whether the title is only the shortened start of `caption`, so that showing both would repeat it.
+    public var isTitleInCaption: Bool {
+        guard title.hasSuffix("…"), let caption else { return false }
+        return caption.hasPrefix(title.dropLast())
+    }
     public var effectiveOptions: DownloadOptions { (options ?? DownloadOptions()).forSource(sourceURL) }
     public init(url: URL, kind: MediaKind, quality: Quality, options: DownloadOptions = DownloadOptions()) {
         sourceURL = url

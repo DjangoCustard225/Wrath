@@ -48,6 +48,12 @@ struct FileDetailsView: View {
                         }
                     }
                 }
+                if let chapters = item.job.savedMediaInfo?.chapters, !chapters.isEmpty {
+                    DetailCardSection(title: "Chapters") {
+                        ChapterList(chapters: chapters) { play(from: $0.start) }
+                            .disabled(store.libraryBusyIDs.contains(item.id))
+                    }
+                }
                 DetailCardSection(title: "File") {
                     VStack(spacing: 0) {
                         if let filename = item.job.filename {
@@ -106,9 +112,7 @@ struct FileDetailsView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    Button("Play", systemImage: "play") {
-                        Task { if await !store.play(item, staysInApp: lock.isEnabled) { previewing = true } }
-                    }
+                    Button("Play", systemImage: "play") { play() }
                     if let url = item.fileURL {
                         ShareLink(item: url) { Label("Share", systemImage: "square.and.arrow.up") }
                     }
@@ -152,8 +156,11 @@ struct FileDetailsView: View {
                     Text(item.job.kind.rawValue.capitalized).font(.caption).foregroundStyle(.secondary)
                 }
             }
-            Text(item.job.title).font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
+            if !item.job.isTitleInCaption {
+                Text(item.job.title).font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+            if let caption = item.job.caption { CaptionText(text: caption) }
         }.frame(maxWidth: .infinity, alignment: .leading).modifier(MediaCardStyle(padding: 20))
     }
 
@@ -214,6 +221,9 @@ struct FileDetailsView: View {
         }
     }
 
+    private func play(from start: Double = 0) {
+        Task { if await !store.play(item, from: start, staysInApp: lock.isEnabled) { previewing = true } }
+    }
     private func loadDetails() async {
         guard !loading else { return }
         loading = true

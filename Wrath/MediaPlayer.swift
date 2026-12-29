@@ -13,8 +13,12 @@ import WrathCore
     private var ending: Task<Void, Never>?
 
     /// Returns false when iOS can't play the file, such as most Matroska and WebM files.
-    /// - Parameter staysInApp: Keeps the media out of Picture in Picture, which App Lock couldn't cover.
-    func play(_ item: JobItem, staysInApp: Bool, onClose: @escaping () -> Void) async -> Bool {
+    /// - Parameters:
+    ///   - start: Where to start, in seconds.
+    ///   - staysInApp: Keeps the media out of Picture in Picture, which App Lock couldn't cover.
+    func play(
+        _ item: JobItem, from start: Double, staysInApp: Bool, onClose: @escaping () -> Void
+    ) async -> Bool {
         guard let url = item.fileURL else { return false }
         let asset = AVURLAsset(url: url)
         guard (try? await asset.load(.isPlayable)) == true else { return false }
@@ -25,6 +29,11 @@ import WrathCore
         let playerItem = AVPlayerItem(asset: asset)
         playerItem.externalMetadata = Self.metadata(for: item.job, artwork: artwork)
         let player = AVPlayer(playerItem: playerItem)
+        if start > 0 {
+            // Exactly there. Otherwise it can start seconds early, in the chapter before.
+            let time = CMTime(seconds: start, preferredTimescale: 600)
+            player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { _ in }
+        }
         let controller = AVPlayerViewController()
         controller.player = player
         controller.delegate = self

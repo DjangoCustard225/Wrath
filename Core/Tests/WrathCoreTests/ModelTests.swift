@@ -27,6 +27,41 @@ import Testing
     }
 }
 
+@Suite struct PostTextTests {
+    private func job(_ title: String, text: String?) -> DownloadJob {
+        var job = DownloadJob(url: URL(string: "https://example.com/p")!, kind: .images, quality: .best)
+        job.title = title
+        job.postText = text
+        return job
+    }
+
+    @Test func leavesOutWhatTheTitleAlreadySays() {
+        #expect(job("Golden hour", text: "Golden hour\n\n#lisbon").caption == "#lisbon")
+        #expect(job("Our cat", text: "She is 12.").caption == "She is 12.")
+        // Renamed since.
+        #expect(job("Lisbon 2026", text: "Golden hour\n#lisbon").caption == "Golden hour\n#lisbon")
+        for text in [nil, "", "Golden hour", "Golden hour\n"] {
+            #expect(job("Golden hour", text: text).caption == nil)
+        }
+    }
+
+    @Test func knowsAShortenedTitle() {
+        #expect(job("A long story…", text: "A long story about a cat").isTitleInCaption)
+        #expect(!job("A long story", text: "A long story about a cat").isTitleInCaption)
+        #expect(!job("Wait for it…", text: "Something else").isTitleInCaption)
+        #expect(!job("Wait for it…", text: nil).isTitleInCaption)
+    }
+
+    @Test func readsChaptersAndRecordsFromBeforeThem() throws {
+        func decode(_ chapters: String) throws -> SavedMediaInfo {
+            try JSONDecoder().decode(SavedMediaInfo.self, from: Data(#"{"subtitles":[]\#(chapters)}"#.utf8))
+        }
+        #expect(try decode("").chapters == nil)
+        let chapters = try decode(#","chapters":[{"start":12.5,"title":"Two"}]"#).chapters
+        #expect(chapters?.map(\.title) == ["Two"])
+    }
+}
+
 @Suite struct CodecAvailabilityTests {
     private let availability = CodecAvailability(
         choices: [

@@ -75,8 +75,11 @@ struct GalleryDetailsView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(item.job.title).font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled).accessibilityAddTraits(.isHeader)
+            if !item.job.isTitleInCaption {
+                Text(item.job.title).font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled).accessibilityAddTraits(.isHeader)
+            }
+            if let caption = item.job.caption { CaptionText(text: caption).padding(.bottom, 2) }
             details.font(.subheadline).foregroundStyle(.secondary).tint(.secondary)
             if DownloadWarnings.summary(item.job.warning) != nil {
                 Label("Some attachments in this post weren’t saved.", systemImage: "info.circle")

@@ -167,6 +167,55 @@ double wrath_removed_before(const WrathCut *cuts, int count, double time, int *s
     }
     return removed;
 }
+// The time that is left before `time`, which can be inside a cut.
+static double kept_before(const WrathCut *cuts, int count, double time) {
+    double removed=0;
+    for(int i=0;i<count && cuts[i].start<time;i++) removed+=fmin(time,cuts[i].end)-cuts[i].start;
+    return time-removed;
+}
+int wrath_place_chapters(const WrathChapter *chapters, int count, const WrathCut *cuts, int cut_count, double duration,
+                         WrathChapter **placed, int *placed_count) {
+    *placed=NULL; *placed_count=0;
+    if(!chapters || count<=0) return 0;
+    WrathChapter *result=av_calloc(count,sizeof(WrathChapter));
+    if(!result) return AVERROR(ENOMEM);
+    int used=0;
+    for(int i=0;i<count;i++) {
+        double start=chapters[i].start,end=chapters[i].end;
+        if(duration>0) end=fmin(end,duration);
+        if(!isfinite(start) || !isfinite(end) || start<0 || end<=start || !chapters[i].title) continue;
+        double first=kept_before(cuts,cut_count,start),last=kept_before(cuts,cut_count,end);
+        // Video is cut where a picture is complete, which can leave the first seconds of a sponsor's chapter.
+        // They then belong to the chapter before.
+        if(last-first<0.001 || last-first<0.3*(end-start)) {
+            if(used) result[used-1].end=last;
+            continue;
+        }
+        result[used]=(WrathChapter){used ? result[used-1].end : first,last,chapters[i].title};
+        used++;
+    }
+    // One chapter doesn't divide anything.
+    if(used<2) { av_free(result); return 0; }
+    result[0].start=0;
+    *placed=result; *placed_count=used;
+    return 0;
+}
+int wrath_add_chapters(AVFormatContext *output, const WrathChapter *chapters, int count) {
+    if(count<=0) return 0;
+    // Freed with `output`, along with the chapters in it.
+    if(!(output->chapters=av_calloc(count,sizeof(AVChapter *)))) return AVERROR(ENOMEM);
+    for(int i=0;i<count;i++) {
+        AVChapter *chapter=av_mallocz(sizeof(AVChapter));
+        if(!chapter) return AVERROR(ENOMEM);
+        output->chapters[output->nb_chapters++]=chapter;
+        chapter->id=i+1;
+        chapter->time_base=(AVRational){1,1000};
+        chapter->start=llround(chapters[i].start*1000); chapter->end=llround(chapters[i].end*1000);
+        int result=av_dict_set(&chapter->metadata,"title",chapters[i].title,0);
+        if(result<0) return result;
+    }
+    return 0;
+}
 // ImageIO already validates and converts artwork to JPEG on iOS. Read its bytes
 // directly: the bundled FFmpeg intentionally has no image demuxer or decoder.
 static int load_artwork(const char *path, WrathToken *token, AVPacket *packet, AVCodecParameters *parameters) {

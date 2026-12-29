@@ -118,7 +118,7 @@ struct VideoScrubber: View {
                     onEditingChanged: playback.scrubbingChanged
                 )
                 .tint(.white).accessibilityLabel("Position")
-                .accessibilityValue(Self.label(playback.time))
+                .accessibilityValue(MediaLabels.time(playback.time))
                 time(playback.duration)
             }
             .shadow(color: .black.opacity(0.5), radius: 4)
@@ -126,10 +126,6 @@ struct VideoScrubber: View {
     }
 
     private func time(_ seconds: Double) -> some View {
-        Text(Self.label(seconds)).font(.caption.weight(.medium)).monospacedDigit().accessibilityHidden(true)
-    }
-
-    private static func label(_ seconds: Double) -> String {
-        seconds < 1 ? "0:00" : MediaLabels.duration(seconds) ?? "0:00"
+        Text(MediaLabels.time(seconds)).font(.caption.weight(.medium)).monospacedDigit().accessibilityHidden(true)
     }
 }
