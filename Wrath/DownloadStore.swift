@@ -28,7 +28,7 @@ import WrathCore
     private(set) var storage: StorageSnapshot?
     private(set) var measuringStorage = false
     private(set) var clearingCache = false
-    /// A saved download to open in Library, from the shortcut's result.
+    /// A saved download to open in Library, from the shortcut's menu.
     var itemToOpen: UUID?
     /// A short confirmation, such as after saving to Photos.
     var toast: String?
@@ -178,10 +178,8 @@ import WrathCore
         stop(item, token: token, reason: "iOS stopped the shortcut before this download finished. Retry to continue.")
     }
 
-    /// The finished download with this identifier, while it is in Library.
-    func savedItem(_ id: String) -> JobItem? {
-        items.first { $0.job.state == .completed && $0.id.uuidString == id }
-    }
+    /// Opens the share menu for a finished download, once Wrath is open.
+    func share(_ item: JobItem) { shareMenu.share([item]) }
 
     /// Adds the chosen videos of a playlist to Up Next, or starts the first when nothing else is running.
     func add(_ videos: [PlaylistVideo], of title: String, at link: URL, choices: DownloadChoices) {

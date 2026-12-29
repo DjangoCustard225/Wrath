@@ -7,6 +7,10 @@ struct ShortcutsSettingsView: View {
         ("plus", "In Shortcuts, make a new shortcut and add the action **Download with Wrath**."),
         ("info.circle", "Tap the info button and turn on **Show in Share Sheet**."),
         ("link", "In the action, tap **Link** and choose **Shortcut Input**."),
+        (
+            "doc.on.clipboard",
+            "Where it says what to do without input, choose **Get Clipboard** to use a link you copied."
+        ),
         ("square.and.arrow.up", "In any app, share a link and pick your shortcut."),
     ]
 
@@ -29,7 +33,9 @@ struct ShortcutsSettingsView: View {
                 Text(footer)
             }
             Section("In the action") {
-                Text("**Ask Each Time** shows what the link offers. Choose a format and quality to skip the question.")
+                Text(
+                    "**Ask Each Time** shows menus for what to save and what to do with it. Choose a format and quality to skip them."
+                )
                 Text("The downloaded files go to the next action, so a shortcut can rename, send, or convert them.")
             }
         }

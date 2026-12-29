@@ -2,39 +2,25 @@ import AppIntents
 import WrathCore
 import os
 
-/// One run of the shortcut's action: checks the link, asks how to save it, and downloads it.
-@MainActor struct ShortcutDownload {
-    @MainActor enum Outcome {
-        case saved(JobItem)
-        /// Another download is running, so this one waits for it.
-        case queued
-        /// Wrath opened with the link, because it needs someone to look at it.
-        case openedWrath
-
-        var saved: JobItem? {
-            if case .saved(let item) = self { item } else { nil }
-        }
+/// One run of the shortcut's action: asks what to save, downloads it, and asks what to do with it. With a format
+/// chosen in the action, it asks nothing.
+@MainActor final class ShortcutDownload {
+    @MainActor struct Outcome {
+        var saved: JobItem?
+        /// Shown at the end, unless a menu or Wrath itself already made it clear.
+        var message: String?
         var files: [IntentFile] { saved?.savedURLs.map { IntentFile(fileURL: $0) } ?? [] }
-        var dialog: IntentDialog {
-            switch self {
-            case .saved(let item):
-                // The card names it, too.
-                item.isInPhotos
-                    ? IntentDialog(
-                        full: "Saved “\(item.job.title)” to Library and Photos.",
-                        supporting: "Saved to Library and Photos")
-                    : IntentDialog(full: "Saved “\(item.job.title)” to Library.", supporting: "Saved to Library")
-            case .queued: "Another download is running, so this one was added to Up Next in Wrath."
-            case .openedWrath: "Continue in Wrath."
-            }
-        }
     }
 
     /// Unless iOS gives more, an action has about 30 seconds in the background. Wrath opens a little earlier.
     private static let backgroundTime = Duration.seconds(22)
 
-    let intent: DownloadLinkIntent
+    private let intent: DownloadLinkIntent
+    private let clock = ContinuousClock()
+    /// How long menus were open, which doesn't count towards that time.
+    private var asking = Duration.zero
     private var store: DownloadStore { .shared }
+    private var asks: Bool { intent.format == .ask }
 
     init(intent: DownloadLinkIntent) { self.intent = intent }
 
@@ -44,31 +30,146 @@ import os
         // It couldn't be read if Wrath started before the device was unlocked.
         if lock.storageUnavailable { lock.reload() }
         guard !lock.isEnabled else { return try await open(url, "Unlock Wrath to download this link.") }
+        guard !YouTubeLink.isCollection(url) else { return try await open(url, Self.choosesInWrath) }
 
-        let clock = ContinuousClock()
         let started = clock.now
-        guard let availability = try await check(url) else {
+        // The link is checked while the menu is open.
+        let work = Task { try await check(url) }
+        defer { work.cancel() }
+        var preferred = DownloadChoices(kind: store.kind, quality: store.quality, options: store.options)
+        if asks {
+            switch try await askWhatToSave(from: url) {
+            case .video: preferred.kind = .video
+            case .audio: preferred.kind = .audio
+            case .gallery: preferred.kind = .images
+            case .playlist(let playlist): return try await open(playlist, Self.choosesInWrath)
+            case .more: return try await open(url, "Choose the options in Wrath.")
+            }
+        } else {
+            preferred.kind = intent.format == .audio ? .audio : .video
+        }
+        guard let availability = try await work.value else {
             return try await open(url, "Sign in to \(url.siteName ?? "this website") in Wrath to download this link.")
         }
-        guard availability.playlist == nil else {
-            return try await open(url, "Choose what to download from this playlist in Wrath.")
-        }
+        guard availability.playlist == nil else { return try await open(url, Self.choosesInWrath) }
         guard !availability.mediaKinds.isEmpty else {
             throw DownloadLinkError.failed("No compatible formats were found for this link.")
         }
-        let used = clock.now - started
-        let choices = try await choose(from: availability, at: url)
+
+        let choices = try await choose(from: availability, preferring: preferred)
+        let used = clock.now - started - asking
         let item = store.addFromShortcut(url, availability: availability, choices: choices)
-        guard item.shortcut == .inBackground else { return .queued }
+        guard item.shortcut == .inBackground else {
+            return Outcome(message: "Another download is running, so this one was added to Up Next in Wrath.")
+        }
         try await finish(item, by: clock.now + max(.seconds(5), Self.backgroundTime - used))
         switch item.job.state {
-        case .completed: return .saved(item)
+        case .completed: return asks ? try await askWhatNext(item) : saved(item)
         case .failed: throw DownloadLinkError.failed(item.job.error ?? "The download stopped.")
         default: throw CancellationError()
         }
     }
 
-    // MARK: - Before the download
+    // MARK: - Menus
+
+    private enum Request {
+        case video, audio, gallery, more
+        case playlist(URL)
+    }
+
+    private func ask(_ heading: String, _ rows: [ShortcutRow]) async throws -> ShortcutRow {
+        let opened = clock.now
+        defer { asking += clock.now - opened }
+        ShortcutRow.show(rows)
+        return try await intent.$choice.requestDisambiguation(among: rows, dialog: "\(heading)")
+    }
+
+    private func askWhatToSave(from url: URL) async throws -> Request {
+        let isYouTube = YouTubeLink.videoID(url) != nil
+        let playlist = YouTubeLink.playlist(containing: url)
+        var rows = [ShortcutRow.video, .audio]
+        if playlist != nil { rows.append(.playlist) }
+        if !isYouTube { rows.append(.gallery) }
+        rows.append(.more)
+        switch try await ask("Wrath\n\(url.shortened)", rows).id {
+        case ShortcutRow.audio.id: return .audio
+        case ShortcutRow.gallery.id: return .gallery
+        case ShortcutRow.playlist.id: return playlist.map { .playlist($0) } ?? .more
+        case ShortcutRow.more.id: return .more
+        default: return .video
+        }
+    }
+
+    /// The quality or audio format, asked for only when the menu is on and there is something to choose.
+    private func choose(
+        from availability: CodecAvailability, preferring preferred: DownloadChoices
+    ) async throws -> DownloadChoices {
+        var preferred = preferred
+        if let quality = intent.quality.value, !asks { preferred.quality = quality }
+        if let format = intent.audioFormat.value, !asks { preferred.options.audioFormat = format }
+        let choices = availability.adjusting(preferred)
+        guard asks, choices.kind != .images else { return choices }
+        let offered = availability.shortcutChoices(
+            for: choices.kind, chosen: availability.shortcutChoice(for: choices))
+        guard offered.count > 1 else { return choices }
+        let rows = offered.map { ShortcutRow($0, size: size(of: $0, in: availability, choices: choices)) }
+        let title = availability.title ?? "Download"
+        let row = try await ask(
+            "\(title)\n\(choices.kind == .audio ? "Choose a format" : "Choose a quality")", rows)
+        guard let choice = ShortcutChoice(id: row.id) else { return choices }
+        return availability.adjusting(choice.applied(to: choices))
+    }
+
+    /// The estimated size, such as "42 MB".
+    private func size(
+        of choice: ShortcutChoice, in availability: CodecAvailability, choices: DownloadChoices
+    ) -> String? {
+        let choices = availability.adjusting(choice.applied(to: choices))
+        let options = availability.following(.current, choices.options, kind: choices.kind, quality: choices.quality)
+        return availability.estimatedSize(kind: choices.kind, quality: choices.quality, options: options)
+            .map(MediaLabels.bytes)
+    }
+
+    private func askWhatNext(_ item: JobItem) async throws -> Outcome {
+        var outcome = Outcome(saved: item)
+        var rows = [ShortcutRow.share, item.job.kind == .images ? .view : .play, .done]
+        if !item.isInPhotos, !PhotoLibrarySaver.isDenied, PhotoLibraryCompatibility.canSave(item.job) {
+            rows.insert(.photos, at: 0)
+        }
+        let place = item.isInPhotos ? "Saved to Library and Photos" : "Saved to Library"
+        // It is saved, so closing the menu is the same as Done.
+        guard let row = try? await ask("\(place)\n\(item.job.title)", rows) else { return outcome }
+        switch row.id {
+        case ShortcutRow.photos.id: outcome.message = try await saveToPhotos(item)
+        case ShortcutRow.share.id: try await bringForward("Share it from Wrath.") { [store] in store.share(item) }
+        case ShortcutRow.play.id: try await bringForward("Open it in Wrath.") { [store] in store.itemToOpen = item.id }
+        default: break
+        }
+        return outcome
+    }
+
+    /// Returns what to say about it, if Wrath isn't on screen to say it.
+    private func saveToPhotos(_ item: JobItem) async throws -> String? {
+        guard PhotoLibrarySaver.isAllowed else {
+            // iOS asks for permission only while Wrath is open.
+            try await bringForward("Allow Wrath to add to Photos.") { [store] in await store.saveToPhotos([item]) }
+            return nil
+        }
+        do {
+            _ = try await PhotoLibrarySaver.save(item.savedURLs)
+            item.isInPhotos = true
+            return "Saved to Photos"
+        } catch {
+            return "It’s in Library, but not in Photos. \(error.localizedDescription)"
+        }
+    }
+
+    private func saved(_ item: JobItem) -> Outcome {
+        Outcome(
+            saved: item, message: "Saved “\(item.job.title)” to \(item.isInPhotos ? "Library and Photos" : "Library").")
+    }
+
+    // MARK: - Checking and downloading
 
     /// What the link offers, or nil if its website wants an account first.
     private func check(_ url: URL) async throws -> CodecAvailability? {
@@ -88,73 +189,19 @@ import os
         throw DownloadLinkError.failed(inspector.error ?? "Wrath couldn’t check this link.")
     }
 
-    private func choose(from availability: CodecAvailability, at url: URL) async throws -> DownloadChoices {
-        var preferred = DownloadChoices(kind: store.kind, quality: store.quality, options: store.options)
-        switch intent.format {
-        case .ask: break
-        case .video: preferred.kind = .video
-        case .audio: preferred.kind = .audio
-        }
-        if let quality = intent.quality.value { preferred.quality = quality }
-        if let format = intent.audioFormat.value { preferred.options.audioFormat = format }
-        let options = ShortcutOptions(link: url, availability: availability, preferred: preferred)
-        guard intent.format == .ask, options.needsAsking else { return options.choices }
-        try await ask(options)
-        return options.choices
-    }
-
-    #if WRATH_COMPATIBILITY
-        private func ask(_ options: ShortcutOptions) async throws {
-            if options.kinds.count > 1 {
-                let format = try await intent.$format.requestDisambiguation(
-                    among: [.video, .audio], dialog: "How do you want to save “\(options.title)”?")
-                options.choose(format == .audio ? .audio : .video)
-            }
-            let offered = options.offered
-            guard offered.count > 1 else { return }
-            if options.kind == .audio {
-                let formats = ShortcutAudioFormat.allCases.filter { format in
-                    format.value.map { offered.contains(.audio($0)) } ?? false
-                }
-                let format = try await intent.$audioFormat.requestDisambiguation(
-                    among: formats, dialog: "Which audio format?")
-                if let format = format.value { options.choose(.audio(format)) }
-            } else {
-                let qualities = ShortcutQuality.allCases.filter { quality in
-                    quality.value.map { offered.contains(.video($0)) } ?? false
-                }
-                guard qualities.count > 1 else { return }
-                let quality = try await intent.$quality.requestDisambiguation(
-                    among: qualities, dialog: "Which quality?")
-                if let quality = quality.value { options.choose(.video(quality)) }
-            }
-        }
-    #else
-        private func ask(_ options: ShortcutOptions) async throws {
-            await options.loadArtwork()
-            ShortcutOptions.asking[options.id] = options
-            defer { ShortcutOptions.asking[options.id] = nil }
-            try await intent.requestConfirmation(
-                actionName: .download, dialog: "How do you want to save “\(options.title)”?", showDialogAsPrompt: false,
-                snippetIntent: DownloadOptionsSnippet(options: options.id))
-        }
-    #endif
-
-    // MARK: - The download
-
     /// Waits for the download. It ends with the shortcut, unless Wrath was opened to continue it.
     private func finish(_ item: JobItem, by deadline: ContinuousClock.Instant) async throws {
         let outOfTime = OSAllocatedUnfairLock(initialState: false)
         do {
             if #available(iOS 27, *), BackgroundTaskSetup.permitsLongShortcuts {
                 try await intent.withMoreTime {
-                    try await follow(item)
+                    try await self.follow(item)
                 } onTimeout: {
                     outOfTime.withLock { $0 = true }
                 }
             } else if try await !follow(item, until: deadline) {
                 try await bringForward("“\(item.job.title)” needs more time. Wrath will finish downloading it.") {
-                    await store.continueInApp(item)
+                    [store] in await store.continueInApp(item)
                 }
                 try await follow(item)
             }
@@ -181,21 +228,24 @@ import os
             progress.localizedDescription = snapshot.title
             progress.localizedAdditionalDescription = snapshot.subtitle
             guard store.runningID == item.id else { return true }
-            if let deadline, ContinuousClock.now >= deadline { return false }
+            if let deadline, clock.now >= deadline { return false }
             try await Task.sleep(for: .milliseconds(400))
         }
     }
 
     // MARK: - Opening Wrath
 
+    private static let choosesInWrath: IntentDialog = "Choose what to download from this playlist in Wrath."
+
     private func open(_ url: URL, _ reason: IntentDialog) async throws -> Outcome {
         let preset = SharePreset(
             kind: intent.format == .video ? .video : intent.format == .audio ? .audio : nil,
             quality: intent.quality.value)
         try await bringForward(reason) { _ = LinkHandoff.shared.send(url.absoluteString, preset: preset) }
-        return .openedWrath
+        return Outcome()
     }
 
+    /// - Parameter reason: What iOS says if it asks before opening Wrath.
     private func bringForward(_ reason: IntentDialog, then work: @MainActor () async -> Void) async throws {
         #if WRATH_COMPATIBILITY
             try await intent.requestToContinueInForeground(reason)
@@ -210,55 +260,10 @@ import os
     extension DownloadLinkIntent: ForegroundContinuableIntent {}
 #endif
 
-/// What a checked link offers and what is chosen from it, while the shortcut asks.
-@MainActor final class ShortcutOptions {
-    /// The ones on screen. iOS makes their card again after every tap, from nothing but its `id`.
-    static var asking: [String: ShortcutOptions] = [:]
-
-    let id = UUID().uuidString
-    let link: URL
-    let availability: CodecAvailability
-    private(set) var choices: DownloadChoices
-
-    init(link: URL, availability: CodecAvailability, preferred: DownloadChoices) {
-        self.link = link
-        self.availability = availability
-        choices = availability.adjusting(preferred)
-    }
-
-    var title: String { availability.title ?? link.siteName ?? "this link" }
-    /// "Channel · 4:12", or the website if the source names nobody.
-    var details: String {
-        let author = availability.author.flatMap { $0.isEmpty ? nil : $0 } ?? link.siteName
-        return [author, MediaLabels.duration(availability.duration)].compactMap { $0 }.joined(separator: " · ")
-    }
-    var kind: MediaKind { choices.kind }
-    var kinds: [MediaKind] { availability.mediaKinds }
-    var chosen: ShortcutChoice { availability.shortcutChoice(for: choices) }
-    var offered: [ShortcutChoice] { availability.shortcutChoices(for: kind, chosen: chosen) }
-    /// A gallery is saved whole, and there is nothing to choose from a single format.
-    var needsAsking: Bool { kind != .images && (kinds.count > 1 || offered.count > 1) }
-
-    func choose(_ choice: ShortcutChoice) { choices = availability.adjusting(choice.applied(to: choices)) }
-
-    func choose(_ kind: MediaKind) {
-        var changed = choices
-        changed.kind = kind
-        choices = availability.adjusting(changed)
-    }
-
-    /// The estimated size, such as "42 MB".
-    func size(of choice: ShortcutChoice) -> String? {
-        let choices = availability.adjusting(choice.applied(to: choices))
-        let options = availability.following(
-            .current, choices.options, kind: choices.kind, quality: choices.quality)
-        return availability.estimatedSize(kind: choices.kind, quality: choices.quality, options: options)
-            .map(MediaLabels.bytes)
-    }
-
-    /// Gets the cover into memory, where the card finds it, without holding the card up for long.
-    func loadArtwork() async {
-        guard let url = availability.thumbnail else { return }
-        await ShortcutCover.load(url, within: .seconds(2))
+extension URL {
+    /// Short enough for a menu's heading, such as "youtube.com/watch?v=jNQXAC9IVRw".
+    fileprivate var shortened: String {
+        let text = [siteName, path == "/" ? nil : path, query.map { "?" + $0 }].compactMap { $0 }.joined()
+        return text.count > 40 ? text.prefix(39) + "…" : text
     }
 }

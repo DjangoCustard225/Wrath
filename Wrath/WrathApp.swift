@@ -190,7 +190,7 @@ struct WrathRoot: View {
         presentLink(link)
     }
 
-    /// Opens the download that the shortcut's result asked for, in Library, once nothing covers it.
+    /// Opens the download picked in the shortcut's menu, in Library, once nothing covers it.
     private func openSavedItem() {
         guard lock.isUnlocked, let id = store.itemToOpen else { return }
         // Its sheet has to be gone first, which calls this again.

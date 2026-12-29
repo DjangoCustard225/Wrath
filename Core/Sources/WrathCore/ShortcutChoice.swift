@@ -41,6 +41,18 @@ public enum ShortcutChoice: Hashable, Identifiable, Sendable {
         }
     }
 
+    /// What it means, such as "Full HD" or "Lossless".
+    public var details: String? {
+        switch self {
+        case .video(let quality):
+            [4320: "8K", 2160: "4K", 1440: "Quad HD", 1080: "Full HD", 720: "HD"][quality.rawValue]
+        case .audio(.original): "As the website has it"
+        case .audio(.mp3): "Plays everywhere"
+        case .audio(.flac): "Lossless"
+        case .audio(.wav): "Uncompressed"
+        }
+    }
+
     /// `preferred` with this choice in place of its own.
     public func applied(to preferred: DownloadChoices) -> DownloadChoices {
         var result = preferred

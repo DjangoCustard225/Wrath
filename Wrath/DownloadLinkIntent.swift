@@ -42,23 +42,17 @@ struct DownloadLinkIntent: AppIntent, ProgressReportingIntent {
         }
     }
 
-    #if WRATH_COMPATIBILITY
-        @MainActor func perform() async throws
-            -> some IntentResult & ReturnsValue<[IntentFile]> & ProvidesDialog & ShowsSnippetView
-        {
-            let outcome = try await ShortcutDownload(intent: self).run()
-            return .result(value: outcome.files, dialog: outcome.dialog, view: ShortcutResultCard(item: outcome.saved))
-        }
-    #else
-        @MainActor func perform() async throws
-            -> some IntentResult & ReturnsValue<[IntentFile]> & ProvidesDialog & ShowsSnippetIntent
-        {
-            let outcome = try await ShortcutDownload(intent: self).run()
-            return .result(
-                value: outcome.files, dialog: outcome.dialog,
-                snippetIntent: DownloadResultSnippet(download: outcome.saved?.id))
-        }
-    #endif
+    /// What was picked in the menu that is open. Not in the summary, so Shortcuts doesn't show it.
+    @Parameter(title: "Choice") var choice: ShortcutRow?
+
+    @MainActor func perform() async throws -> some IntentResult & ReturnsValue<[IntentFile]> & ProvidesDialog {
+        let outcome = try await ShortcutDownload(intent: self).run()
+        var result: IntentResultContainer<[IntentFile], Never, Never, IntentDialog> = .result(
+            value: outcome.files, dialog: "\(outcome.message ?? "")")
+        // Without anything to say, no box stays on screen.
+        if outcome.message == nil { result.dialog = nil }
+        return result
+    }
 }
 
 /// Without this, iOS gives a shortcut's action about 30 seconds in the background.
