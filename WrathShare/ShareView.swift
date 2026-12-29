@@ -48,7 +48,7 @@ struct ShareView: View {
                 }
                 .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 24)
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) { actions(for: link) }
+            .bottomActions { actions(for: link) }
         } else if model.links == nil {
             ProgressView()
         } else {
@@ -76,7 +76,6 @@ struct ShareView: View {
         }
         .buttonBorderShape(.capsule).controlSize(.large)
         .padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 8)
-        .background(.bar)
     }
 
     @ViewBuilder private func singleVideoActions(for link: URL) -> some View {
@@ -92,11 +91,31 @@ struct ShareView: View {
         } label: {
             Text("More Options in Wrath").font(.headline).frame(maxWidth: .infinity, minHeight: 28)
         }
-        .buttonStyle(.bordered)
+        .secondaryAction()
     }
 
     private func preset(startNow: Bool) -> SharePreset {
         SharePreset(kind: kind, quality: kind == .video ? Quality(rawValue: quality) : nil, startNow: startNow)
+    }
+}
+
+// The same look as Wrath's own screens (Compatibility.swift in the app, which the extension can't import).
+extension View {
+    /// Buttons at the bottom, with the content fading out behind them.
+    @ViewBuilder fileprivate func bottomActions<Actions: View>(@ViewBuilder _ actions: () -> Actions) -> some View {
+        #if WRATH_COMPATIBILITY
+            self.safeAreaInset(edge: .bottom, spacing: 0) { actions().background(.bar) }
+        #else
+            self.safeAreaBar(edge: .bottom, spacing: 0, content: actions).scrollEdgeEffectStyle(.soft, for: .all)
+        #endif
+    }
+
+    @ViewBuilder fileprivate func secondaryAction() -> some View {
+        #if WRATH_COMPATIBILITY
+            self.buttonStyle(.bordered)
+        #else
+            self.buttonStyle(.glass).tint(.primary)
+        #endif
     }
 }
 

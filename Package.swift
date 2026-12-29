@@ -43,7 +43,7 @@ let package = Package(
         ),
         .target(
             name: "WrathShare", dependencies: [.product(name: "WrathCore", package: "Core")],
-            path: "WrathShare", exclude: ["Info.plist"]),
+            path: "WrathShare", exclude: ["Info.plist"], swiftSettings: variantSettings),
         .target(name: "WrathActivityShared", path: "WrathLiveActivity/Shared"),
         .target(
             name: "WrathLiveActivity", dependencies: ["WrathActivityShared"], path: "WrathLiveActivity/Widget",

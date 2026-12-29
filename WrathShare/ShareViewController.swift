@@ -16,6 +16,8 @@ final class ShareViewController: UIViewController {
                 model: model,
                 open: { [weak self] link, preset in self?.handOff(link, preset: preset) },
                 cancel: { [weak self] in self?.extensionContext?.completeRequest(returningItems: nil) }))
+        // The sheet has no text fields. A keyboard that was open in another app would still make room for itself here.
+        host.safeAreaRegions = .container
         addChild(host)
         host.view.frame = view.bounds
         host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
