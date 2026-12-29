@@ -199,6 +199,7 @@ import Testing
         #expect(patched["CFBundleIdentifier"] as? String == BackgroundTaskIdentity.originalBundleIdentifier)
         let permitted = try #require(patched[BackgroundTaskIdentity.infoKey] as? [String])
         #expect(BackgroundTaskIdentity.isPermitted(renamed + ".download.x", by: permitted))
+        #expect(BackgroundTaskIdentity.isPermitted(renamed + ".DownloadLinkIntent.x", by: permitted))
         #expect(BackgroundTaskIdentity.isPermitted("app.wrath.downloader.download.x", by: permitted))
 
         let ext = BackgroundTaskIdentity.patchedExtensionInfo(

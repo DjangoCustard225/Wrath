@@ -17,14 +17,20 @@ import os
         var files: [IntentFile] { saved?.savedURLs.map { IntentFile(fileURL: $0) } ?? [] }
         var dialog: IntentDialog {
             switch self {
-            case .saved(let item): "Saved “\(item.job.title)” to \(item.isInPhotos ? "Library and Photos" : "Library")."
+            case .saved(let item):
+                // The card names it, too.
+                item.isInPhotos
+                    ? IntentDialog(
+                        full: "Saved “\(item.job.title)” to Library and Photos.",
+                        supporting: "Saved to Library and Photos")
+                    : IntentDialog(full: "Saved “\(item.job.title)” to Library.", supporting: "Saved to Library")
             case .queued: "Another download is running, so this one was added to Up Next in Wrath."
             case .openedWrath: "Continue in Wrath."
             }
         }
     }
 
-    /// Before iOS 27, an action has about 30 seconds in the background. Wrath opens a little earlier than that.
+    /// Unless iOS gives more, an action has about 30 seconds in the background. Wrath opens a little earlier.
     private static let backgroundTime = Duration.seconds(22)
 
     let intent: DownloadLinkIntent
@@ -66,6 +72,8 @@ import os
 
     /// What the link offers, or nil if its website wants an account first.
     private func check(_ url: URL) async throws -> CodecAvailability? {
+        intent.progress.totalUnitCount = -1
+        intent.progress.localizedDescription = "Checking link"
         let inspector = LinkInspector(timeout: .seconds(20))
         let work = Task { await inspector.inspect(url, immediately: true) }
         // Not `work` itself: the check gives up in time even if the website never answers.
@@ -138,7 +146,7 @@ import os
     private func finish(_ item: JobItem, by deadline: ContinuousClock.Instant) async throws {
         let outOfTime = OSAllocatedUnfairLock(initialState: false)
         do {
-            if #available(iOS 27, *) {
+            if #available(iOS 27, *), BackgroundTaskSetup.permitsLongShortcuts {
                 try await intent.withMoreTime {
                     try await follow(item)
                 } onTimeout: {

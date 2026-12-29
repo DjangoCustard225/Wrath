@@ -16,7 +16,7 @@ private enum LibrarySheet: Identifiable {
 
 struct LibraryView: View {
     @Bindable var store: DownloadStore
-    /// A download to open as if it was tapped.
+    /// A download whose page to open.
     @Binding var opening: UUID?
     @AppStorage(PreferenceKey.librarySort) private var sort: LibrarySort = .newest
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -195,8 +195,8 @@ struct LibraryView: View {
         guard let item = store.library.first(where: { $0.id == id }) else { return }
         stopSelecting()
         sheet = nil
-        detail = nil
-        preview(item)
+        // It doesn't start to play, because the shortcut's card may still cover it.
+        detail = item
     }
 
     private func preview(_ item: JobItem) {

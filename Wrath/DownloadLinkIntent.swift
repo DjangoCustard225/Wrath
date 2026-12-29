@@ -18,6 +18,8 @@ struct DownloadLinkIntent: AppIntent, ProgressReportingIntent {
 
     @Parameter(
         title: "Link", description: "A media link, or shared text that contains one.",
+        inputOptions: String.IntentInputOptions(
+            keyboardType: .URL, capitalizationType: .none, multiline: false, autocorrect: false),
         requestValueDialog: "Which link do you want to download?",
         inputConnectionBehavior: .connectToPreviousIntentResult)
     var link: String

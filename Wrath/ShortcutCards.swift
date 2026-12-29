@@ -11,9 +11,15 @@ struct ShortcutCover: View {
     let kind: MediaKind
 
     var body: some View {
-        MediaArtwork(url: url, kind: kind, maxPixelSize: Self.pixelSize, wholeCornerRadius: 10)
-            .frame(width: 100, height: 60)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
+        if let url, let picture = ThumbnailCache.shared.cached(url, maxPixelSize: Self.pixelSize) {
+            // Whole, in its own shape.
+            Image(uiImage: picture).resizable().scaledToFit().frame(maxWidth: 100, maxHeight: 60)
+                .clipShape(.rect(cornerRadius: 10)).accessibilityHidden(true)
+        } else {
+            Image(systemName: kind == .images ? "photo.on.rectangle" : kind == .audio ? "waveform" : "play.fill")
+                .foregroundStyle(.secondary).frame(width: 60, height: 60)
+                .background(.fill.tertiary, in: .rect(cornerRadius: 10)).accessibilityHidden(true)
+        }
     }
 
     static func load(_ url: URL, within limit: Duration) async {
@@ -108,10 +114,14 @@ struct ShortcutResultCard: View {
     /// The link's formats and qualities to choose from, above the Download button.
     private struct ShortcutOptionsCard: View {
         let options: ShortcutOptions
-        private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 3)
+        /// Two or four line up under Video and Audio.
+        private var columns: [GridItem] {
+            let count = options.offered.count
+            return Array(repeating: GridItem(.flexible(), spacing: 8), count: count == 4 ? 2 : min(count, 3))
+        }
 
         var body: some View {
-            VStack(spacing: 14) {
+            VStack(spacing: 12) {
                 ShortcutHeader(
                     artwork: options.availability.thumbnail, kind: options.kind, title: options.title,
                     details: options.details)
@@ -121,7 +131,7 @@ struct ShortcutResultCard: View {
                             choice(kind.rawValue, isChosen: kind == options.kind) {
                                 Label(kind.rawValue.capitalized, systemImage: kind == .audio ? "waveform" : "film")
                                     .font(.subheadline.weight(.semibold))
-                                    .frame(maxWidth: .infinity, minHeight: 40)
+                                    .frame(maxWidth: .infinity, minHeight: 44)
                             }
                         }
                     }
@@ -136,7 +146,7 @@ struct ShortcutResultCard: View {
                                 }
                             }
                             .monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
-                            .frame(maxWidth: .infinity, minHeight: 46)
+                            .frame(maxWidth: .infinity, minHeight: 52)
                         }
                     }
                 }

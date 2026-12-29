@@ -15,6 +15,11 @@ enum BackgroundTaskSetup {
         return BackgroundTaskIdentity.isPermitted(identifier, by: permitted)
     }
 
+    /// Whether iOS 27 can give the shortcut's action more than its usual 30 seconds.
+    static var permitsLongShortcuts: Bool {
+        permits(BackgroundTaskIdentity.shortcutPrefix(bundleIdentifier: Bundle.main.bundleIdentifier) + "check")
+    }
+
     /// True when downloads cannot continue in the background until the app is reinstalled from a fixed copy.
     static var needsFix: Bool {
         guard #available(iOS 26, *) else { return false }
