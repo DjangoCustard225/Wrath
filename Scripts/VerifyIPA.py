@@ -77,7 +77,7 @@ def verify(path, require_adaptive_icon=False):
         assert info['MinimumOSVersion'] == MINIMUM_IOS
         assert info['WrathBuildVariant'] == VARIANT
         assert info.get('WrathComponentVersions') == component_versions(), 'Stale component versions'
-        # Links from other apps arrive through this scheme or the Shortcuts action, and wait for App Lock.
+        # The share extension only prefills the add-link screen after App Lock; nothing automates Wrath.
         url_schemes = [scheme for kind in info.get('CFBundleURLTypes', []) for scheme in kind['CFBundleURLSchemes']]
         assert url_schemes == ['wrath'], f'Unexpected incoming URL schemes: {url_schemes}'
         assert any(n.startswith(base + 'Metadata.appintents/') for n in names), 'Missing App Intents metadata'
@@ -90,9 +90,7 @@ def verify(path, require_adaptive_icon=False):
         assert info['UIFileSharingEnabled']
         assert 'processing' in info.get('UIBackgroundModes', []), 'Missing background processing mode'
         assert 'audio' in info.get('UIBackgroundModes', []), 'Missing background audio mode'
-        permitted = info.get('BGTaskSchedulerPermittedIdentifiers', [])
-        assert 'app.wrath.downloader.download.*' in permitted, 'Missing continued download identifiers'
-        assert 'app.wrath.downloader.DownloadLinkIntent.*' in permitted, 'Missing shortcut download identifiers'
+        assert 'app.wrath.downloader.download.*' in info.get('BGTaskSchedulerPermittedIdentifiers', []), 'Missing continued download identifiers'
         assert info.get('NSFaceIDUsageDescription'), 'Missing Face ID permission description'
         assert info.get('NSPhotoLibraryAddUsageDescription'), 'Missing photo saving permission description'
         icon = archive.read(base + 'AppIcon.png')

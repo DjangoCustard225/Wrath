@@ -2,7 +2,7 @@ import Foundation
 
 public enum AppSheet: Equatable, Identifiable, Sendable {
     case addLink
-    /// The add-link screen with a link filled in, from a reconnect retry or a shortcut.
+    /// The add-link screen with a link filled in, from a reconnect retry or the share sheet.
     case prefilledLink(SharedLink)
     case download(UUID)
     case login(Website)
@@ -37,11 +37,6 @@ public struct AppSheetPresentation: Sendable {
         } else {
             self.sheet = sheet
         }
-    }
-    /// Closes whatever is open or about to open.
-    public mutating func closeAll() {
-        pending = nil
-        close()
     }
     /// The sheet is all the way up.
     public mutating func didAppear() {

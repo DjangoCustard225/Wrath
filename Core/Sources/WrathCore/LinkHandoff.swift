@@ -29,7 +29,7 @@ public struct SharedLink: Equatable, Hashable, Sendable {
     }
 }
 
-/// Carries a link from outside the app, such as a Shortcuts action or the share sheet, to the add-link screen.
+/// Carries a link from the share sheet to the add-link screen.
 @Observable @MainActor public final class LinkHandoff {
     public static let shared = LinkHandoff()
 

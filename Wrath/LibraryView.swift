@@ -16,8 +16,6 @@ private enum LibrarySheet: Identifiable {
 
 struct LibraryView: View {
     @Bindable var store: DownloadStore
-    /// A download to open as if it was tapped.
-    @Binding var opening: UUID?
     @AppStorage(PreferenceKey.librarySort) private var sort: LibrarySort = .newest
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(AppLockController.self) private var lock
@@ -74,7 +72,6 @@ struct LibraryView: View {
             .toolbar { toolbar }
             .toolbar(selecting ? .hidden : .automatic, for: .tabBar)
             .onChange(of: store.library.map(\.id)) { _, ids in selection.formIntersection(ids) }
-            .onChange(of: opening, initial: true) { openRequestedItem() }
         }.sheet(item: $sheet) { presented in
             switch presented {
             case .preview(let url): FilePreview(url: url)
@@ -187,16 +184,6 @@ struct LibraryView: View {
     private var deletionTitle: String {
         let size = MediaLabels.bytes(deleting.reduce(0) { $0 + $1.job.bytes })
         return "Delete \(deleting.count == 1 ? "this " : "")\(deletionNoun) (\(size)) from Wrath?"
-    }
-
-    private func openRequestedItem() {
-        guard let id = opening else { return }
-        opening = nil
-        guard let item = store.library.first(where: { $0.id == id }) else { return }
-        stopSelecting()
-        sheet = nil
-        detail = nil
-        preview(item)
     }
 
     private func preview(_ item: JobItem) {

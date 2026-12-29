@@ -4,7 +4,7 @@ import WrathCore
 // Layout adapted from Quby’s AddTorrentView.
 // Copyright (c) 2026 Ammar Haseeb. MIT license: Resources/Licenses/Quby.txt.
 /// Takes a link, checks what it offers, then collects download options on a second page. A link that
-/// arrives complete, from the share sheet or Shortcuts, opens straight on the options page.
+/// arrives complete, from the share sheet, opens straight on the options page.
 ///
 /// The format choices start from the saved ones, then adjust to what the link offers. Adjusting never
 /// changes the saved choices, so one link's limits (a 480p video, an audio-only source) don't carry over

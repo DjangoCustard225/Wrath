@@ -20,12 +20,6 @@ enum PhotoLibrarySaver {
         return status == .authorized || status == .limited
     }
 
-    /// Whether Wrath can add to Photos without asking.
-    static var isAllowed: Bool {
-        let status = PHPhotoLibrary.authorizationStatus(for: .addOnly)
-        return status == .authorized || status == .limited
-    }
-
     /// Whether adding to Photos is turned off in iOS Settings.
     static var isDenied: Bool {
         let status = PHPhotoLibrary.authorizationStatus(for: .addOnly)

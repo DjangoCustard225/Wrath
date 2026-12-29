@@ -15,7 +15,8 @@ import WrathCore
     private var finished = false
     private var latest: BackgroundDownloadProgress?
     private var lastUpdate: TimeInterval = 0
-    private var pace = SteadyProgress(now: 0)
+    private var lastAdvance: TimeInterval = 0
+    private static let heartbeatInterval: TimeInterval = 3
 
     /// Whether iOS is showing its own continued-processing progress for this download.
     var showsSystemProgress: Bool { continuedTask != nil }
@@ -77,7 +78,7 @@ import WrathCore
                         }
                         task.progress.totalUnitCount = -1
                         task.progress.completedUnitCount = 0
-                        self.pace = SteadyProgress(now: ProcessInfo.processInfo.systemUptime)
+                        self.lastAdvance = ProcessInfo.processInfo.systemUptime
                         let continuation = self.waiting
                         self.waiting = nil
                         continuation?.resume(returning: nil)
@@ -158,7 +159,18 @@ import WrathCore
         else { return }
         let now = ProcessInfo.processInfo.systemUptime
         guard latest == nil || now - lastUpdate >= 0.5 else { return }
-        pace.show(snapshot, on: task.progress, now: now)
+        let sameScale = latest?.total == snapshot.total
+        let previous = task.progress.completedUnitCount
+        var completed = sameScale ? max(previous, snapshot.completed) : snapshot.completed
+        if sameScale, completed <= previous, now - lastAdvance >= Self.heartbeatInterval {
+            completed = BackgroundDownloadProgress.heartbeat(completed: previous, total: snapshot.total)
+        }
+        if !sameScale || completed > previous { lastAdvance = now }
+        // Reset bytes before switching to a bounded work-unit total. Otherwise
+        // observers can briefly see >100% and treat an unfinished task as done.
+        if !sameScale { task.progress.completedUnitCount = 0 }
+        task.progress.totalUnitCount = snapshot.total
+        task.progress.completedUnitCount = completed
         if latest?.title != snapshot.title || latest?.subtitle != snapshot.subtitle {
             task.updateTitle(snapshot.title, subtitle: snapshot.subtitle)
         }

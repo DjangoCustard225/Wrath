@@ -97,32 +97,6 @@ public struct BackgroundDownloadProgress: Equatable, Sendable {
     }
 }
 
-/// Passes progress on to iOS, which ends background work that seems to stand still or to go backwards.
-public struct SteadyProgress: Sendable {
-    private static let patience: TimeInterval = 3
-    private var shownTotal: Int64?
-    private var lastAdvance: TimeInterval
-
-    /// - Parameter now: The system's uptime, as for `show`.
-    public init(now: TimeInterval) { lastAdvance = now }
-
-    public mutating func show(_ snapshot: BackgroundDownloadProgress, on progress: Progress, now: TimeInterval) {
-        let sameScale = shownTotal == snapshot.total
-        let previous = progress.completedUnitCount
-        var completed = sameScale ? max(previous, snapshot.completed) : snapshot.completed
-        if sameScale, completed <= previous, now - lastAdvance >= Self.patience {
-            completed = BackgroundDownloadProgress.heartbeat(completed: previous, total: snapshot.total)
-        }
-        if !sameScale || completed > previous { lastAdvance = now }
-        // Reset bytes before switching to a bounded work-unit total. Otherwise observers can briefly see more than
-        // 100% and treat an unfinished task as done.
-        if !sameScale { progress.completedUnitCount = 0 }
-        progress.totalUnitCount = snapshot.total
-        progress.completedUnitCount = completed
-        shownTotal = snapshot.total
-    }
-}
-
 extension String {
     /// The longest start of this text that fits in `limit` UTF-8 bytes, without splitting a character.
     public func limited(toBytes limit: Int) -> String {

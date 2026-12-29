@@ -148,27 +148,6 @@ import Testing
         #expect(hidden.completed == hidden.total)
     }
 
-    @Test func neverStandsStillOrGoesBack() {
-        func at(_ fraction: Double, known: Bool = true) -> BackgroundDownloadProgress {
-            BackgroundDownloadProgress(
-                title: "Clip", state: .downloading, fraction: fraction, known: known, phase: .preparing, paused: false,
-                receivedBytes: 5_000)
-        }
-        let progress = Progress(totalUnitCount: 0)
-        var pace = SteadyProgress(now: 0)
-        pace.show(at(0, known: false), on: progress, now: 0)
-        #expect((progress.totalUnitCount, progress.completedUnitCount) == (-1, 5_000))
-        pace.show(at(0.5), on: progress, now: 1)
-        #expect((progress.totalUnitCount, progress.completedUnitCount) == (1_000, 450))
-        pace.show(at(0.4), on: progress, now: 2)
-        #expect(progress.completedUnitCount == 450)
-        // Quiet for a while, so it moves by itself.
-        pace.show(at(0.5), on: progress, now: 4)
-        #expect(progress.completedUnitCount == 461)
-        pace.show(at(0.6), on: progress, now: 5)
-        #expect(progress.completedUnitCount == 540)
-    }
-
     @Test func heartbeatNeverFinishesTheTask() {
         var completed: Int64 = 900
         for _ in 0..<2_000 { completed = BackgroundDownloadProgress.heartbeat(completed: completed, total: 1_000) }
@@ -199,7 +178,6 @@ import Testing
         #expect(patched["CFBundleIdentifier"] as? String == BackgroundTaskIdentity.originalBundleIdentifier)
         let permitted = try #require(patched[BackgroundTaskIdentity.infoKey] as? [String])
         #expect(BackgroundTaskIdentity.isPermitted(renamed + ".download.x", by: permitted))
-        #expect(BackgroundTaskIdentity.isPermitted(renamed + ".DownloadLinkIntent.x", by: permitted))
         #expect(BackgroundTaskIdentity.isPermitted("app.wrath.downloader.download.x", by: permitted))
 
         let ext = BackgroundTaskIdentity.patchedExtensionInfo(

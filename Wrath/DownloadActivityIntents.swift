@@ -11,8 +11,9 @@ struct SetDownloadPausedIntent: LiveActivityIntent {
     @Parameter(title: "Paused") var paused: Bool
 
     @MainActor func perform() async throws -> some IntentResult {
-        let store = DownloadStore.shared
-        if let item = store.controllableItem(id: download), item.isPaused != paused { store.toggleDownloadPause(item) }
+        if let store = DownloadStore.current, let item = store.controllableItem(id: download), item.isPaused != paused {
+            store.toggleDownloadPause(item)
+        }
         return .result()
     }
 }
@@ -23,8 +24,7 @@ struct CancelDownloadIntent: LiveActivityIntent {
     @Parameter(title: "Download") var download: String
 
     @MainActor func perform() async throws -> some IntentResult {
-        let store = DownloadStore.shared
-        if let item = store.controllableItem(id: download) { store.cancel(item) }
+        if let store = DownloadStore.current, let item = store.controllableItem(id: download) { store.cancel(item) }
         return .result()
     }
 }

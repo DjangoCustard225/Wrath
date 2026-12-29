@@ -3,7 +3,7 @@ import WrathActivityShared
 import WrathCore
 
 @main struct WrathApp: App {
-    @State private var store = DownloadStore.shared
+    @State private var store = DownloadStore()
     @State private var lock = AppLockServices.controller
     @State private var handoff = LinkHandoff.shared
     @Environment(\.scenePhase) private var phase
@@ -36,8 +36,6 @@ struct WrathRoot: View {
     @State private var handoff = LinkHandoff.shared
     @State private var cover = FullScreenCover.shared
     @State private var progressItem: JobItem?
-    /// The saved download for Library to open.
-    @State private var openingItem: UUID?
     @State private var reconnectURL: URL?
     @State private var reconnectRevision: UUID?
     /// The Live Activity was tapped while Wrath was locked; show progress once it unlocks.
@@ -49,7 +47,7 @@ struct WrathRoot: View {
                 showProgress: showProgress
             )
             .tabItem { Label("Downloads", systemImage: "arrow.down.circle") }.tag(AppTab.downloads)
-            LibraryView(store: store, opening: $openingItem)
+            LibraryView(store: store)
                 .tabItem { Label("Library", systemImage: "play.rectangle.on.rectangle") }.tag(AppTab.library)
             SettingsView(store: store)
                 .tabItem { Label("Settings", systemImage: "gearshape") }.tag(AppTab.settings)
@@ -76,7 +74,6 @@ struct WrathRoot: View {
         .overlay(alignment: .top) { ToastOverlay(message: $store.toast) }
         .onChange(of: handoff.pending, initial: true) { openHandedOffLink() }
         .onChange(of: store.linkWithSeveralVideos) { chooseVideos() }
-        .onChange(of: store.itemToOpen, initial: true) { openSavedItem() }
         .onChange(of: lock.isEnabled) { _, enabled in
             if enabled { store.redactSystemProgress() }
         }
@@ -86,7 +83,6 @@ struct WrathRoot: View {
             if progressAfterUnlock { showActiveProgress() }
             openHandedOffLink()
             chooseVideos()
-            openSavedItem()
         }
         .alert(
             "Wrath",
@@ -181,25 +177,12 @@ struct WrathRoot: View {
             store.failedSignInLink = nil
             presentLink(SharedLink(url: link))
         }
-        openSavedItem()
     }
 
-    /// Opens a link from Shortcuts, the share sheet or the clipboard once Wrath is unlocked.
+    /// Opens a link from the share sheet or the clipboard once Wrath is unlocked.
     private func openHandedOffLink() {
         guard lock.isUnlocked, let link = handoff.take() else { return }
         presentLink(link)
-    }
-
-    /// Opens the download picked in the shortcut's menu, in Library, once nothing covers it.
-    private func openSavedItem() {
-        guard lock.isUnlocked, let id = store.itemToOpen else { return }
-        // Its sheet has to be gone first, which calls this again.
-        guard presentation.sheet == nil, !presentation.isDismissing else { return presentation.closeAll() }
-        store.itemToOpen = nil
-        cover.close {
-            tab = .library
-            openingItem = id
-        }
     }
 
     /// Download Now was used on a link that turned out to hold several videos.

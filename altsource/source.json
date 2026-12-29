@@ -12,7 +12,7 @@
       "bundleIdentifier": "app.wrath.downloader",
       "developerName": "DjangoCustard225",
       "subtitle": "Download video, audio and photos",
-      "localizedDescription": "Wrath is a native media downloader for iOS, powered by yt-dlp, FFmpeg and gallery-dl.\n\n• Paste a link, choose video or audio, pick the quality and save the file.\n• Share links to Wrath from any app, or use the Download with Wrath shortcut.\n• Choose the audio track, video codec, SponsorBlock categories and more.\n• Download photo galleries, including Instagram posts.\n• Sign in to Reddit and Instagram inside the app for posts that need it.\n• Keep downloads going in the background, with notifications and a Live Activity.\n• Lock the app with a passcode or Face ID.\n\nWrath doesn't host or provide any content. Downloads come from the links you provide. Requires iOS 26 or later.",
+      "localizedDescription": "Wrath is a native media downloader for iOS, powered by yt-dlp, FFmpeg and gallery-dl.\n\n• Paste a link, choose video or audio, pick the quality and save the file.\n• Share links to Wrath from any app.\n• Choose the audio track, video codec, SponsorBlock categories and more.\n• Download photo galleries, including Instagram posts.\n• Sign in to Reddit and Instagram inside the app for posts that need it.\n• Keep downloads going in the background, with notifications and a Live Activity.\n• Lock the app with a passcode or Face ID.\n\nWrath doesn't host or provide any content. Downloads come from the links you provide. Requires iOS 26 or later.",
       "iconURL": "https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/docs/app-icon.png",
       "tintColor": "F2994A",
       "category": "utilities",

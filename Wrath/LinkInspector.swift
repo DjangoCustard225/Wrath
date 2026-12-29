@@ -8,8 +8,8 @@ struct LinkInspectionRequest: Hashable {
 }
 
 extension LinkInspector {
-    convenience init(timeout: Duration = .seconds(30)) {
-        self.init(timeout: timeout) { url in
+    convenience init() {
+        self.init { url in
             try await MediaEngine.shared.inspect(
                 url: url, cache: AppDirectories.extractorCache, token: OperationToken())
         }

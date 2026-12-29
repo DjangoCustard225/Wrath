@@ -3,53 +3,6 @@ import Testing
 
 @testable import WrathCore
 
-@Suite struct ShortcutChoiceTests {
-    private func offering(_ heights: [Int], audio: Bool = true) -> CodecAvailability {
-        CodecAvailability(
-            choices: ([0] + heights).compactMap(Quality.init(rawValue:)).map {
-                CodecChoice(kind: .video, quality: $0, videoCodec: .automatic, audioCodec: .automatic)
-            }
-                + (audio
-                    ? [CodecChoice(kind: .audio, quality: .best, videoCodec: .automatic, audioCodec: .automatic)] : []))
-    }
-    private func labels(_ link: CodecAvailability, chosen: Int) -> [String] {
-        link.shortcutChoices(for: .video, chosen: .video(Quality(rawValue: chosen)!)).map(\.label)
-    }
-
-    @Test func offersTheUsualQualities() {
-        #expect(labels(offering([720, 480]), chosen: 720) == ["720p", "480p"])
-        #expect(labels(offering([]), chosen: 0) == ["Best"])
-        let everything = offering([4320, 2160, 1440, 1080, 720, 480, 360, 240, 144])
-        #expect(labels(everything, chosen: 1080) == ["2160p", "1440p", "1080p", "720p", "480p"])
-        #expect(labels(everything, chosen: 240) == ["2160p", "1440p", "1080p", "720p", "240p"])
-        // A site with heights of its own.
-        #expect(labels(offering([1920, 1280, 960, 852, 640, 426, 320, 256]), chosen: 1920).count == 5)
-    }
-
-    @Test func offersAudioOnlyWhereThereIsSome() {
-        let formats = offering([720]).shortcutChoices(for: .audio, chosen: .audio(.original))
-        #expect(formats.map(\.label) == ["Original", "MP3", "FLAC", "WAV"])
-        #expect(offering([720], audio: false).shortcutChoices(for: .audio, chosen: .audio(.mp3)).isEmpty)
-    }
-
-    @Test func remembersAChoiceByItsID() {
-        for choice in [ShortcutChoice.video(.fullHD), .video(.best), .audio(.mp3)] {
-            #expect(ShortcutChoice(id: choice.id) == choice)
-        }
-        for id in ["", "video", "video-x", "audio-ogg", "images-1"] { #expect(ShortcutChoice(id: id) == nil) }
-    }
-
-    @Test func showsWhatIsChosen() {
-        let link = offering([720, 480])
-        let preferred = DownloadChoices(kind: .video, quality: .best, options: DownloadOptions())
-        #expect(link.shortcutChoice(for: preferred) == .video(Quality(rawValue: 720)!))
-        #expect(offering([]).shortcutChoice(for: preferred) == .video(.best))
-        for choice in [ShortcutChoice.video(Quality(rawValue: 480)!), .audio(.wav)] {
-            #expect(link.shortcutChoice(for: choice.applied(to: preferred)) == choice)
-        }
-    }
-}
-
 @Suite struct PhotosFormatTests {
     private let fourK = Quality(rawValue: 2160)!
     /// What YouTube offers: H.264 up to 1080p, VP9 and AV1 above.
