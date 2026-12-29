@@ -149,7 +149,16 @@ struct FormatCard: View {
                 }
                 if availability.supports(kind: kind, quality: quality, options: options) {
                     Divider()
-                    SizeRow(bytes: availability.estimatedSize(kind: kind, quality: quality, options: options))
+                    SizeRow(
+                        bytes: availability.estimatedSize(
+                            kind: kind, quality: quality,
+                            options: availability.following(.current, options, kind: kind, quality: quality)))
+                    if AfterDownload.current == .photos, kind == .video,
+                        availability.photosRefuses(options, quality: quality)
+                    {
+                        OptionWarning(text: "Photos can’t hold this format, so it will only be in Library.")
+                            .modifier(OptionRowStyle())
+                    }
                 }
             }
             .optionCard()

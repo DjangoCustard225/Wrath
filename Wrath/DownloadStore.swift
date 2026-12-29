@@ -38,6 +38,9 @@ import WrathCore
     @ObservationIgnored private let liveActivity = DownloadLiveActivityController()
     @ObservationIgnored private let keepAlive = BackgroundKeepAlive()
     @ObservationIgnored private let artwork = GlanceArtwork()
+    @ObservationIgnored private let shareMenu = FinishedShareMenu()
+    /// Finished downloads the share menu hasn't been offered for.
+    @ObservationIgnored private var unshared: [JobItem] = []
     @ObservationIgnored private let persistence = DispatchQueue(label: "Wrath.Persistence", qos: .utility)
     private let files = LibraryFiles(documents: AppDirectories.documents, support: AppDirectories.support)
     private let history = LibraryHistory(file: AppDirectories.history)
@@ -172,6 +175,7 @@ import WrathCore
         let ids = Set(removed.map(\.id))
         items.removeAll { ids.contains($0.id) }
         save()
+        shareFinished()
         let folders = ids.map(AppDirectories.working(for:))
         Task.detached(priority: .utility) {
             for folder in folders { try? FileManager.default.removeItem(at: folder) }
@@ -205,7 +209,9 @@ import WrathCore
             DownloadChoices(kind: job.kind, quality: job.quality, options: job.effectiveOptions))
         job.kind = choices.kind
         job.quality = choices.quality
-        job.options = availability.optionsForDownload(choices.options, kind: choices.kind, quality: choices.quality)
+        let options = availability.following(
+            .current, choices.options, kind: choices.kind, quality: choices.quality)
+        job.options = availability.optionsForDownload(options, kind: choices.kind, quality: choices.quality)
             .forSource(job.sourceURL)
         job.codecAvailability = availability
     }
@@ -420,13 +426,52 @@ import WrathCore
             }
             item.job.completed = Date()
             item.job.state = .completed
+            // Before anything else, in case iOS stops Wrath meanwhile.
+            save()
             Haptics.success()
-            if UIApplication.shared.applicationState == .active { toast = "Saved to Library" }
             keepArtwork(for: [item])
+            await followUp(item)
         } catch {
             recordFailure(error, for: item)
         }
         await finishRun(item, directory: directory, background: background)
+    }
+
+    /// Adds a finished download to Photos or offers to share it, as chosen in Settings.
+    private func followUp(_ item: JobItem) async {
+        var places = "Library"
+        switch AfterDownload.current {
+        case .off: break
+        case .shareMenu: unshared.append(item)
+        case .photos where PhotoLibraryCompatibility.canSave(item.job):
+            do {
+                _ = try await PhotoLibrarySaver.save(item.savedURLs)
+                places = "Library and Photos"
+            } catch {
+                // Once is enough for a playlist.
+                if message == nil {
+                    message =
+                        "“\(item.job.title)” is in Library, but not in Photos. \(error.localizedDescription)"
+                }
+            }
+        case .photos: break
+        }
+        if UIApplication.shared.applicationState == .active { toast = "Saved to \(places)" }
+    }
+
+    /// Opens the share menu for finished downloads. A playlist's wait for its last one.
+    private func shareFinished() {
+        let ready = Set(DownloadJob.readyToShare(unshared.map(\.job), among: items.map(\.job)).map(\.id))
+        guard !ready.isEmpty else { return }
+        shareMenu.share(unshared.filter { ready.contains($0.id) })
+        unshared.removeAll { ready.contains($0.id) }
+    }
+
+    /// Call when Wrath comes to the front.
+    func becameActive() {
+        // Up Next waits while Wrath is in the background, and after a relaunch.
+        startNextIfReady()
+        shareMenu.openWhenFree()
     }
 
     /// Keeps the download running after you leave Wrath, in the way chosen in Settings. Returns a notice when
@@ -723,6 +768,7 @@ import WrathCore
         backgroundSession = nil
         background.finish(success: item.job.state == .completed)
         startNextIfReady()
+        shareFinished()
         guard runner == nil else { return }
         if continuing { liveActivity.end(glance, inForeground: UIApplication.shared.applicationState == .active) }
         keepAlive.stop()

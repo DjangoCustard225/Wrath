@@ -30,6 +30,20 @@ import Testing
         #expect(availability.supports(kind: .video, quality: .fullHD, options: options))
     }
 
+    @Test func sharesAPlaylistOnceItIsDone() {
+        var all = jobs([PlaylistVideo(item: 1, url: page), PlaylistVideo(item: 2, url: page)])
+        let single = DownloadJob(url: youTube, kind: .video, quality: .best)
+        all[0].state = .completed
+        for state in [JobState.queued, .resolving, .downloading, .processing] {
+            all[1].state = state
+            #expect(DownloadJob.readyToShare([all[0], single], among: all).map(\.id) == [single.id])
+        }
+        // Its last video may have failed or been removed.
+        all[1].state = .failed
+        #expect(DownloadJob.readyToShare([all[0]], among: all).map(\.id) == [all[0].id])
+        #expect(DownloadJob.readyToShare([all[0]], among: [all[0]]).map(\.id) == [all[0].id])
+    }
+
     @Test func namesVideosTheSiteDoesNot() {
         #expect(PlaylistVideo(item: 1, url: youTube, title: "Intro").name == "Intro")
         #expect(PlaylistVideo(item: 3, url: URL(string: "https://vimeo.com/79761619")).name == "Video 3")

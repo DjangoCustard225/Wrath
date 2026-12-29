@@ -18,8 +18,7 @@ import WrathCore
         // Here rather than in WrathRoot, because SwiftUI doesn't update a screen that a photo or video covers.
         .onChange(of: phase) { _, phase in
             if phase == .background { lock.lock() }
-            // Up Next waits while Wrath is in the background, and after a relaunch.
-            if phase == .active { store.startNextIfReady() } else { store.prepareForBackground() }
+            if phase == .active { store.becameActive() } else { store.prepareForBackground() }
         }
         .onChange(of: handoff.pending) { _, link in
             if link != nil { FullScreenCover.shared.close() }

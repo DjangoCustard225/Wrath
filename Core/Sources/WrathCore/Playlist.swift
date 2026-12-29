@@ -71,6 +71,13 @@ public struct PlaylistPlace: Codable, Equatable, Hashable, Sendable {
 }
 
 extension DownloadJob {
+    /// Those of `finished` to share now: all but the videos of a playlist that is still downloading.
+    public static func readyToShare(_ finished: [DownloadJob], among jobs: [DownloadJob]) -> [DownloadJob] {
+        let unfinished = Set(
+            jobs.filter { $0.state == .queued || $0.state.isActive }.compactMap { $0.playlist?.batch })
+        return finished.filter { job in job.playlist.map { !unfinished.contains($0.batch) } ?? true }
+    }
+
     /// Downloads for the chosen videos of a playlist, in its order.
     public static func jobs(
         for videos: [PlaylistVideo], of title: String, at link: URL, choices: DownloadChoices

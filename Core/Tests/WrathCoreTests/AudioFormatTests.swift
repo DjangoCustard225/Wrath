@@ -3,6 +3,51 @@ import Testing
 
 @testable import WrathCore
 
+@Suite struct PhotosFormatTests {
+    private let fourK = Quality(rawValue: 2160)!
+    /// What YouTube offers: H.264 up to 1080p, VP9 and AV1 above.
+    private var youTube: CodecAvailability {
+        func choices(_ quality: Quality, _ codecs: [VideoCodec]) -> [CodecChoice] {
+            codecs.flatMap { video in
+                AudioCodec.allCases.map {
+                    CodecChoice(kind: .video, quality: quality, videoCodec: video, audioCodec: $0)
+                }
+            }
+        }
+        return CodecAvailability(
+            choices: choices(.fullHD, [.automatic, .h264, .vp9, .av1]) + choices(fourK, [.automatic, .vp9, .av1]))
+    }
+
+    @Test func choosesFormatsPhotosAccepts() {
+        let automatic = DownloadOptions()
+        let older = youTube.optionsForPhotos(automatic, quality: .fullHD, decodesAV1: false)
+        #expect((older.videoCodec, older.audioCodec) == (.h264, .aac))
+        #expect(youTube.optionsForPhotos(automatic, quality: .fullHD, decodesAV1: true).videoCodec == .av1)
+        #expect(!youTube.photosRefuses(automatic, quality: .fullHD, decodesAV1: false))
+        // Nothing at 4K fits an older phone, so the best is kept and the user is told.
+        #expect(youTube.optionsForPhotos(automatic, quality: fourK, decodesAV1: false) == automatic)
+        #expect(youTube.photosRefuses(automatic, quality: fourK, decodesAV1: false))
+        #expect(!youTube.photosRefuses(automatic, quality: fourK, decodesAV1: true))
+    }
+
+    @Test func keepsWhatTheUserChose() {
+        var chosen = DownloadOptions()
+        chosen.videoCodec = .vp9
+        #expect(youTube.optionsForPhotos(chosen, quality: .fullHD, decodesAV1: true) == chosen)
+        #expect(youTube.photosRefuses(chosen, quality: .fullHD, decodesAV1: true))
+        chosen.videoCodec = .automatic
+        chosen.audioCodec = .opus
+        #expect(youTube.optionsForPhotos(chosen, quality: .fullHD, decodesAV1: false).audioCodec == .opus)
+    }
+
+    @Test func trustsSitesThatNameNoFormat() {
+        let unknown = CodecAvailability(
+            choices: [CodecChoice(kind: .video, quality: .best, videoCodec: .automatic, audioCodec: .automatic)])
+        #expect(!unknown.photosRefuses(DownloadOptions(), quality: .best, decodesAV1: false))
+        #expect(unknown.optionsForPhotos(DownloadOptions(), quality: .best, decodesAV1: false) == DownloadOptions())
+    }
+}
+
 @Suite struct AudioFormatTests {
     private let opus = AudioTrackChoice(id: "251", codec: "opus", sampleRate: 48000, channels: 2, estimatedBytes: 900)
     private func availability(_ tracks: [AudioTrackChoice], duration: Double? = 100) -> CodecAvailability {

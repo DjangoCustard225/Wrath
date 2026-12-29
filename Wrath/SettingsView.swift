@@ -5,9 +5,11 @@ import WrathCore
 struct SettingsView: View {
     @Bindable var store: DownloadStore
     @AppStorage(PreferenceKey.notifyWhenFinished) private var notifyWhenFinished = true
+    @AppStorage(PreferenceKey.afterDownload) private var afterDownload = AfterDownload.off
     @AppStorage(PreferenceKey.backgroundMode) private var backgroundMode = BackgroundMode.initial
     @AppStorage(PreferenceKey.parallelPieces) private var parallelPieces = 1
     @State private var notificationsDenied = false
+    @State private var photosDenied = false
     @Environment(\.scenePhase) private var scenePhase
     private var backgroundNeedsFix: Bool { backgroundMode == .standard && BackgroundTaskSetup.needsFix }
     private var usage: String? {
@@ -36,6 +38,28 @@ struct SettingsView: View {
                             ForEach(AudioFormat.mp3Bitrates, id: \.self) { Text("\($0) kbps").tag($0) }
                         }
                     }
+                } header: {
+                    Text("Downloads")
+                } footer: {
+                    Text(
+                        "Wrath uses the closest quality each video offers. Original keeps the website’s own audio, which no conversion improves."
+                    )
+                }
+                Section {
+                    Picker("After downloading", selection: $afterDownload) {
+                        ForEach(AfterDownload.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .onChange(of: afterDownload) { _, choice in
+                        guard choice == .photos else { return }
+                        Task { photosDenied = await !PhotoLibrarySaver.requestPermission() }
+                    }
+                    if afterDownload == .photos && photosDenied {
+                        Button("Allow Photos in Settings", systemImage: "photo.badge.exclamationmark") {
+                            if let url = URL(string: UIApplication.openSettingsURLString) {
+                                UIApplication.shared.open(url)
+                            }
+                        }
+                    }
                     Toggle("Notify when finished", isOn: $notifyWhenFinished)
                         .onChange(of: notifyWhenFinished) { _, enabled in
                             guard enabled else { return }
@@ -51,12 +75,8 @@ struct SettingsView: View {
                             }
                         }
                     }
-                } header: {
-                    Text("Downloads")
                 } footer: {
-                    Text(
-                        "Wrath uses the closest quality each video offers. Original keeps the website’s own audio, which no conversion improves."
-                    )
+                    Text(afterDownload.summary)
                 }
                 Section {
                     Picker("Parallel downloading", selection: $parallelPieces) {
@@ -120,15 +140,20 @@ struct SettingsView: View {
                 }
             }.navigationTitle("Settings")
                 .task {
-                    await refreshNotificationStatus()
+                    await refreshPermissions()
                     await store.refreshStorage()
                 }
                 .onChange(of: scenePhase) { _, phase in
-                    if phase == .active { Task { await refreshNotificationStatus() } }
+                    if phase == .active { Task { await refreshPermissions() } }
                 }
         }
         // Every page of Settings gets this.
         .readableColumn()
+    }
+
+    private func refreshPermissions() async {
+        photosDenied = PhotoLibrarySaver.isDenied
+        await refreshNotificationStatus()
     }
 
     private func refreshNotificationStatus() async {

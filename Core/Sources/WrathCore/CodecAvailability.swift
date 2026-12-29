@@ -282,6 +282,30 @@ public struct CodecAvailability: Codable, Equatable, Sendable {
         return DownloadChoices(
             kind: kind, quality: quality, options: resolving(preferred.options, kind: kind, quality: quality))
     }
+    /// `options` for a video to be added to Photos: automatic formats become ones that Photos accepts, where the link
+    /// offers any at this quality.
+    public func optionsForPhotos(_ options: DownloadOptions, quality: Quality, decodesAV1: Bool) -> DownloadOptions {
+        let offered = videoCodecs(quality: quality)
+        guard options.videoCodec == .automatic,
+            let codec = PhotoLibraryCompatibility.videoCodecs(decodesAV1: decodesAV1).first(where: offered.contains)
+        else { return options }
+        var result = options
+        result.videoCodec = codec
+        // Not every app a video is later sent to plays Opus in an MP4 file.
+        if options.audioCodec == .automatic, options.audioTrack == nil,
+            audioCodecs(kind: .video, quality: quality, videoCodec: codec).contains(.aac)
+        {
+            result.audioCodec = .aac
+        }
+        return resolving(result, kind: .video, quality: quality)
+    }
+    /// Whether Photos won't take the video these options lead to. Unknown formats get the benefit of the doubt.
+    public func photosRefuses(_ options: DownloadOptions, quality: Quality, decodesAV1: Bool) -> Bool {
+        let accepted = PhotoLibraryCompatibility.videoCodecs(decodesAV1: decodesAV1)
+        let codec = optionsForPhotos(options, quality: quality, decodesAV1: decodesAV1).videoCodec
+        guard codec == .automatic else { return !accepted.contains(codec) }
+        return videoCodecs(quality: quality).contains { $0 != .automatic && !accepted.contains($0) }
+    }
     public func optionsForDownload(_ options: DownloadOptions, kind: MediaKind, quality: Quality) -> DownloadOptions {
         var resolved = resolving(options, kind: kind, quality: quality)
         resolved.embedThumbnail = options.embedThumbnail && thumbnailAvailable

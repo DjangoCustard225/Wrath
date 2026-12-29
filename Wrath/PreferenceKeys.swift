@@ -5,6 +5,7 @@ enum PreferenceKey {
     static let downloadOptions = "downloadOptions"
     static let librarySort = "librarySort"
     static let notifyWhenFinished = "notifyWhenFinished"
+    static let afterDownload = "afterDownload"
     static let backgroundMode = "backgroundMode"
     static let parallelPieces = "parallelPieces"
 

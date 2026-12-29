@@ -14,6 +14,9 @@ public enum PhotoLibraryCompatibility {
         return nil
     }
 
+    /// Video formats the Photos app accepts, best first. It takes AV1 only on a phone with a decoder for it.
+    static func videoCodecs(decodesAV1: Bool) -> [VideoCodec] { (decodesAV1 ? [.av1] : []) + [.hevc, .h264] }
+
     /// Whether a completed download, or at least one file in its gallery, can be saved to Photos.
     public static func canSave(_ job: DownloadJob) -> Bool {
         guard job.state == .completed else { return false }
