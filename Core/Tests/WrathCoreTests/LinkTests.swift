@@ -35,6 +35,29 @@ import Testing
         #expect(LinkInput.links(in: "https://user:pw@example.com/a and more").isEmpty)
     }
 
+    @Test(arguments: [
+        // One video or page under several addresses.
+        (["https://www.youtube.com/watch?v=jNQXAC9IVRw", "https://m.youtube.com/watch?v=jNQXAC9IVRw&pp=0gcJ"], [0]),
+        (["https://youtu.be/jNQXAC9IVRw?si=a", "https://www.youtube.com/shorts/jNQXAC9IVRw"], [0]),
+        (["https://www.facebook.com/watch/?v=1", "http://m.facebook.com/watch?v=1"], [0]),
+        (["https://twitter.com/a/status/1", "https://mobile.twitter.com/a/status/1/"], [0]),
+        // The one that names the playlist stays, in the first one's place.
+        (
+            [
+                "https://www.youtube.com/watch?v=jNQXAC9IVRw", "https://vimeo.com/1",
+                "https://m.youtube.com/watch?v=jNQXAC9IVRw&list=PL123",
+            ], [2, 1]
+        ),
+        // Different pages.
+        (["https://youtu.be/jNQXAC9IVRw", "https://youtu.be/dQw4w9WgXcQ"], [0, 1]),
+        (["https://www.facebook.com/watch/?v=1", "https://www.facebook.com/watch/?v=2"], [0, 1]),
+        (["https://example.com/a", "https://example.org/a", "https://example.com/A"], [0, 1, 2]),
+        ([], []),
+    ]) func sharedPagesAreListedOnce(texts: [String], kept: [Int]) throws {
+        let links = try texts.map { try #require(URL(string: $0)) }
+        #expect(LinkInput.withoutRepeats(links) == kept.map { links[$0] })
+    }
+
     @Test func buildsSafeFilenames() {
         #expect(LinkInput.filename(title: "a/b:c?", extension: "mp4") == "a_b_c_.mp4")
         #expect(LinkInput.filename(title: "  ...  ", extension: "mp4") == "Download.mp4")

@@ -50,8 +50,7 @@ final class ShareViewController: UIViewController {
                 if let text = await load(String.self, from: provider) { links += LinkInput.links(in: text) }
             }
         }
-        var seen = Set<URL>()
-        return links.filter { seen.insert($0).inserted }
+        return LinkInput.withoutRepeats(links)
     }
 
     private func load<Value: Transferable & Sendable>(_ type: Value.Type, from provider: NSItemProvider) async

@@ -224,6 +224,38 @@ public enum LinkInput {
         return result
     }
 
+    /// `links` with each page only once. Safari, for example, shares a video as both youtube.com and m.youtube.com.
+    public static func withoutRepeats(_ links: [URL]) -> [URL] {
+        var places: [String: Int] = [:]
+        var result: [URL] = []
+        for link in links {
+            let page = page(of: link)
+            if let place = places[page] {
+                // The link that also names the video's playlist can offer all of it.
+                if YouTubeLink.playlist(containing: result[place]) == nil, YouTubeLink.playlist(containing: link) != nil
+                {
+                    result[place] = link
+                }
+            } else {
+                places[page] = result.count
+                result.append(link)
+            }
+        }
+        return result
+    }
+
+    /// The same for every address of a page: its mobile and desktop versions, and any link to a YouTube video.
+    private static func page(of link: URL) -> String {
+        if let video = YouTubeLink.videoID(link) { return "youtube:" + video }
+        guard var parts = URLComponents(url: link, resolvingAgainstBaseURL: false), let host = parts.host?.lowercased()
+        else { return link.absoluteString }
+        let version = ["www.", "m.", "mobile."].first { host.hasPrefix($0) } ?? ""
+        parts.scheme = nil
+        parts.host = String(host.dropFirst(version.count))
+        if parts.percentEncodedPath.hasSuffix("/") { parts.percentEncodedPath.removeLast() }
+        return parts.string ?? link.absoluteString
+    }
+
     /// Punctuation that ends a sentence around a link rather than belonging to it.
     private static let trailingPunctuation = CharacterSet(charactersIn: ".,;!)]}”’")
 
