@@ -55,6 +55,11 @@ public enum DownloadWarnings {
         if !parts.contains(warning) { parts.append(warning) }
         return parts.joined(separator: " · ")
     }
+    public static func savedInWrath(insteadOf folder: String, reason: String? = nil) -> String {
+        savedInWrath + " because “\(folder)” couldn’t be " + (reason.map { "used: " + $0 } ?? "reached")
+    }
+    private static let savedInWrath = "Saved in Wrath’s own folder"
+
     /// What a saved file lacks, in a few words. Nil for the extractor's own notes, which don't mean that anything
     /// is missing.
     public static func summary(_ warning: String?) -> String? {
@@ -64,6 +69,7 @@ public enum DownloadWarnings {
         var missing: [String] = []
         if warning.contains("Saved without thumbnail") { missing.append("thumbnail") }
         if warning.contains("Saved without subtitles") { missing.append("subtitles") }
+        if missing.isEmpty, warning.contains(savedInWrath) { return savedInWrath }
         return missing.isEmpty ? nil : "Saved without " + missing.joined(separator: " and ")
     }
 }

@@ -53,6 +53,11 @@ struct FileDetailsView: View {
                         if let filename = item.job.filename {
                             DetailValueRow(title: "Name", value: filename, copyable: true)
                             Divider()
+                            DetailValueRow(
+                                title: "Folder",
+                                value: [SaveFolders.shared.name(of: item.job.folder), item.job.subfolder]
+                                    .compactMap { $0 }.joined(separator: " › "))
+                            Divider()
                         }
                         DetailValueRow(title: "Type", value: item.job.kind.rawValue.capitalized)
                         Divider()

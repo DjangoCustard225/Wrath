@@ -46,6 +46,11 @@ struct SettingsView: View {
                     )
                 }
                 Section {
+                    NavigationLink {
+                        SaveFolderView()
+                    } label: {
+                        LabeledContent("Save folder", value: SaveFolders.shared.chosen?.name ?? "Wrath")
+                    }
                     Picker("After downloading", selection: $afterDownload) {
                         ForEach(AfterDownload.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
@@ -178,7 +183,7 @@ private struct StorageSettingsView: View {
                     ProgressView("Measuring storage…")
                 }
             } footer: {
-                Text("Saved files are in Files › Wrath.")
+                Text("Counts Wrath’s own folder, which is Wrath in Files.")
             }
             Section {
                 Button {
@@ -279,7 +284,8 @@ private struct DownloadHelpView: View {
             }
             Section("Saved files") {
                 Text("In Library, long-press a download to share, save to Photos, rename, select, or delete it.")
-                Text("Saved files are also in Files › Wrath.")
+                Text(
+                    "Saved files are also in Files, in Wrath’s folder or the one you choose in Settings › Save folder.")
             }
         }.navigationTitle("Download help").navigationBarTitleDisplayMode(.inline)
     }

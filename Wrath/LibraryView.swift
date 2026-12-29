@@ -187,6 +187,10 @@ struct LibraryView: View {
     }
 
     private func preview(_ item: JobItem) {
+        if let problem = store.problemOpening(item) {
+            store.message = problem
+            return
+        }
         guard item.job.kind != .images else {
             detail = item
             return

@@ -51,15 +51,15 @@ import WrathCore
     /// What to call it in questions about it.
     var noun: String { job.kind == .images ? "gallery" : "file" }
 
-    /// The saved file, or a gallery's folder.
-    var fileURL: URL? { AppDirectories.saved(job.filename, isDirectory: job.kind == .images) }
+    /// The saved file, or a gallery's folder. Nil while the folder it was saved in can't be reached.
+    var fileURL: URL? {
+        SaveFolders.shared.place(job.folder).flatMap { job.savedFile?.url(in: $0) }
+    }
 
     /// Every photo and video in a saved gallery.
     var galleryURLs: [URL] {
-        guard job.kind == .images, let directory = fileURL else { return [] }
-        return (job.galleryFiles ?? []).compactMap { file in
-            file.isValid ? directory.appendingPathComponent(file.filename) : nil
-        }
+        guard let directory = fileURL else { return [] }
+        return (job.savedFile?.gallery ?? []).map { directory.appendingPathComponent($0) }
     }
 
     /// The files to share or save: the media file, or everything in a gallery.

@@ -6,6 +6,9 @@ enum PreferenceKey {
     static let librarySort = "librarySort"
     static let notifyWhenFinished = "notifyWhenFinished"
     static let afterDownload = "afterDownload"
+    static let saveFolder = "saveFolder"
+    static let saveFolders = "saveFolders"
+    static let sortsByWebsite = "sortsByWebsite"
     static let backgroundMode = "backgroundMode"
     static let parallelPieces = "parallelPieces"
 

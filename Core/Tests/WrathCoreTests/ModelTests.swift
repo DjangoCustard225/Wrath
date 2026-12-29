@@ -126,6 +126,9 @@ import Testing
     @Test func hidesTheExtractorsOwnNotes() {
         #expect(DownloadWarnings.summary("[site] Unable to download webpage: HTTP Error 400") == nil)
         #expect(DownloadWarnings.summary("Extractor noise · Saved images only; no video.") == "Photos only")
+        #expect(
+            DownloadWarnings.summary(DownloadWarnings.savedInWrath(insteadOf: "Clips")) == "Saved in Wrath’s own folder"
+        )
         #expect(DownloadWarnings.summary("Some attachments were not included") == "Some attachments not saved")
     }
 }

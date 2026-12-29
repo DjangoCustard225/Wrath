@@ -1,9 +1,5 @@
 import Foundation
 
-#if canImport(Darwin)
-    import Darwin
-#endif
-
 public enum LibraryFileError: LocalizedError {
     case invalidName, collision, invalidFile
     public var errorDescription: String? {
@@ -13,11 +9,6 @@ public enum LibraryFileError: LocalizedError {
         case .invalidFile: "This saved file is unavailable."
         }
     }
-}
-
-public struct FileDeletionReport: Sendable {
-    public let deleted: Set<String>
-    public let failures: [String: String]
 }
 
 public struct StorageSnapshot: Sendable {
@@ -65,42 +56,57 @@ public actor LibraryFiles {
         }
     }
 
-    /// Publish without copying media bytes or overwriting an existing file.
-    /// Runs synchronously at the download's commit point, so cancellation cannot
-    /// interleave between publication and updating the completed queue record.
-    public static func publish(
-        _ staged: URL, to documents: URL, title: String, reservedNames: Set<String> = []
-    ) throws -> String {
-        let manager = FileManager.default
-        let values = try staged.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
-        guard values.isRegularFile == true, values.isSymbolicLink != true, (values.fileSize ?? 0) > 0 else {
-            throw LibraryFileError.invalidFile
+    /// Moves a finished download into `place`, under its title or the next free variation of it, and into its
+    /// website's folder if one is named. Nothing is ever overwritten, and nothing is copied unless the folder is on
+    /// another drive.
+    /// - Parameters:
+    ///   - gallery: The files in `staged`, when that is a gallery's folder.
+    ///   - saved: Every download already in `place`. Each keeps its name, even while its file is elsewhere.
+    public func publish(
+        _ staged: URL, gallery: [GalleryFile]? = nil, title: String, website: String? = nil, in place: SavePlace,
+        saved: [SavedFile] = []
+    ) throws -> SavedFile {
+        if let gallery { try Self.check(staged, holds: gallery) } else { try Self.checkMedia(staged) }
+        let subfolder = try website.map { try Self.websiteFolder($0, in: place, saved: saved) }
+        guard let folder = place.subfolder(subfolder) else { throw LibraryFileError.invalidName }
+        // Media keeps its file extension; a gallery's folder has none.
+        let base =
+            LinkInput.filename(title: title, extension: gallery == nil ? staged.pathExtension : "mp4") as NSString
+        do {
+            let name = try Self.claimName(
+                base.deletingPathExtension, extension: gallery == nil ? "." + base.pathExtension : "",
+                reserved: saved.filter { $0.subfolder == subfolder }.map(\.name)
+            ) { name in
+                try FilePlacement.move(
+                    staged, to: folder.directory.appendingPathComponent(name), isShared: place.isShared)
+            }
+            return SavedFile(subfolder: subfolder, name: name, gallery: gallery?.map(\.filename))
+        } catch {
+            if subfolder != nil { FilePlacement.removeIfEmpty(folder.directory) }
+            throw error
         }
-        let base = LinkInput.filename(title: title, extension: staged.pathExtension) as NSString
-        return try claimName(
-            base.deletingPathExtension, extension: "." + base.pathExtension, reservedNames: reservedNames
-        ) { name in
-            do {
-                // App Support and Documents are on the same container volume.
-                // Creating a link refuses existing files, directories, and links,
-                // including names that appear after we select the candidate.
-                try manager.linkItem(at: staged, to: documents.appendingPathComponent(name))
-            } catch let error as CocoaError where error.code == .fileWriteFileExists { return false }
-            // The download's working-directory cleanup also removes this alias
-            // if removing the staged name fails after publication succeeds.
-            try? manager.removeItem(at: staged)
+    }
+
+    /// Finds or creates the folder for a website's downloads. A gallery of the same name isn't it.
+    private static func websiteFolder(_ website: String, in place: SavePlace, saved: [SavedFile]) throws -> String {
+        try claimName(website, reserved: saved.filter { $0.subfolder == nil }.map(\.name)) { name in
+            guard let folder = place.subfolder(name)?.directory else { throw LibraryFileError.invalidName }
+            var isDirectory: ObjCBool = false
+            if FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory) {
+                return isDirectory.boolValue
+            }
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
             return true
         }
     }
 
     /// Offers `stem`, then "stem (2)" and so on, until `place` takes a name that no one else has.
     private static func claimName(
-        _ stem: String, extension ext: String = "", reservedNames: Set<String>, place: (String) throws -> Bool
+        _ stem: String, extension ext: String = "", reserved: [String], place: (String) throws -> Bool
     ) rethrows -> String {
-        // Retained records still own their names when a file is moved in Files.
         // Match case and canonical Unicode variants conservatively for iOS volumes.
         func key(_ name: String) -> String { name.precomposedStringWithCanonicalMapping.lowercased() }
-        let reserved = Set(reservedNames.map(key))
+        let reserved = Set(reserved.map(key))
         var number = 1
         while true {
             let name = (number == 1 ? stem : "\(stem) (\(number))") + ext
@@ -109,15 +115,20 @@ public actor LibraryFiles {
         }
     }
 
-    public static func publishGallery(
-        _ staged: URL, files: [GalleryFile], to documents: URL, title: String, reservedNames: Set<String> = []
-    ) throws -> String {
-        let manager = FileManager.default
+    private static func checkMedia(_ staged: URL) throws {
+        let values = try staged.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+        guard values.isRegularFile == true, values.isSymbolicLink != true, (values.fileSize ?? 0) > 0 else {
+            throw LibraryFileError.invalidFile
+        }
+    }
+
+    /// Makes sure that a gallery's folder holds exactly `files`.
+    private static func check(_ staged: URL, holds files: [GalleryFile]) throws {
         let values = try staged.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
         guard values.isDirectory == true, values.isSymbolicLink != true,
             !files.isEmpty, files.count <= 200, files.allSatisfy(\.isValid),
             Set(files.map(\.filename)).count == files.count,
-            Set(try manager.contentsOfDirectory(atPath: staged.path)) == Set(files.map(\.filename))
+            Set(try FileManager.default.contentsOfDirectory(atPath: staged.path)) == Set(files.map(\.filename))
         else { throw LibraryFileError.invalidFile }
         for file in files {
             let info = try staged.appendingPathComponent(file.filename).resourceValues(
@@ -126,59 +137,54 @@ public actor LibraryFiles {
                 Int64(info.fileSize ?? 0) == file.bytes
             else { throw LibraryFileError.invalidFile }
         }
-        let base = (LinkInput.filename(title: title, extension: "mp4") as NSString).deletingPathExtension
-        return try claimName(base, reservedNames: reservedNames) { name in
-            let destination = documents.appendingPathComponent(name)
-            #if canImport(Darwin)
-                // Unlike ordinary rename(), this cannot replace even an empty
-                // directory created by Files between choosing and publishing.
-                if renamex_np(staged.path, destination.path, UInt32(RENAME_EXCL)) == 0 { return true }
-                if errno == EEXIST || errno == ENOTEMPTY { return false }
-                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-            #else
-                do {
-                    try manager.moveItem(at: staged, to: destination)
-                    return true
-                } catch let error as CocoaError where error.code == .fileWriteFileExists { return false }
-            #endif
-        }
     }
 
-    private func file(_ name: String, isGallery: Bool = false) throws -> URL {
-        guard !name.isEmpty, name == (name as NSString).lastPathComponent, name != ".", name != ".." else {
-            throw LibraryFileError.invalidFile
-        }
-        let url = documents.appendingPathComponent(name)
+    /// Where a saved download is, if it is still the file or the folder that Wrath put there.
+    private func existing(_ file: SavedFile, in place: SavePlace) throws -> URL {
+        guard let url = file.url(in: place) else { throw LibraryFileError.invalidFile }
         let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .isDirectoryKey])
-        guard isGallery ? values.isDirectory == true : values.isRegularFile == true, values.isSymbolicLink != true
+        guard file.gallery == nil ? values.isRegularFile == true : values.isDirectory == true,
+            values.isSymbolicLink != true
         else { throw LibraryFileError.invalidFile }
         return url
     }
-    public func rename(_ original: String, stem: String, isGallery: Bool = false) throws -> String {
-        let source = try file(original, isGallery: isGallery)
+
+    /// Renames a saved download, which keeps its file extension. Returns its new name.
+    public func rename(_ file: SavedFile, stem: String, in place: SavePlace) throws -> String {
+        let source = try existing(file, in: place)
         let cleaned = LinkInput.cleanName(stem, limit: 200)
         guard !cleaned.isEmpty else { throw LibraryFileError.invalidName }
-        let ext = isGallery ? "" : (original as NSString).pathExtension
+        let ext = file.gallery == nil ? (file.name as NSString).pathExtension : ""
         let name = cleaned + (ext.isEmpty ? "" : "." + ext)
-        if name == original { return original }
-        let destination = documents.appendingPathComponent(name)
-        guard !FileManager.default.fileExists(atPath: destination.path) else { throw LibraryFileError.collision }
-        do { try FileManager.default.moveItem(at: source, to: destination) } catch let error as CocoaError
-            where error.code == .fileWriteFileExists
-        { throw LibraryFileError.collision }
+        if name == file.name { return name }
+        let destination = source.deletingLastPathComponent().appendingPathComponent(name)
+        guard try FilePlacement.rename(source, to: destination, isShared: place.isShared) else {
+            throw LibraryFileError.collision
+        }
         return name
     }
-    public func delete(_ names: [String], galleries: Set<String> = []) -> FileDeletionReport {
-        var deleted = Set<String>()
-        var failures: [String: String] = [:]
-        for name in Set(names) {
-            do {
-                try FileManager.default.removeItem(at: file(name, isGallery: galleries.contains(name)))
-                deleted.insert(name)
-            } catch { failures[name] = error.localizedDescription }
+
+    /// Deletes a saved download, and its website's folder once that is empty. One that is already gone is fine.
+    public func delete(_ file: SavedFile, in place: SavePlace) throws {
+        guard let url = file.url(in: place) else { throw LibraryFileError.invalidFile }
+        try FilePlacement.coordinating(url, options: .forDeleting, isShared: place.isShared) { url in
+            guard FilePlacement.isTaken(url) else { return }
+            _ = try existing(file, in: place)
+            guard let gallery = file.gallery else { return try FileManager.default.removeItem(at: url) }
+            // Only what Wrath saved. Anything else in the folder is someone's own.
+            for name in gallery where SavedFile.isPlain(name) {
+                let picture = url.appendingPathComponent(name)
+                if FilePlacement.isTaken(picture) { try FileManager.default.removeItem(at: picture) }
+            }
+            try? FileManager.default.removeItem(at: url.appendingPathComponent(".DS_Store"))
+            FilePlacement.removeIfEmpty(url)
         }
-        return FileDeletionReport(deleted: deleted, failures: failures)
+        if file.subfolder != nil { FilePlacement.removeIfEmpty(url.deletingLastPathComponent()) }
     }
+
+    /// Deletes what a cancelled download had just saved.
+    public func discard(_ file: SavedFile, in place: SavePlace) { try? delete(file, in: place) }
+
     private func bytes(in directory: URL) -> Int64 {
         let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
         guard

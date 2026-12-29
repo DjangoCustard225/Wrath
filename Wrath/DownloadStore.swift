@@ -92,7 +92,10 @@ import WrathCore
         Task.detached(priority: .utility) { AppDirectories.removeDiscardedWorking() }
         Task {
             // Only after a complete restore, so an unreadable record never discards saved thumbnails.
-            if complete { await files.pruneArtwork(keeping: Set(items.map(\.id))) }
+            if complete {
+                SaveFolders.shared.forget(except: Set(items.compactMap(\.job.folder)))
+                await files.pruneArtwork(keeping: Set(items.map(\.id)))
+            }
             keepArtwork(for: items)
         }
     }
@@ -119,8 +122,10 @@ import WrathCore
                 job.state = .failed
                 job.error = "Wrath closed before this download finished. Retry to continue."
             case .completed:
-                if job.filename != nil,
-                    AppDirectories.saved(job.filename).map({ fm.fileExists(atPath: $0.path) }) != true
+                // One in a folder outside Wrath stays, because that folder may just not be reachable now.
+                if job.folder == nil, let file = job.savedFile,
+                    file.url(in: SavePlace(directory: AppDirectories.documents)).map({ fm.fileExists(atPath: $0.path) })
+                        != true
                 {
                     return nil
                 }
@@ -264,19 +269,29 @@ import WrathCore
         save()
     }
     func rename(_ item: JobItem, stem: String) async -> String? {
-        guard item.job.state == .completed, let original = item.job.filename,
+        guard item.job.state == .completed, let original = item.job.savedFile,
             !libraryBusyIDs.contains(item.id)
         else { return "This file is busy. Try again shortly." }
+        guard let place = SaveFolders.shared.place(item.job.folder) else { return unreachable(item) }
         libraryBusyIDs.insert(item.id)
         defer { libraryBusyIDs.remove(item.id) }
         do {
-            let name = try await files.rename(original, stem: stem, isGallery: item.job.kind == .images)
+            let name = try await files.rename(original, stem: stem, in: place)
             item.job.filename = name
             item.job.title = item.job.kind == .images ? name : (name as NSString).deletingPathExtension
             save()
             Task { await refreshStorage() }
             return nil
         } catch { return error.localizedDescription }
+    }
+    private func unreachable(_ item: JobItem) -> String {
+        "“\(SaveFolders.shared.name(of: item.job.folder))”, the folder it was saved in, can’t be reached right now."
+    }
+    /// Why a saved download can't be opened, or nil if its file is there.
+    func problemOpening(_ item: JobItem) -> String? {
+        guard let url = item.fileURL else { return unreachable(item) }
+        if FileManager.default.fileExists(atPath: url.path) { return nil }
+        return "This \(item.noun) is no longer where Wrath saved it. It may have been moved or deleted in Files."
     }
     func deleteFiles(_ ids: Set<UUID>) async -> Set<UUID> {
         let candidates = library.filter {
@@ -285,18 +300,30 @@ import WrathCore
         let busy = Set(candidates.map(\.id))
         libraryBusyIDs.formUnion(busy)
         defer { libraryBusyIDs.subtract(busy) }
-        let report = await files.delete(
-            candidates.compactMap(\.job.filename),
-            galleries: Set(candidates.filter { $0.job.kind == .images }.compactMap(\.job.filename)))
-        let removed = Set(candidates.filter { $0.job.filename.map(report.deleted.contains) == true }.map(\.id))
+        var removed = Set<UUID>()
+        var problems: [String] = []
+        for item in candidates {
+            guard let file = item.job.savedFile else { continue }
+            guard let place = SaveFolders.shared.place(item.job.folder) else {
+                // Otherwise it would stay in Library for good once its drive or folder is gone.
+                removed.insert(item.id)
+                problems.append("“\(file.name)” is no longer in Library. \(unreachable(item))")
+                continue
+            }
+            do {
+                try await files.delete(file, in: place)
+                removed.insert(item.id)
+            } catch {
+                problems.append("“\(file.name)” could not be deleted. \(error.localizedDescription)")
+            }
+        }
         items.removeAll { removed.contains($0.id) }
         artworkQueue.removeAll { removed.contains($0.id) }
         for id in removed { try? FileManager.default.removeItem(at: AppDirectories.artwork(for: id)) }
         save()
-        if !report.failures.isEmpty {
-            message =
-                "\(removed.count) deleted; \(report.failures.count) could not be deleted.\n"
-                + report.failures.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }.joined(separator: "\n")
+        if !problems.isEmpty {
+            let more = problems.count > 3 ? ["And \(problems.count - 3) more."] : []
+            message = (problems.prefix(3) + more).joined(separator: "\n\n")
         }
         Task { await refreshStorage() }
         return removed
@@ -472,6 +499,8 @@ import WrathCore
         // Up Next waits while Wrath is in the background, and after a relaunch.
         startNextIfReady()
         shareMenu.openWhenFree()
+        // A drive may have been connected meanwhile.
+        SaveFolders.shared.locate()
     }
 
     /// Keeps the download running after you leave Wrath, in the way chosen in Settings. Returns a notice when
@@ -594,8 +623,42 @@ import WrathCore
         }
     }
 
-    /// Names that completed records still own, even if the file was moved in Files.
-    private var reservedNames: Set<String> { Set(items.compactMap(\.job.filename)) }
+    /// Moves a finished download into the folder chosen in Settings, or into Wrath's own if that can't be used.
+    private func publish(_ staged: URL, of plan: MediaPlan, for item: JobItem) async throws {
+        let folders = SaveFolders.shared
+        if let chosen = folders.chosen {
+            var reason: String?
+            if let place = await folders.placeForSaving(in: chosen.id) {
+                do {
+                    return try await publish(staged, of: plan, for: item, folder: chosen.id, in: place)
+                } catch {
+                    try Task.checkCancellation()
+                    reason = error.localizedDescription
+                }
+            }
+            addWarning(DownloadWarnings.savedInWrath(insteadOf: chosen.name, reason: reason), to: item)
+        }
+        guard let own = folders.place(nil) else { return }
+        try await publish(staged, of: plan, for: item, folder: nil, in: own)
+    }
+
+    private func publish(
+        _ staged: URL, of plan: MediaPlan, for item: JobItem, folder: UUID?, in place: SavePlace
+    ) async throws {
+        // Records keep their names, even if the file was moved in Files.
+        let saved = items.filter { $0.job.folder == folder }.compactMap(\.job.savedFile)
+        let file = try await files.publish(
+            staged, gallery: item.job.kind == .images ? plan.galleryFiles : nil, title: plan.title,
+            website: SaveFolders.shared.sortsByWebsite ? item.job.websiteFolder : nil, in: place, saved: saved)
+        // Cancelled at the last moment. From here on, nothing waits until the download is complete.
+        guard !Task.isCancelled, item.job.state.isActive else {
+            await files.discard(file, in: place)
+            throw CancellationError()
+        }
+        item.job.folder = folder
+        item.job.subfolder = file.subfolder
+        item.job.filename = file.name
+    }
 
     private func saveGallery(_ plan: MediaPlan, for item: JobItem, from directory: URL) async throws {
         guard let galleryFiles = plan.galleryFiles else {
@@ -606,10 +669,7 @@ import WrathCore
         item.phase = .saving
         item.progressKnown = false
         item.job.warning = plan.warnings?.joined(separator: " · ")
-        let name = try LibraryFiles.publishGallery(
-            directory.appendingPathComponent("gallery"), files: galleryFiles, to: AppDirectories.documents,
-            title: plan.title, reservedNames: reservedNames)
-        item.job.filename = name
+        try await publish(directory.appendingPathComponent("gallery"), of: plan, for: item)
         item.job.galleryFiles = galleryFiles
         item.job.bytes = galleryFiles.reduce(0) { $0 + $1.bytes }
     }
@@ -637,8 +697,7 @@ import WrathCore
         try Task.checkCancellation()
         let size = try staged.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         guard size > 0 else { throw EngineFailure(message: "The processed file is empty.") }
-        item.job.filename = try LibraryFiles.publish(
-            staged, to: AppDirectories.documents, title: plan.title, reservedNames: reservedNames)
+        try await publish(staged, of: plan, for: item)
         item.job.bytes = Int64(size)
         if let cover { copyArtwork(cover, to: item) }
     }

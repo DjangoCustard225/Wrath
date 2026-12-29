@@ -132,6 +132,10 @@ public struct DownloadJob: Identifiable, Codable, Sendable {
     public var galleryFiles: [GalleryFile]?
     /// The playlist this was added from.
     public var playlist: PlaylistPlace?
+    /// The folder outside Wrath that it is saved in, or nil for Wrath's own.
+    public var folder: UUID?
+    /// Its website's folder in there.
+    public var subfolder: String?
     public var effectiveOptions: DownloadOptions { (options ?? DownloadOptions()).forSource(sourceURL) }
     public init(url: URL, kind: MediaKind, quality: Quality, options: DownloadOptions = DownloadOptions()) {
         sourceURL = url

@@ -39,11 +39,4 @@ enum AppDirectories {
     }
 
     static func artwork(for id: UUID) -> URL { LibraryFiles.artworkURL(for: id, support: support) }
-
-    /// A saved file or gallery folder in Documents, refusing names that could point elsewhere.
-    static func saved(_ name: String?, isDirectory: Bool = false) -> URL? {
-        guard let name, !name.isEmpty, name != ".", name != "..", name == (name as NSString).lastPathComponent
-        else { return nil }
-        return documents.appendingPathComponent(name, isDirectory: isDirectory)
-    }
 }
