@@ -238,7 +238,9 @@ private struct DownloadHelpView: View {
                 Text("Share a link to Wrath from any app. Download Now starts at once; More Options opens Wrath.")
             }
             Section("Photo galleries") {
-                Text("Paste a post, album, or image link. Up to 200 images; profiles and feeds aren't supported.")
+                Text(
+                    "Paste a post, album, or image link to save its photos, and any videos among them. Up to 200 files; profiles and feeds aren’t supported."
+                )
             }
             Section("Background downloads") {
                 if #available(iOS 26, *) {

@@ -97,6 +97,12 @@ import Testing
         #expect(availability.resolving(options, kind: .audio, quality: .best).audioTrack == nil)
     }
 
+    @Test func decodesOlderGalleriesWithoutVideos() throws {
+        let data = Data(#"{"choices":[],"gallery":{"count":3,"skippedVideos":1}}"#.utf8)
+        let gallery = try JSONDecoder().decode(CodecAvailability.self, from: data).gallery
+        #expect(gallery == GalleryInfo(count: 3, skippedVideos: 1))
+    }
+
     @Test func decodesOlderAvailabilityWithoutTracks() throws {
         let data = Data(#"{"choices":[]}"#.utf8)
         #expect(try JSONDecoder().decode(CodecAvailability.self, from: data).audioTracks.isEmpty)

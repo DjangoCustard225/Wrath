@@ -244,11 +244,11 @@ struct LibraryCard: View {
             .accessibilityElement(children: .combine)
     }
 
-    /// "Video · 4:12 · 85 MB", or "12 photos · 30 MB" for a gallery.
+    /// "Video · 4:12 · 85 MB", or "12 photos, 1 video · 30 MB" for a gallery.
     private var details: String {
         let job = item.job
         let size = MediaLabels.bytes(job.bytes)
-        if job.kind == .images { return MediaLabels.photos(job.galleryFiles?.count ?? 0) + " · " + size }
+        if job.kind == .images { return MediaLabels.gallery(job.galleryFiles ?? []) + " · " + size }
         let duration = MediaLabels.duration(job.savedMediaInfo?.duration)
         return [job.kind.rawValue.capitalized, duration, size].compactMap { $0 }.joined(separator: " · ")
     }

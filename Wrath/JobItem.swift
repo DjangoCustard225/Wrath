@@ -54,7 +54,7 @@ import WrathCore
     /// The saved file, or a gallery's folder.
     var fileURL: URL? { AppDirectories.saved(job.filename, isDirectory: job.kind == .images) }
 
-    /// Every photo in a saved gallery.
+    /// Every photo and video in a saved gallery.
     var galleryURLs: [URL] {
         guard job.kind == .images, let directory = fileURL else { return [] }
         return (job.galleryFiles ?? []).compactMap { file in
@@ -62,13 +62,13 @@ import WrathCore
         }
     }
 
-    /// The files to share or save: the media file, or every photo in a gallery.
+    /// The files to share or save: the media file, or everything in a gallery.
     var savedURLs: [URL] {
         job.kind == .images ? galleryURLs : fileURL.map { [$0] } ?? []
     }
 
     var libraryArtwork: URL? {
         guard job.kind == .images else { return localArtwork ?? job.thumbnail }
-        return galleryURLs.first
+        return galleryURLs.first { !GalleryFile.isVideo($0.lastPathComponent) } ?? galleryURLs.first
     }
 }

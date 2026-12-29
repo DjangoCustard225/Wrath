@@ -1,4 +1,4 @@
-import AVFoundation
+import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 import WrathCore
@@ -31,13 +31,7 @@ enum EmbeddedArtwork {
 
     /// Saves a frame of a saved video as its thumbnail, for when the website's own picture is gone.
     static func frame(of video: URL, destination: URL) async throws -> URL {
-        let asset = AVURLAsset(url: video)
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(width: maxPixelSize, height: maxPixelSize)
-        // Many videos open on a black or empty frame.
-        let time = try await CMTimeMultiplyByRatio(asset.load(.duration), multiplier: 1, divisor: 10)
-        return try write(await generator.image(at: time).image, to: destination)
+        try write(await VideoFile.frame(of: video, maxPixelSize: maxPixelSize), to: destination)
     }
 
     private static let maxPixelSize = 1200

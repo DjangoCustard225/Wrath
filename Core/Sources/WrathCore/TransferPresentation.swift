@@ -60,6 +60,7 @@ public enum DownloadWarnings {
     public static func summary(_ warning: String?) -> String? {
         guard let warning else { return nil }
         if warning.contains("Saved images only;") { return "Photos only" }
+        if warning.contains("Some attachments were not included") { return "Some attachments not saved" }
         var missing: [String] = []
         if warning.contains("Saved without thumbnail") { missing.append("thumbnail") }
         if warning.contains("Saved without subtitles") { missing.append("subtitles") }

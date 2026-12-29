@@ -240,7 +240,7 @@ struct RenameFileSheet: View {
                 } footer: {
                     Text(
                         item.job.kind == .images
-                            ? "Photos keep their filenames inside the gallery." : "The file extension stays the same.")
+                            ? "The files inside the gallery keep their names." : "The file extension stays the same.")
                 }
                 if let error { Section { Text(error).font(.subheadline).foregroundStyle(.orange) } }
                 if saving {

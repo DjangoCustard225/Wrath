@@ -227,12 +227,19 @@ extension JobItem {
         case .images: return "Original quality"
         case .video: return job.quality.label
         case .audio:
-            let track = job.codecAvailability?.effectiveAudioTrack(job.effectiveOptions)
+            let options = job.effectiveOptions
+            if options.audioFormat != .original {
+                return options.audioFormat.label + (options.audioFormat == .mp3 ? " · \(options.mp3Bitrate) kbps" : "")
+            }
+            let track = job.codecAvailability?.effectiveAudioTrack(options)
             return track?.label(showingLanguage: false) ?? "Original quality"
         }
     }
+    private var galleryKind: String {
+        job.codecAvailability?.gallery?.videos ?? 0 > 0 ? "Photos and videos" : "Photos"
+    }
     var downloadFormat: String {
-        (job.kind == .images ? "Photos" : job.kind.rawValue.capitalized) + " · " + downloadQuality
+        (job.kind == .images ? galleryKind : job.kind.rawValue.capitalized) + " · " + downloadQuality
     }
 }
 

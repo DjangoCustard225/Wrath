@@ -1,4 +1,4 @@
-"""Bounded photo galleries through gallery-dl: single posts and albums, never profiles or feeds."""
+"""Photo posts and albums, with any videos among them, through gallery-dl. Never profiles or feeds."""
 import copy
 import hashlib
 import itertools
@@ -18,6 +18,7 @@ from .urls import domain_matches, hostname
 from .watch import contacting
 
 GALLERY_EXTENSIONS = frozenset(('jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'heic'))
+VIDEO_EXTENSIONS = frozenset(('mp4', 'm4v', 'mov', 'webm'))
 GALLERY_DOMAINS = ('reddit.com', 'redd.it', 'imgur.com', 'instagram.com', 'twitter.com', 'x.com', 'pixiv.net',
                    'flickr.com', 'flic.kr', 'deviantart.com', 'tumblr.com', 'bsky.app', 'pinterest.com', 'pin.it',
                    'tiktok.com')
@@ -31,10 +32,12 @@ GALLERY_LIMIT = 200
 # How long, and how often, to wait for a site that asks for a pause.
 LONGEST_WAIT = 5
 MOST_WAITS = 2
-# How often one image is tried again, which waits about 23 seconds in all.
-IMAGE_RETRIES = 6
+# How often one file is tried again, which waits about 23 seconds in all.
+FILE_RETRIES = 6
 GALLERY_IMAGE_LIMIT = 100 * 1024 * 1024
 GALLERY_TOTAL_LIMIT = 2 * 1024 * 1024 * 1024
+# What websites call photos and videos. Anything else is usually a page that says why there is none.
+MEDIA_TYPES = ('image/', 'video/', 'application/octet-stream', 'binary/octet-stream', 'application/mp4')
 CACHE_SECONDS = 180
 CACHE_SIZE = 4
 # (url, social-access digest) -> (monotonic time, catalog). Inspection results reused by the download.
@@ -114,7 +117,7 @@ def _wait_briefly(url):
 
 
 class _Collector:
-    """Walks an extractor and its nested queue entries, gathering image files into a catalog."""
+    """Walks an extractor and its nested queue entries, gathering photos and videos into a catalog."""
 
     def __init__(self, data, context):
         self.data = data
@@ -133,7 +136,12 @@ class _Collector:
         # A check has less time than a download: seconds to connect, then to answer.
         timeout = (5, 10) if self.data.get('operation') == 'inspect' else 15
         overrides = {'retries': 1, 'timeout': timeout, 'sleep-request': 0, 'sleep-429': 1,
-                     'recursion': 0, 'comments': 0, 'selftext': False, 'cookies-update': False}
+                     'recursion': 0, 'comments': 0, 'selftext': False, 'cookies-update': False,
+                     # The music under a TikTok slideshow isn't part of the post.
+                     'audio': False}
+        if instance.category == 'instagram':
+            # Finished video files, rather than separate picture and sound.
+            overrides['videos'] = 'merged'
         agent = browser_agent(instance.url, self.access)
         if agent:
             overrides['user-agent'] = agent
@@ -214,7 +222,7 @@ class _Collector:
             return False
         title, author, photos = reddit.embedded_photos(instance.url, instance.groups[0], self.context)
         for url in photos:
-            catalog['files'].append(dict(url=url, session=instance.session, headers={}))
+            catalog['files'].append(dict(url=url, session=instance.session, headers={}, video=False))
         if photos:
             catalog['title'], catalog['author'] = title[:300], author[:120]
         return bool(photos)
@@ -241,18 +249,19 @@ class _Collector:
             return
         self.media_seen.add(url)
         extension = str(metadata.get('extension') or Path(urllib.parse.urlsplit(url).path).suffix[1:]).lower()
-        if extension not in GALLERY_EXTENSIONS or urllib.parse.urlsplit(url).scheme not in ('http', 'https'):
+        video = extension in VIDEO_EXTENSIONS
+        if not (video or extension in GALLERY_EXTENSIONS) or urllib.parse.urlsplit(url).scheme not in ('http', 'https'):
             catalog['skippedVideos'] += 1
             return
         if len(catalog['files']) >= GALLERY_LIMIT:
-            raise GalleryLimitError('This gallery exceeds 200 images. Use a smaller post or album.')
+            raise GalleryLimitError('This gallery has more than 200 photos and videos. Use a smaller post or album.')
         headers = metadata.get('_http_headers') or {}
         headers = {k: v for k, v in headers.items() if k.lower() in ('referer', 'user-agent', 'accept')}
-        catalog['files'].append(dict(url=url, session=instance.session, headers=headers))
+        catalog['files'].append(dict(url=url, session=instance.session, headers=headers, video=video))
 
 
 def gallery_catalog(data, context=None, consume=False):
-    """The images behind a gallery link, or None when gallery-dl has nothing for it.
+    """The files behind a gallery link, or None when there isn't a photo among them. yt-dlp offers more for videos.
 
     Inspection caches the catalog for a few minutes; the download consumes that entry.
     """
@@ -268,7 +277,7 @@ def gallery_catalog(data, context=None, consume=False):
     catalog = collector.catalog
     try:
         collector.visit(root)
-        if not catalog['files']:
+        if all(file['video'] for file in catalog['files']):
             close_gallery(catalog)
             return None
         if not catalog['title']:
@@ -281,10 +290,16 @@ def gallery_catalog(data, context=None, consume=False):
         raise
 
 
+def _thumbnail(catalog):
+    return next(file['url'] for file in catalog['files'] if not file['video'])
+
+
 def gallery_availability(catalog):
+    files = catalog['files']
     return dict(choices=[], thumbnailAvailable=False, title=catalog['title'], author=catalog['author'],
-                thumbnail=catalog['files'][0]['url'], gallery=dict(count=len(catalog['files']),
-                skippedVideos=catalog['skippedVideos']))
+                thumbnail=_thumbnail(catalog), gallery=dict(
+                    count=len(files), videos=sum(file['video'] for file in files),
+                    skippedVideos=catalog['skippedVideos']))
 
 
 IMAGE_SIGNATURES = ((b'\xff\xd8\xff', 'jpg'), (b'\x89PNG\r\n\x1a\n', 'png'), (b'GIF87a', 'gif'), (b'GIF89a', 'gif'))
@@ -306,23 +321,44 @@ def image_extension(signature):
     return 'heic' if any(brand in brands for brand in HEIF_BRANDS) else None
 
 
-def _fetch_image(media, target, context, progress):
-    """Streams one image to target and returns its size in bytes."""
-    received, last_report = 0, 0
-    with media['session'].get(media['url'], headers=media['headers'], stream=True, timeout=(15, 20)) as response:
+def video_extension(signature):
+    """The extension matching a video file's leading bytes, or None if it is not a supported video."""
+    if signature.startswith(b'\x1a\x45\xdf\xa3'):
+        return 'webm'
+    if signature[4:8] != b'ftyp' or signature[8:11] == b'M4A' or image_extension(signature):
+        return None
+    return 'mov' if signature[8:12] == b'qt  ' else 'mp4'
+
+
+def _fetch_file(media, target, context, progress):
+    """Streams one photo or video to target, continuing what an earlier attempt left there."""
+    received, last_report = target.stat().st_size if target.is_file() else 0, 0
+    headers = media['headers'] | {'Accept-Encoding': 'identity'} | (
+        {'Range': f'bytes={received}-'} if received else {})
+    with media['session'].get(media['url'], headers=headers, stream=True, timeout=(15, 20)) as response:
+        continues = (response.status_code == requests.codes.partial_content
+                     and response.headers.get('Content-Range', '').startswith(f'bytes {received}-'))
+        if received and not continues:
+            # A website that can't continue sends the whole file, or refuses and is asked for all of it next.
+            target.unlink()
+            received = 0
+            if response.status_code in (requests.codes.partial_content,
+                                        requests.codes.requested_range_not_satisfiable):
+                raise requests.ConnectionError('The rest of the file could not be continued.')
         response.raise_for_status()
         content_type = response.headers.get('Content-Type', '').split(';')[0].strip().lower()
-        if content_type and not (content_type.startswith('image/') or content_type == 'application/octet-stream'):
-            raise ValueError('The website returned a page instead of an image. Check access to this post.')
-        total = int(response.headers.get('Content-Length') or 0)
-        with target.open('wb') as output:
+        if content_type and not content_type.startswith(MEDIA_TYPES):
+            raise ValueError('The website returned a page instead of a photo or video. Check access to this post.')
+        length = int(response.headers.get('Content-Length') or 0)
+        total = received + length if length > 0 else 0
+        with target.open('ab') as output:
             waiting = time.monotonic()
             for chunk in response.iter_content(64 * 1024):
                 progress.add_received(len(chunk), time.monotonic() - waiting)
                 checkpoint(context)
                 output.write(chunk)
                 received += len(chunk)
-                if received > GALLERY_IMAGE_LIMIT:
+                if received > GALLERY_IMAGE_LIMIT and not media['video']:
                     raise ValueError('An image was larger than the 100 MB limit, so the download was stopped.')
                 progress.check_total(received)
                 now = waiting = time.monotonic()
@@ -331,35 +367,34 @@ def _fetch_image(media, target, context, progress):
                     last_report = now
     checkpoint(context)
     if received == 0 or (total > 0 and received != total and not response.headers.get('Content-Encoding')):
-        raise requests.ConnectionError('The image was incomplete.')
-    return received
+        raise requests.ConnectionError('The file was incomplete.')
 
 
-def _download_image(media, target, context, progress):
-    """Fetches one image, and again after a dropped connection or a busy server, as yt-dlp does for videos."""
+def _download_file(media, target, context, progress):
+    """Fetches one photo or video, and again after a dropped connection or a busy server, as yt-dlp does for videos."""
     wait = retry_wait(context, 8)
-    for attempt in range(IMAGE_RETRIES + 1):
+    for attempt in range(FILE_RETRIES + 1):
         try:
-            return _fetch_image(media, target, context, progress)
+            _fetch_file(media, target, context, progress)
+            return
         except requests.HTTPError as error:
             status = error.response.status_code
             busy = status == requests.codes.too_many_requests or status >= requests.codes.server_error
-            if not busy or attempt == IMAGE_RETRIES:
+            if not busy or attempt == FILE_RETRIES:
                 raise ValueError(f'The site stopped the download. Retry to continue. (HTTP Error {status})') from error
         except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError) as error:
-            if attempt == IMAGE_RETRIES:
+            if attempt == FILE_RETRIES:
                 raise ValueError('The connection was lost. Retry to continue where the download stopped.') from error
         wait(n=attempt)
-    return None
 
 
 class _GalleryProgress:
-    def __init__(self, context, count):
+    def __init__(self, context, files):
         self.context = context
-        self.count = count
+        self.files = files
         self.index = 0
         self.completed_bytes = 0
-        # Only what came over the network, and the time it took. Neither images kept from a failed attempt nor a
+        # Only what came over the network, and the time it took. Neither files kept from a failed attempt nor a
         # pause say anything about the speed.
         self.received_bytes = 0
         self.receiving_seconds = 0.0
@@ -372,25 +407,26 @@ class _GalleryProgress:
         if self.completed_bytes + received > GALLERY_TOTAL_LIMIT:
             raise ValueError('This gallery was larger than the 2 GB limit, so the download was stopped.')
 
-    def update(self, received, image_fraction):
+    def update(self, received, fraction):
         report(self.context, dict(type='galleryProgress', bytes=self.completed_bytes + received,
-                                  fraction=(self.index + image_fraction) / self.count,
-                                  imageIndex=self.index + 1, imageCount=self.count,
+                                  fraction=(self.index + fraction) / len(self.files),
+                                  fileIndex=self.index + 1, fileCount=len(self.files),
+                                  isVideo=self.files[self.index]['video'],
                                   speed=self.received_bytes / max(0.1, self.receiving_seconds)))
 
-    def finish_image(self, received):
+    def finish_file(self, received):
         self.completed_bytes += received
         self.update(0, 1)
 
 
-def _stored_image(media, index, folder, context, progress):
-    """The downloaded image file, reusing one a failed attempt already finished."""
-    # Signed links change between attempts, so only the image's place and path identify it.
+def _stored_file(media, index, folder, context, progress):
+    """The downloaded photo or video, reusing one a failed attempt already finished."""
+    # Signed links change between attempts, so only the file's place and path identify it.
     path = urllib.parse.urlsplit(media['url']).path
     stored = folder / hashlib.sha256(f'{index}|{path}'.encode()).hexdigest()
     if not stored.is_file():
         partial = stored.with_suffix('.part')
-        _download_image(media, partial, context, progress)
+        _download_file(media, partial, context, progress)
         partial.rename(stored)
     return stored
 
@@ -398,14 +434,14 @@ def _stored_image(media, index, folder, context, progress):
 def download_gallery(data, context):
     catalog = gallery_catalog(data, context, consume=True)
     if catalog is None:
-        raise ValueError('No supported images were found. Check the post link again.')
-    plan = dict(title=catalog['title'], author=catalog['author'], thumbnail=catalog['files'][0]['url'],
+        raise ValueError('No supported photos were found. Check the post link again.')
+    plan = dict(title=catalog['title'], author=catalog['author'], thumbnail=_thumbnail(catalog),
                 tracks=[], galleryFiles=[], warnings=[])
     if catalog['skippedVideos']:
-        plan['warnings'].append('Saved images only; video or unsupported linked attachments were not included.')
-    # Images collect in one folder, which survives a failed attempt, then move to the finished gallery.
+        plan['warnings'].append('Some attachments were not included')
+    # Files collect in one folder, which survives a failed attempt, then move to the finished gallery.
     directory, downloads = Path(data['directory']) / 'gallery', Path(data['directory']) / 'images'
-    progress = _GalleryProgress(context, len(catalog['files']))
+    progress = _GalleryProgress(context, catalog['files'])
     try:
         shutil.rmtree(directory, ignore_errors=True)
         directory.mkdir(parents=True)
@@ -415,18 +451,19 @@ def download_gallery(data, context):
         for index, media in enumerate(catalog['files']):
             checkpoint(context)
             progress.index = index
-            image = _stored_image(media, index, downloads, context, progress)
-            with image.open('rb') as content:
-                # Sites often serve a different format than the URL suggests; name the file after its contents.
-                extension = image_extension(content.read(64))
+            path = _stored_file(media, index, downloads, context, progress)
+            with path.open('rb') as content:
+                signature = content.read(64)
+            # Sites often serve a different format than the URL suggests; name the file after its contents.
+            extension = image_extension(signature) or video_extension(signature)
             if extension is None:
-                image.unlink()
-                raise ValueError('The website did not return a supported image. Retry, or check the post link.')
-            size = image.stat().st_size
-            progress.finish_image(size)
-            stored.append((image, dict(filename=f'{index + 1:03d}.{extension}', bytes=size)))
-        for image, file in stored:
-            image.rename(directory / file['filename'])
+                path.unlink()
+                raise ValueError('The website did not return a photo or video. Retry, or check the post link.')
+            size = path.stat().st_size
+            progress.finish_file(size)
+            stored.append((path, dict(filename=f'{index + 1:03d}.{extension}', bytes=size)))
+        for path, file in stored:
+            path.rename(directory / file['filename'])
             plan['galleryFiles'].append(file)
         return plan
     finally:

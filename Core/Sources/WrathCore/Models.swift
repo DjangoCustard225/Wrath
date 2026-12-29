@@ -2,12 +2,24 @@ import Foundation
 
 public enum MediaKind: String, Codable, CaseIterable, Sendable { case video, audio, images }
 
+/// The photos and videos in a post or an album.
 public struct GalleryInfo: Codable, Equatable, Sendable {
     public let count: Int
+    /// How many of `count` are videos.
+    public let videos: Int
+    /// Videos and other attachments that can't be saved with them.
     public let skippedVideos: Int
-    public init(count: Int, skippedVideos: Int = 0) {
+    public init(count: Int, videos: Int = 0, skippedVideos: Int = 0) {
         self.count = count
+        self.videos = videos
         self.skippedVideos = skippedVideos
+    }
+    private enum CodingKeys: String, CodingKey { case count, videos, skippedVideos }
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        count = try values.decode(Int.self, forKey: .count)
+        videos = try values.decodeIfPresent(Int.self, forKey: .videos) ?? 0
+        skippedVideos = try values.decodeIfPresent(Int.self, forKey: .skippedVideos) ?? 0
     }
 }
 
@@ -19,10 +31,15 @@ public struct GalleryFile: Codable, Equatable, Sendable, Identifiable {
         self.filename = filename
         self.bytes = bytes
     }
+    public var isVideo: Bool { Self.isVideo(filename) }
+    public static func isVideo(_ filename: String) -> Bool {
+        ["mp4", "m4v", "mov", "webm"].contains((filename as NSString).pathExtension.lowercased())
+    }
     public var isValid: Bool {
         filename == (filename as NSString).lastPathComponent && !filename.hasPrefix(".") && bytes > 0
-            && ["jpg", "jpeg", "png", "webp", "gif", "avif", "heic"].contains(
-                (filename as NSString).pathExtension.lowercased())
+            && (isVideo
+                || ["jpg", "jpeg", "png", "webp", "gif", "avif", "heic"].contains(
+                    (filename as NSString).pathExtension.lowercased()))
     }
 }
 public struct Quality: RawRepresentable, Codable, Hashable, Sendable {

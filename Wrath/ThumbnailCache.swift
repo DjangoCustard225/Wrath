@@ -1,8 +1,9 @@
 import Foundation
 import ImageIO
 import UIKit
+import WrathCore
 
-/// Small copies of pictures, from the web or from saved files. Each is read once, however many views ask for it.
+/// Small copies of pictures, from the web or from saved photos and videos. Each is read once, however many views ask for it.
 actor ThumbnailCache {
     static let shared = ThumbnailCache()
     /// About twenty library cards or a gallery's tiles. iOS empties it when memory runs low.
@@ -129,6 +130,9 @@ actor ThumbnailCache {
     /// Runs outside the actor, so pictures that are ready never wait for one that is still being decoded.
     @concurrent private static func decode(_ original: Original, pixelSize: Int) async -> UIImage? {
         guard !Task.isCancelled else { return nil }
+        if case .file(let url) = original, GalleryFile.isVideo(url.lastPathComponent) {
+            return try? await UIImage(cgImage: VideoFile.frame(of: url, maxPixelSize: pixelSize))
+        }
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
         let source =
             switch original {

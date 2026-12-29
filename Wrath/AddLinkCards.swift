@@ -112,14 +112,18 @@ struct SignInRow: View {
     }
 }
 
-/// What a photo gallery download will save.
+/// What downloading a post or an album will save.
 struct GalleryCard: View {
     let gallery: GalleryInfo
 
     var body: some View {
-        DetailCardSection(title: "Photos") {
+        DetailCardSection(title: gallery.videos > 0 ? "Photos and videos" : "Photos") {
             VStack(alignment: .leading, spacing: 14) {
-                LabeledContent("Photos", value: String(gallery.count))
+                LabeledContent("Photos", value: String(gallery.count - gallery.videos))
+                if gallery.videos > 0 {
+                    Divider()
+                    LabeledContent("Videos", value: String(gallery.videos))
+                }
                 Divider()
                 LabeledContent("Quality", value: "Original")
                 Divider()
@@ -127,7 +131,7 @@ struct GalleryCard: View {
                     .font(.footnote).foregroundStyle(.secondary)
                 if gallery.skippedVideos > 0 {
                     Divider()
-                    Text("This saves the photos only. Videos and other attachments aren’t included.")
+                    Text("Some attachments in this post can’t be saved.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }.modifier(MediaCardStyle(padding: 16))

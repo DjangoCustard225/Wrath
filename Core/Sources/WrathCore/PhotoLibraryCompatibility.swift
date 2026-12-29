@@ -14,7 +14,7 @@ public enum PhotoLibraryCompatibility {
         return nil
     }
 
-    /// Whether a completed download, or at least one photo in its gallery, can be saved to Photos.
+    /// Whether a completed download, or at least one file in its gallery, can be saved to Photos.
     public static func canSave(_ job: DownloadJob) -> Bool {
         guard job.state == .completed else { return false }
         if job.kind == .images {

@@ -351,6 +351,9 @@ import WrathCore
         await MediaPlayer.shared.play(item, staysInApp: staysInApp) { [keepAlive] in keepAlive.playerClosed() }
     }
 
+    /// Call when a video in a gallery stops, as `play` does for the library's videos.
+    func playbackEnded() { keepAlive.playerClosed() }
+
     private func save() {
         guard canSaveHistory else { return }
         let snapshot = items.map(\.job)
@@ -535,7 +538,8 @@ import WrathCore
             item.progress = min(1, max(0, event.fraction ?? 0))
             item.progressKnown = true
             item.speed = item.isPaused ? 0 : event.speed ?? 0
-            item.preparationLabel = "Photo \(event.imageIndex ?? 1) of \(event.imageCount ?? 1)"
+            item.preparationLabel =
+                "\(event.isVideo == true ? "Video" : "Photo") \(event.fileIndex ?? 1) of \(event.fileCount ?? 1)"
         case "progress":
             guard let index = event.index else { return }
             activeTransfer?.update(

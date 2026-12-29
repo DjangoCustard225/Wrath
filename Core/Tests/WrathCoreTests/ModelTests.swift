@@ -89,7 +89,9 @@ import Testing
         #expect(GalleryFile(filename: "001.jpg", bytes: 1).isValid)
         #expect(!GalleryFile(filename: "../001.jpg", bytes: 1).isValid)
         #expect(!GalleryFile(filename: ".hidden.jpg", bytes: 1).isValid)
-        #expect(!GalleryFile(filename: "clip.mp4", bytes: 1).isValid)
+        #expect(GalleryFile(filename: "002.MP4", bytes: 1).isValid)
+        #expect(GalleryFile(filename: "002.MP4", bytes: 1).isVideo)
+        #expect(!GalleryFile(filename: "page.html", bytes: 1).isValid)
         #expect(!GalleryFile(filename: "empty.png", bytes: 0).isValid)
     }
 }
@@ -124,6 +126,7 @@ import Testing
     @Test func hidesTheExtractorsOwnNotes() {
         #expect(DownloadWarnings.summary("[site] Unable to download webpage: HTTP Error 400") == nil)
         #expect(DownloadWarnings.summary("Extractor noise · Saved images only; no video.") == "Photos only")
+        #expect(DownloadWarnings.summary("Some attachments were not included") == "Some attachments not saved")
     }
 }
 

@@ -233,52 +233,97 @@ class GalleryTests(unittest.TestCase):
         self.assertIsNone(gallery.image_extension(b'0000ftypisom'))
         self.assertIsNone(gallery.image_extension(b'<!doctype html>'))
 
-    def image(self, *answers):
-        """Downloads one image whose requests are answered by each of `answers` in turn."""
+    def test_names_videos_by_their_contents(self):
+        self.assertEqual(gallery.video_extension(b'0000ftypisom'), 'mp4')
+        self.assertEqual(gallery.video_extension(b'0000ftypqt  '), 'mov')
+        self.assertEqual(gallery.video_extension(b'\x1a\x45\xdf\xa3webm'), 'webm')
+        for other in (b'0000ftypheic', b'0000ftypM4A ', b'<!doctype html>', b'\xff\xd8\xff\xe0'):
+            self.assertIsNone(gallery.video_extension(other), other)
+
+    def fetch(self, *answers, video=False):
+        """Downloads one file whose requests are answered by each of `answers` in turn."""
         def reply(answer):
             if isinstance(answer, Exception):
                 raise answer
-            status, body, length = answer
+            status, body, length, *place = answer
             response = requests.Response()
             response.status_code, response.raw = status, io.BytesIO(body)
-            response.headers.update({'Content-Type': 'image/jpeg', 'Content-Length': str(length)})
+            response.headers.update({'Content-Type': 'video/mp4' if video else 'image/jpeg',
+                                     'Content-Length': str(length)})
+            if place:
+                response.headers['Content-Range'] = f'bytes {place[0]}-{place[0] + length - 1}/*'
             return response
 
         session = mock.Mock()
         session.get.side_effect = map(reply, answers)
-        media = {'url': 'https://example.com/a.jpg?secret=1', 'headers': {}, 'session': session}
+        media = {'url': 'https://example.com/a.jpg?secret=1', 'headers': {}, 'session': session, 'video': video}
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(runtime.time, 'sleep'), \
                 mock.patch.object(gallery, 'report') as report, mock.patch.object(gallery, 'retry_wait') as wait:
-            target = Path(folder) / 'image'
+            target = Path(folder) / 'file'
             try:
-                gallery._download_image(media, target, None, gallery._GalleryProgress(None, 1))
+                gallery._download_file(media, target, None, gallery._GalleryProgress(None, [media]))
                 return target.read_bytes()
             finally:
                 self.waits, self.reports = wait.return_value.call_count, report.call_args_list
+                self.ranges = [call.kwargs['headers'].get('Range') for call in session.get.call_args_list]
 
     def test_an_image_survives_dropped_connections_and_a_busy_server(self):
         lost = requests.ConnectionError('Max retries exceeded with url: /a.jpg?secret=1')
-        self.assertEqual(self.image(lost, (503, b'', 0), (200, b'half', 8), (200, b'complete', 8)), b'complete')
+        self.assertEqual(self.fetch(lost, (503, b'', 0), (200, b'half', 8), (200, b'complete', 8)), b'complete')
         self.assertEqual(self.waits, 3)
         with self.assertRaisesRegex(ValueError, '^The connection was lost. Retry to continue') as raised:
-            self.image(*[lost] * (gallery.IMAGE_RETRIES + 1))
+            self.fetch(*[lost] * (gallery.FILE_RETRIES + 1))
         self.assertNotIn('secret', str(raised.exception))
 
     def test_a_refused_image_is_not_asked_for_again(self):
         with self.assertRaisesRegex(ValueError, r'HTTP Error 403'):
-            self.image((403, b'', 0))
+            self.fetch((403, b'', 0))
         self.assertEqual(self.waits, 0)
 
+    def test_a_video_continues_where_the_connection_dropped(self):
+        self.assertEqual(self.fetch((200, b'first ', 11), (206, b'second', 6, 6), video=True), b'first second')
+        self.assertEqual(self.ranges, [None, 'bytes=6-'])
+        # A website that sends everything again, or a different piece, must not leave a mixed-up file.
+        self.assertEqual(self.fetch((200, b'half', 8), (200, b'complete', 8), video=True), b'complete')
+        self.assertEqual(
+            self.fetch((200, b'half', 8), (206, b'xx', 2, 6), (200, b'complete', 8), video=True), b'complete')
+        self.assertEqual(self.fetch((200, b'half', 8), (416, b'', 0), (200, b'complete', 8), video=True), b'complete')
+        self.assertEqual(self.ranges, [None, 'bytes=4-', None])
+
+    def test_only_photos_have_a_size_limit_of_their_own(self):
+        with mock.patch.object(gallery, 'GALLERY_IMAGE_LIMIT', 4):
+            self.assertEqual(self.fetch((200, b'longer', 6), video=True), b'longer')
+            with self.assertRaisesRegex(ValueError, '100 MB limit'):
+                self.fetch((200, b'longer', 6))
+
+    def catalog(self, *names):
+        """What a post with these files offers."""
+        from gallery_dl.extractor.message import Message
+        messages = [(Message.Directory, '', {'title': 'Post'})]
+        messages += [(Message.Url, name if ':' in name else 'https://cdn.test/' + name, {}) for name in names]
+        extractor = mock.MagicMock(url='https://www.instagram.com/p/abc/', category='instagram', cookies_domain=None)
+        extractor.__iter__.return_value = iter(messages)
+        with mock.patch.object(gallery, 'gallery_extractor', return_value=extractor):
+            return gallery.gallery_catalog({'url': extractor.url}, consume=True)
+
+    def test_a_post_keeps_its_videos_beside_its_photos(self):
+        availability = gallery.gallery_availability(self.catalog('a.mp4', 'b.jpg', 'c.webm', 'ytdl:https://v.test/d'))
+        self.assertEqual(availability['gallery'], dict(count=3, videos=2, skippedVideos=1))
+        self.assertEqual(availability['thumbnail'], 'https://cdn.test/b.jpg')
+        # yt-dlp offers qualities and audio for posts that only have videos.
+        self.assertIsNone(self.catalog('a.mp4', 'b.mov'))
+
     def test_the_speed_leaves_out_pauses_and_images_kept_from_before(self):
-        progress = gallery._GalleryProgress(None, 2)
+        progress = gallery._GalleryProgress(None, [{'video': False}, {'video': True}])
         with mock.patch.object(gallery, 'report') as report:
-            progress.finish_image(9_000_000)
+            progress.finish_file(9_000_000)
             progress.add_received(1_000_000, 2)
             progress.index = 1
-            progress.finish_image(1_000_000)
+            progress.finish_file(1_000_000)
         first, last = (call.args[1] for call in report.call_args_list)
         self.assertEqual((first['speed'], last['speed']), (0, 500_000))
         self.assertEqual((last['bytes'], last['fraction']), (10_000_000, 1))
+        self.assertEqual((first['isVideo'], last['isVideo'], last['fileIndex']), (False, True, 2))
 
 
 class RateLimitTests(unittest.TestCase):
@@ -630,10 +675,10 @@ class TransferTests(unittest.TestCase):
         def catalog(*_, **__):
             session = requests.Session()
             files = [dict(url=f'{self.base}/{name}.jpg?signature={len(Site.requests)}', session=session,
-                          headers={}) for name in 'abc']
+                          headers={}, video=False) for name in 'abc']
             return dict(files=files, sessions=[session], title='Post', author='', skippedVideos=0)
 
-        with mock.patch.object(gallery, 'gallery_catalog', catalog), mock.patch.object(gallery, 'IMAGE_RETRIES', 1):
+        with mock.patch.object(gallery, 'gallery_catalog', catalog), mock.patch.object(gallery, 'FILE_RETRIES', 1):
             Site.failing = {'/b.jpg': 503}
             self.assertIn('HTTP Error 503', self.download('/post', 'images')['error'])
             self.assertEqual([path for path, _ in Site.requests], ['/a.jpg', '/b.jpg', '/b.jpg'])

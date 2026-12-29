@@ -30,8 +30,9 @@ struct DownloadEvent: Decodable, Sendable {
     let speed: Double?
     let eta: Double?
     let fraction: Double?
-    let imageIndex: Int?
-    let imageCount: Int?
+    let fileIndex: Int?
+    let fileCount: Int?
+    let isVideo: Bool?
 }
 
 final class MediaEngine: @unchecked Sendable {

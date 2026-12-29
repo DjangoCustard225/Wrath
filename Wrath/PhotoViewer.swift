@@ -1,7 +1,8 @@
+import AVFoundation
 import SwiftUI
 import WrathCore
 
-/// A gallery's photos, full screen: swipe between them, pinch or double-tap to zoom, tap to hide the
+/// A gallery's photos and videos, full screen: swipe between them, pinch or double-tap to zoom, tap to hide the
 /// controls, and swipe down to close.
 struct PhotoViewer: View {
     let urls: [URL]
@@ -10,9 +11,12 @@ struct PhotoViewer: View {
     let preview: UIImage?
     let pageChanged: (Int) -> Void
     let pageShown: (ZoomView) -> Void
+    let playbackEnded: () -> Void
     let close: () -> Void
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @State private var current: Int?
+    /// The video on screen, if that's what is.
+    @State private var playback: VideoPlayback?
     @State private var controlsHidden = false
     @State private var saving = false
     @State private var toast: String?
@@ -20,19 +24,23 @@ struct PhotoViewer: View {
 
     init(
         urls: [URL], first: Int, preview: UIImage?, pageChanged: @escaping (Int) -> Void,
-        pageShown: @escaping (ZoomView) -> Void, close: @escaping () -> Void
+        pageShown: @escaping (ZoomView) -> Void, playbackEnded: @escaping () -> Void, close: @escaping () -> Void
     ) {
         self.urls = urls
         self.first = first
         self.preview = preview
         self.pageChanged = pageChanged
         self.pageShown = pageShown
+        self.playbackEnded = playbackEnded
         self.close = close
         _current = State(initialValue: first)
     }
 
     private var index: Int { min(max(0, current ?? 0), max(0, urls.count - 1)) }
     private var showsControls: Bool { !controlsHidden || voiceOver }
+    private var hidesControlsSoon: Bool { playback?.isPlaying == true && !controlsHidden }
+    private var noun: String { Self.isVideo(urls[index]) ? "video" : "photo" }
+    private static func isVideo(_ url: URL) -> Bool { GalleryFile.isVideo(url.lastPathComponent) }
 
     var body: some View {
         ScrollView(.horizontal) {
@@ -40,8 +48,8 @@ struct PhotoViewer: View {
                 ForEach(urls.indices, id: \.self) { page in
                     PhotoPage(
                         url: urls[page], preview: page == first ? preview : nil, isCurrent: page == index,
-                        isNear: abs(page - index) <= 1,
-                        label: "Photo \(page + 1) of \(urls.count)",
+                        isNear: abs(page - index) <= 1, player: page == index ? playback?.player : nil,
+                        label: "\(Self.isVideo(urls[page]) ? "Video" : "Photo") \(page + 1) of \(urls.count)",
                         pageShown: pageShown,
                         onTap: { withAnimation(.easeInOut(duration: 0.2)) { controlsHidden.toggle() } },
                         onSwipeDown: close
@@ -56,18 +64,47 @@ struct PhotoViewer: View {
         .ignoresSafeArea()
         .background(Color.black.ignoresSafeArea())
         .accessibilityAction(.escape, close)
-        .onChange(of: index) { _, index in pageChanged(index) }
+        .onChange(of: index) { _, index in
+            pageChanged(index)
+            openVideo(at: index)
+        }
+        .onAppear { if playback == nil { openVideo(at: index) } }
+        .onDisappear { playback?.stop() }
+        // At the end, or when a call interrupts it, there should be something to press.
+        .onChange(of: playback?.isPlaying) { _, playing in
+            if playing == false { withAnimation(.easeInOut(duration: 0.2)) { controlsHidden = false } }
+        }
+        // Once it plays, the picture has the screen to itself.
+        .task(id: hidesControlsSoon) {
+            guard hidesControlsSoon, (try? await Task.sleep(for: .seconds(2.5))) != nil else { return }
+            withAnimation(.easeInOut(duration: 0.2)) { controlsHidden = true }
+        }
+        .overlay {
+            if showsControls, let playback {
+                // In the middle of the video, rather than of what the bars leave.
+                VideoPlayButton(playback: playback).foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity).ignoresSafeArea().transition(.opacity)
+            }
+        }
         .overlay { if showsControls { controls.transition(.opacity) } }
         .overlay(alignment: .top) { ToastOverlay(message: $toast) }
         .statusBarHidden(!showsControls)
         .persistentSystemOverlays(showsControls ? .automatic : .hidden)
         .alert(
-            "Couldn’t save this photo", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })
+            "Couldn’t save this \(noun)",
+            isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })
         ) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(failure ?? "")
         }
+    }
+
+    private func openVideo(at index: Int) {
+        playback?.stop()
+        playback = Self.isVideo(urls[index]) ? VideoPlayback(url: urls[index], onStop: playbackEnded) : nil
+        // A video needs its play button.
+        if playback != nil { controlsHidden = false }
     }
 
     private var controls: some View {
@@ -83,9 +120,10 @@ struct PhotoViewer: View {
                 }
             }
             Spacer()
+            if let playback { VideoScrubber(playback: playback).padding(.horizontal, 6).padding(.bottom, 10) }
             HStack {
                 ShareLink(item: urls[index]) { icon("square.and.arrow.up") }
-                    .wrathGlassButton().buttonBorderShape(.circle).accessibilityLabel("Share photo")
+                    .wrathGlassButton().buttonBorderShape(.circle).accessibilityLabel("Share \(noun)")
                 Spacer()
                 if PhotoLibraryCompatibility.resource(forFilename: urls[index].lastPathComponent) != nil {
                     button("Save to Photos", systemImage: "photo.badge.plus", action: save).disabled(saving)
@@ -127,6 +165,8 @@ private struct PhotoPage: View {
     let isCurrent: Bool
     /// Only the photo on screen and its neighbors are held at full size, however large the gallery is.
     let isNear: Bool
+    /// Plays the page, if it is a video and on screen.
+    let player: AVPlayer?
     let label: String
     let pageShown: (ZoomView) -> Void
     let onTap: () -> Void
@@ -136,7 +176,8 @@ private struct PhotoPage: View {
 
     var body: some View {
         ZoomablePhoto(
-            image: image ?? preview, animated: isCurrent && isAnimation ? url : nil, isCurrent: isCurrent,
+            image: image ?? preview, animated: isCurrent && isAnimation ? url : nil, player: player,
+            isCurrent: isCurrent,
             pageShown: pageShown, onTap: onTap, onSwipeDown: onSwipeDown
         )
         .accessibilityElement().accessibilityLabel(label).accessibilityAddTraits(.isImage)
@@ -174,6 +215,7 @@ private struct ZoomablePhoto: UIViewRepresentable {
     let image: UIImage?
     /// The file to play, if it is an animation.
     let animated: URL?
+    let player: AVPlayer?
     /// Whether this is the page on screen.
     let isCurrent: Bool
     let pageShown: (ZoomView) -> Void
@@ -187,10 +229,14 @@ private struct ZoomablePhoto: UIViewRepresentable {
         view.onSwipeDown = onSwipeDown
         view.show(image)
         view.animate(animated)
+        view.play(player)
         if isCurrent { pageShown(view) } else { view.zoomScale = 1 }
     }
 
-    static func dismantleUIView(_ view: ZoomView, coordinator: ()) { view.animate(nil) }
+    static func dismantleUIView(_ view: ZoomView, coordinator: ()) {
+        view.animate(nil)
+        view.play(nil)
+    }
 }
 
 final class ZoomView: UIScrollView, UIScrollViewDelegate {
@@ -204,6 +250,8 @@ final class ZoomView: UIScrollView, UIScrollViewDelegate {
     var onTap: () -> Void = {}
     var onSwipeDown: () -> Void = {}
     private let photo = UIImageView()
+    /// Lies over a video's still frame, so it moves and zooms with it.
+    private var video: AVPlayerLayer?
     var isZoomed: Bool { zoomScale > 1.01 }
     func photoFrame(in view: UIView) -> CGRect { photo.convert(photo.bounds, to: view) }
     private var fittedBounds = CGSize.zero
@@ -266,6 +314,18 @@ final class ZoomView: UIScrollView, UIScrollViewDelegate {
         }
     }
 
+    func play(_ player: AVPlayer?) {
+        guard video?.player !== player else { return }
+        video?.player = nil
+        video?.removeFromSuperlayer()
+        video = nil
+        guard let player else { return }
+        let layer = AVPlayerLayer(player: player)
+        layer.frame = photo.bounds
+        photo.layer.addSublayer(layer)
+        video = layer
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         if bounds.size != fittedBounds, ratio > 0, bounds.width > 0, bounds.height > 0 {
@@ -275,6 +335,10 @@ final class ZoomView: UIScrollView, UIScrollViewDelegate {
             let size = CGSize(width: width, height: width / ratio)
             photo.frame = CGRect(origin: .zero, size: size)
             contentSize = size
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            video?.frame = photo.bounds
+            CATransaction.commit()
             // Always enough to fill the screen, which a long screenshot needs to be readable.
             maximumZoomScale = max(4, fillScale * 1.5)
         }

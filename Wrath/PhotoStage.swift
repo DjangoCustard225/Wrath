@@ -1,7 +1,7 @@
 import SwiftUI
 import WrathCore
 
-/// Opens a gallery's photos full screen with iOS's own zoom, the one the Photos app uses.
+/// Opens a gallery's photos and videos full screen with iOS's own zoom, the one the Photos app uses.
 ///
 /// SwiftUI's zoom can only line up whole pages, which shows the photo twice while it moves. UIKit's can be told where
 /// on the page the photo is.
@@ -20,8 +20,12 @@ import WrathCore
 
     fileprivate func add(_ tile: UIImageView, at index: Int) { tiles.setObject(tile, forKey: index as NSNumber) }
 
-    /// - Parameter moved: Called with the photo on screen after a swipe.
-    func open(_ urls: [URL], at index: Int, moved: @escaping (Int) -> Void) {
+    /// - Parameters:
+    ///   - moved: Called with the photo on screen after a swipe.
+    ///   - playbackEnded: Called after a video among them played.
+    func open(
+        _ urls: [URL], at index: Int, moved: @escaping (Int) -> Void, playbackEnded: @escaping () -> Void
+    ) {
         // A photo on its way back doesn't hold up the next one.
         guard opening?.viewer.map(\.isBeingDismissed) ?? true, let presenter = UIViewController.topmost else { return }
         let opening = Opening(index: index)
@@ -32,7 +36,7 @@ import WrathCore
                     opening.index = $0
                     moved($0)
                 },
-                pageShown: { opening.page = $0 },
+                pageShown: { opening.page = $0 }, playbackEnded: playbackEnded,
                 close: { opening.viewer?.dismiss(animated: true) }))
         viewer.overrideUserInterfaceStyle = .dark
         viewer.view.backgroundColor = .black
@@ -91,7 +95,7 @@ import WrathCore
     }
 }
 
-/// A photo in a gallery, which the full-screen viewer grows out of.
+/// A photo or a video's frame in a gallery, which the full-screen viewer grows out of.
 struct PhotoTile: View {
     let url: URL
     let maxPixelSize: Int

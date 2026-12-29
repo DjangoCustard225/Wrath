@@ -1,7 +1,17 @@
 import Foundation
+import WrathCore
 
 enum MediaLabels {
-    static func photos(_ count: Int) -> String { count == 1 ? "1 photo" : "\(count) photos" }
+    /// "4 photos", "1 photo, 2 videos".
+    static func gallery(count: Int, videos: Int) -> String {
+        func label(_ count: Int, _ noun: String) -> String? {
+            count == 0 ? nil : count == 1 ? "1 \(noun)" : "\(count) \(noun)s"
+        }
+        return [label(count - videos, "photo"), label(videos, "video")].compactMap { $0 }.joined(separator: ", ")
+    }
+    static func gallery(_ files: [GalleryFile]) -> String {
+        gallery(count: files.count, videos: files.count(where: \.isVideo))
+    }
     static func bytes(_ value: Int64) -> String { ByteCountFormatter.string(fromByteCount: value, countStyle: .file) }
     static func duration(_ value: Double?) -> String? {
         guard let value, value.isFinite, value > 0, value < 1e9 else { return nil }

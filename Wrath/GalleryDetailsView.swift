@@ -42,7 +42,7 @@ struct GalleryDetailsView: View {
         }
         .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
         .wrathSoftScrollEdges()
-        .navigationTitle(MediaLabels.photos(urls.count)).navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(MediaLabels.gallery(item.job.galleryFiles ?? [])).navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
@@ -79,7 +79,7 @@ struct GalleryDetailsView: View {
                 .textSelection(.enabled).accessibilityAddTraits(.isHeader)
             details.font(.subheadline).foregroundStyle(.secondary).tint(.secondary)
             if DownloadWarnings.summary(item.job.warning) != nil {
-                Label("Photos only. Videos and other attachments weren’t saved.", systemImage: "info.circle")
+                Label("Some attachments in this post weren’t saved.", systemImage: "info.circle")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             ViewThatFits(in: .horizontal) {
@@ -149,16 +149,20 @@ struct GalleryDetailsView: View {
 
     private func photo(_ url: URL, number: Int, of count: Int, large: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: 12)
+        let noun = GalleryFile.isVideo(url.lastPathComponent) ? "video" : "photo"
         return Button {
-            stage.open(item.galleryURLs, at: number - 1) { shownPhoto = $0 }
+            stage.open(
+                item.galleryURLs, at: number - 1, moved: { shownPhoto = $0 }, playbackEnded: store.playbackEnded)
         } label: {
-            PhotoTile(url: url, maxPixelSize: large ? 1200 : 800, index: number - 1, stage: stage).contentShape(shape)
+            PhotoTile(url: url, maxPixelSize: large ? 1200 : 800, index: number - 1, stage: stage)
+                .overlay(alignment: .bottomTrailing) { if noun == "video" { VideoBadge(url: url) } }
+                .contentShape(shape)
         }
         .buttonStyle(.plain)
         .contentShape(.contextMenuPreview, shape)
-        .accessibilityLabel("Photo \(number) of \(count)")
+        .accessibilityLabel("\(noun.capitalized) \(number) of \(count)")
         .contextMenu {
-            ShareLink(item: url) { Label("Share photo", systemImage: "square.and.arrow.up") }
+            ShareLink(item: url) { Label("Share \(noun)", systemImage: "square.and.arrow.up") }
             if PhotoLibraryCompatibility.resource(forFilename: url.lastPathComponent) != nil {
                 Button("Save to Photos", systemImage: "photo.badge.plus") {
                     Task { await store.saveToPhotos(urls: [url]) }
@@ -168,13 +172,40 @@ struct GalleryDetailsView: View {
     }
 }
 
-/// Reads how wide photos are for their height, without decoding them.
+/// Marks a tile as a video, and says how long it is.
+private struct VideoBadge: View {
+    let url: URL
+    @State private var duration: Double?
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "play.fill").font(.caption2)
+            if let duration = MediaLabels.duration(duration) { Text(duration).monospacedDigit() }
+        }
+        .font(.caption.weight(.semibold)).foregroundStyle(.white)
+        .padding(.horizontal, 8).padding(.vertical, 5)
+        .background(.black.opacity(0.5), in: Capsule()).padding(8)
+        .accessibilityHidden(true)
+        .task(id: url) { duration = await VideoFile.duration(of: url) }
+    }
+}
+
+/// Reads how wide photos and videos are for their height, without decoding them.
 private enum PhotoShapes {
-    static func ratios(of urls: [URL]) async -> [Double] {
-        await Task.detached(priority: .userInitiated) { urls.map(ratio) }.value
+    @concurrent static func ratios(of urls: [URL]) async -> [Double] {
+        var ratios: [Double] = []
+        for url in urls {
+            if GalleryFile.isVideo(url.lastPathComponent) {
+                let size = await VideoFile.size(of: url) ?? .zero
+                ratios.append(PhotoRows.ratio(width: size.width, height: size.height))
+            } else {
+                ratios.append(ratio(of: url))
+            }
+        }
+        return ratios
     }
 
-    @Sendable private static func ratio(of url: URL) -> Double {
+    private static func ratio(of url: URL) -> Double {
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
         guard let source = CGImageSourceCreateWithURL(url as CFURL, options),
             let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, options) as? [CFString: Any],
