@@ -25,12 +25,12 @@ import UIKit
     }
 
     /// Runs `action` once nothing covers Wrath, closing whatever does.
-    func close(then action: @escaping () -> Void = {}) {
+    func close(animated: Bool = false, then action: @escaping () -> Void = {}) {
         waiting.append(action)
         guard isOpen, let controller, let presenter = controller.presentingViewController else { return finish() }
         // One that is already closing finishes on its own.
         guard !controller.isBeingDismissed else { return }
-        presenter.dismiss(animated: false) { [weak self] in self?.closed(controller) }
+        presenter.dismiss(animated: animated) { [weak self] in self?.closed(controller) }
     }
 
     private func finish() {

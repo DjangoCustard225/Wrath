@@ -9,6 +9,8 @@ import WrathCore
     private var controller: AVPlayerViewController?
     private var onClose: (() -> Void)?
     private var inWindow = false
+    /// Closes the player when the media ends.
+    private var ending: Task<Void, Never>?
 
     /// Returns false when iOS can't play the file, such as most Matroska and WebM files.
     /// - Parameter staysInApp: Keeps the media out of Picture in Picture, which App Lock couldn't cover.
@@ -35,7 +37,30 @@ import WrathCore
         try? AVAudioSession.sharedInstance().setCategory(
             .playback, mode: item.job.kind == .video ? .moviePlayback : .default)
         present(controller, from: presenter) { player.play() }
+        ending = Task { [weak self] in
+            let ends = NotificationCenter.default.notifications(
+                named: AVPlayerItem.didPlayToEndTimeNotification, object: playerItem
+            ).map { _ in }
+            for await _ in ends {
+                // Long enough to take in the last frame, or to skip back.
+                do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
+                self?.closeAtEnd()
+            }
+        }
         return true
+    }
+
+    /// Closes as the player's own button does, unless it is playing again or one of its menus is open.
+    private func closeAtEnd() {
+        guard let controller, let player = controller.player, let item = player.currentItem,
+            player.timeControlStatus == .paused, item.duration.seconds - player.currentTime().seconds < 0.5,
+            controller.presentedViewController == nil
+        else { return }
+        if inWindow {
+            close()
+        } else {
+            FullScreenCover.shared.close(animated: UIApplication.shared.applicationState == .active)
+        }
     }
 
     private func present(
@@ -51,6 +76,8 @@ import WrathCore
 
     private func close() {
         guard let controller else { return }
+        ending?.cancel()
+        ending = nil
         controller.player?.pause()
         controller.player = nil
         self.controller = nil
