@@ -77,7 +77,7 @@ def verify(path, require_adaptive_icon=False):
         assert info['MinimumOSVersion'] == MINIMUM_IOS
         assert info['WrathBuildVariant'] == VARIANT
         assert info.get('WrathComponentVersions') == component_versions(), 'Stale component versions'
-        # The shortcut and share extension only prefill the add-link screen after App Lock; nothing else automates.
+        # Links from other apps arrive through this scheme or the Shortcuts action, and wait for App Lock.
         url_schemes = [scheme for kind in info.get('CFBundleURLTypes', []) for scheme in kind['CFBundleURLSchemes']]
         assert url_schemes == ['wrath'], f'Unexpected incoming URL schemes: {url_schemes}'
         assert any(n.startswith(base + 'Metadata.appintents/') for n in names), 'Missing App Intents metadata'

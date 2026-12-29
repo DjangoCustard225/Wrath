@@ -17,8 +17,8 @@ import WrathCore
             }
         }
     }
-    /// The running app's store, for the Live Activity's buttons.
-    private(set) static weak var current: DownloadStore?
+    /// Also used by shortcuts and the Live Activity's buttons, which can run without Wrath on screen.
+    static let shared = DownloadStore()
     private(set) var isDownloadOccupied = false
     /// A link added without the add-link screen that leads to several videos, to be shown there for choosing.
     var linkWithSeveralVideos: URL?
@@ -28,6 +28,8 @@ import WrathCore
     private(set) var storage: StorageSnapshot?
     private(set) var measuringStorage = false
     private(set) var clearingCache = false
+    /// A saved download to open in Library, from the shortcut's result.
+    var itemToOpen: UUID?
     /// A short confirmation, such as after saving to Photos.
     var toast: String?
     @ObservationIgnored private var runner: Task<Void, Never>?
@@ -67,7 +69,7 @@ import WrathCore
         return Set(videos.filter { $0.url.map { saved.contains(key($0)) } == true }.map(\.item))
     }
 
-    init() {
+    private init() {
         // Photo posts aren't a format to prefer, though earlier builds could save them as one.
         let savedKind = UserDefaults.standard.string(forKey: PreferenceKey.mediaKind).flatMap(MediaKind.init)
         kind = savedKind == .audio ? .audio : .video
@@ -80,7 +82,6 @@ import WrathCore
         // Enabled SponsorBlock preferences now always remove segments.
         if restoredOptions.sponsorMode != .off { restoredOptions.sponsorMode = .remove }
         options = restoredOptions.asDefaults
-        Self.current = self
         DownloadLiveActivityController.removeLeftovers()
         let complete: Bool
         do {
@@ -153,6 +154,35 @@ import WrathCore
         enqueue([JobItem(job)])
     }
 
+    /// Starts a download for the shortcut, ahead of Up Next, or adds it there while another one runs.
+    func addFromShortcut(_ url: URL, availability: CodecAvailability, choices: DownloadChoices) -> JobItem {
+        var job = DownloadJob(
+            url: url, kind: choices.kind, quality: choices.quality, options: choices.options.forSource(url))
+        Self.configure(&job, with: availability)
+        let item = JobItem(job)
+        if !isDownloadOccupied { item.shortcut = .inBackground }
+        enqueue([item], ahead: true)
+        return item
+    }
+
+    /// Call when Wrath is open and the shortcut's own time may run out before its download is done.
+    func continueInApp(_ item: JobItem) async {
+        guard item.shortcut == .inBackground, item.id == runningID, let backgroundSession, let token else { return }
+        item.shortcut = .inApp
+        item.backgroundNotice = try? await beginBackgroundWork(backgroundSession, for: item, token: token)
+    }
+
+    /// Call when the shortcut ran out of time. Retry continues the download.
+    func stopForShortcut(_ item: JobItem) {
+        guard item.id == runningID, let token else { return }
+        stop(item, token: token, reason: "iOS stopped the shortcut before this download finished. Retry to continue.")
+    }
+
+    /// The finished download with this identifier, while it is in Library.
+    func savedItem(_ id: String) -> JobItem? {
+        items.first { $0.job.state == .completed && $0.id.uuidString == id }
+    }
+
     /// Adds the chosen videos of a playlist to Up Next, or starts the first when nothing else is running.
     func add(_ videos: [PlaylistVideo], of title: String, at link: URL, choices: DownloadChoices) {
         failedSignInLink = nil
@@ -188,19 +218,23 @@ import WrathCore
     }
 
     /// Adds downloads to the end of Up Next. The first starts at once when nothing is running or waiting.
-    private func enqueue(_ added: [JobItem]) {
+    /// - Parameter ahead: Starts it even if others are waiting, as long as nothing is running.
+    private func enqueue(_ added: [JobItem], ahead: Bool = false) {
         guard let first = added.first else { return }
         // Adding a failed link again, for example after signing in, replaces its failed entry.
         for old in failed where added.contains(where: { $0.job.isSameDownload(as: old.job) }) { removeFailed(old) }
-        let waits = addsToUpNext
+        let waits = ahead ? isDownloadOccupied : addsToUpNext
+        let isOpen = UIApplication.shared.applicationState != .background
         for item in added { item.job.state = .queued }
         if !waits { first.job.state = .resolving }
         items += added
         save()
-        Haptics.started()
-        DownloadNotifier.requestPermissionIfNeeded()
+        if isOpen {
+            Haptics.started()
+            DownloadNotifier.requestPermissionIfNeeded()
+        }
         if waits {
-            toast = added.count == 1 ? "Added to Up Next" : "Added \(added.count) to Up Next"
+            if isOpen { toast = added.count == 1 ? "Added to Up Next" : "Added \(added.count) to Up Next" }
             startNextIfReady()
         } else {
             isDownloadOccupied = true
@@ -469,10 +503,12 @@ import WrathCore
         var places = "Library"
         switch AfterDownload.current {
         case .off: break
-        case .shareMenu: unshared.append(item)
+        // The shortcut hands the files to whatever comes next in it.
+        case .shareMenu: if item.shortcut == nil { unshared.append(item) }
         case .photos where PhotoLibraryCompatibility.canSave(item.job):
             do {
                 _ = try await PhotoLibrarySaver.save(item.savedURLs)
+                item.isInPhotos = true
                 places = "Library and Photos"
             } catch {
                 // Once is enough for a playlist.
@@ -508,6 +544,8 @@ import WrathCore
     private func beginBackgroundWork(
         _ background: DownloadBackgroundSession, for item: JobItem, token: OperationToken
     ) async throws -> String? {
+        // The shortcut has time of its own.
+        if item.shortcut == .inBackground { return nil }
         let mode = BackgroundMode.current
         let awake = keepAlive.start(mode) { [weak self] playing in
             guard let self, let item = activeItem, item.isPaused == playing else { return }
@@ -541,13 +579,18 @@ import WrathCore
 
     /// iOS expired the background task, or the user stopped it from the system progress UI.
     private func stopForSystem(_ item: JobItem, token: OperationToken) {
+        stop(
+            item, token: token,
+            reason: "Background download stopped by iOS or cancelled from system progress. Retry to continue.")
+        message = item.job.error
+    }
+
+    private func stop(_ item: JobItem, token: OperationToken, reason: String) {
         guard item.job.state.isActive else { return }
         token.cancel()
         runner?.cancel()
         item.job.state = .failed
-        item.job.error =
-            "Background download stopped by iOS or cancelled from system progress. Retry to continue."
-        message = item.job.error
+        item.job.error = reason
         save()
     }
 
@@ -570,7 +613,7 @@ import WrathCore
     /// Picture.
     /// - Parameter now: Rather than when each is next due, such as after a pause or when Wrath is left.
     private func publishProgress(now: Bool = false) {
-        guard let backgroundSession, let item = activeItem else { return }
+        guard let backgroundSession, let item = activeItem, item.shortcut != .inBackground else { return }
         let glance = glance(at: item)
         backgroundSession.update(glance.progress)
         keepAlive.show(glance, now: now)
@@ -581,7 +624,7 @@ import WrathCore
         }
     }
 
-    private func progressSnapshot(_ item: JobItem) -> BackgroundDownloadProgress {
+    func progressSnapshot(_ item: JobItem) -> BackgroundDownloadProgress {
         BackgroundDownloadProgress(
             title: item.job.title, state: item.job.state, fraction: item.progress,
             known: item.progressKnown, phase: item.phase, paused: item.isPaused,
@@ -787,7 +830,7 @@ import WrathCore
         guard !cancelled else { return }
         Haptics.failure()
         // The rest of a playlist goes on. This one waits under Failed, without an alert for each.
-        guard item.job.playlist == nil else { return }
+        guard item.job.playlist == nil, item.shortcut != .inBackground else { return }
         failedSignInLink = nil
         message = error.localizedDescription
         if (error as? EngineFailure)?.needsSignIn == true, Website(for: item.job.sourceURL) != nil {
@@ -805,7 +848,7 @@ import WrathCore
             liveActivity.end(glance, inForeground: UIApplication.shared.applicationState == .active)
         }
         // A playlist gets one notification, after its last video.
-        if item.job.playlist == nil || waitingWith(item).isEmpty {
+        if item.shortcut != .inBackground, item.job.playlist == nil || waitingWith(item).isEmpty {
             let batch = item.job.playlist?.batch
             let failures = batch == nil ? 0 : failed.count { $0.job.playlist?.batch == batch }
             DownloadNotifier.post(

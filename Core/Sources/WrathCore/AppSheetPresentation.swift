@@ -38,6 +38,11 @@ public struct AppSheetPresentation: Sendable {
             self.sheet = sheet
         }
     }
+    /// Closes whatever is open or about to open.
+    public mutating func closeAll() {
+        pending = nil
+        close()
+    }
     /// The sheet is all the way up.
     public mutating func didAppear() {
         guard sheet != nil else { return }

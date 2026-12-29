@@ -2,6 +2,14 @@ import Foundation
 import Observation
 import WrathCore
 
+/// Where a download that the shortcut started is running.
+enum ShortcutStage {
+    /// In the time iOS gives the shortcut, which shows the progress and the result itself.
+    case inBackground
+    /// In Wrath, like any other download, after it was opened.
+    case inApp
+}
+
 /// One download: its saved record plus the live progress shown while it runs.
 @Observable @MainActor final class JobItem: Identifiable {
     var job: DownloadJob
@@ -19,6 +27,10 @@ import WrathCore
     var localArtwork: URL?
     /// Started on its own from Up Next, rather than when the user added it.
     var startedFromUpNext = false
+    /// Set for a download that the shortcut started, for as long as it runs.
+    var shortcut: ShortcutStage?
+    /// Whether it was added to Photos since Wrath opened.
+    var isInPhotos = false
     @ObservationIgnored var processingAttempt: UUID?
     nonisolated let id: UUID
     /// `progress` limited to 0...1 for progress bars and percentages.
@@ -46,6 +58,7 @@ import WrathCore
         preparationLabel = "Finding media"
         backgroundNotice = nil
         startedFromUpNext = false
+        shortcut = nil
     }
 
     /// What to call it in questions about it.

@@ -111,6 +111,11 @@ struct SettingsView: View {
                 }
                 Section {
                     NavigationLink {
+                        ShortcutsSettingsView()
+                    } label: {
+                        Label("Shortcuts", systemImage: "square.2.layers.3d")
+                    }
+                    NavigationLink {
                         WebsiteSignInsView()
                     } label: {
                         Label("Cookies", systemImage: "person.crop.circle.badge.checkmark")
