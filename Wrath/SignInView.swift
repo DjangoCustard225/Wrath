@@ -203,21 +203,25 @@ import WrathCore
             parent.host = webView.url?.host
         }
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-            showFailure(error)
+            showFailure(error, in: webView)
         }
         func webView(
             _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error
         ) {
-            showFailure(error)
+            showFailure(error, in: webView)
         }
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             parent.loading = false
             parent.failure = "The sign-in page stopped responding. Reload it to continue."
         }
-        private func showFailure(_ error: Error) {
+        private func showFailure(_ error: Error, in webView: WKWebView) {
+            parent.loading = webView.isLoading
             let failure = error as NSError
-            // Redirects and replaced popup navigations routinely cancel a load.
-            guard !(failure.domain == NSURLErrorDomain && failure.code == NSURLErrorCancelled) else { return }
+            // Redirects and replaced popup navigations routinely cancel a load, and so does a page that tries to open
+            // the website's own app. The page before it stays.
+            let isCancelled = failure.domain == NSURLErrorDomain && failure.code == NSURLErrorCancelled
+            let isInterrupted = failure.domain == "WebKitErrorDomain" && failure.code == 102
+            guard !isCancelled, !isInterrupted else { return }
             parent.loading = false
             parent.failure = "The sign-in page could not load. Check your connection and reload it."
         }

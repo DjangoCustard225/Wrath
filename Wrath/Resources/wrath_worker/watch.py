@@ -7,12 +7,12 @@ import queue
 import threading
 import time
 
-from .runtime import check_cancelled, stop_with
+from .runtime import check_cancelled, on_thread, stop_with
 from .urls import hostname
 
 LIMIT = 26
-# The latest request of the running check.
-_latest = {'host': None, 'number': 0}
+# The latest request of the running check. Downloads make requests at the same time, on threads without this.
+_check = threading.local()
 
 
 class StuckError(Exception):
@@ -21,16 +21,29 @@ class StuckError(Exception):
 
 def contacting(url):
     """Notes a request, to explain a check that never gets its answer."""
-    _latest.update(host=hostname(url) or 'the website', number=_latest['number'] + 1)
+    latest = getattr(_check, 'latest', None)
+    if latest:
+        latest.update(host=hostname(url) or 'the website', number=latest['number'] + 1)
+
+
+def alongside(work):
+    """Runs another part of the running check at the same time. Returns its Future."""
+    latest = getattr(_check, 'latest', None)
+
+    def run():
+        _check.latest = latest
+        return work()
+    return on_thread(run)
 
 
 def within_limit(check):
     """The result of `check`, which must finish in time."""
-    _latest.update(host=None, number=0)
+    latest = {'host': None, 'number': 0}
     replies, stop = queue.SimpleQueue(), threading.Event()
 
     def run():
         stop_with(stop)
+        _check.latest = latest
         try:
             replies.put((check(), None))
         except BaseException as error:  # noqa: BLE001  Raised again below, on the engine's thread.
@@ -45,7 +58,7 @@ def within_limit(check):
             except queue.Empty:
                 check_cancelled()
                 if time.monotonic() > deadline:
-                    raise StuckError(_explanation()) from None
+                    raise StuckError(_explanation(latest)) from None
                 continue
             if error:
                 raise error
@@ -55,8 +68,8 @@ def within_limit(check):
         stop.set()
 
 
-def _explanation():
-    if not _latest['host']:
+def _explanation(latest):
+    if not latest['host']:
         return 'Checking this link took too long. Try again.'
-    return (f'Checking this link took too long. Wrath was waiting for {_latest["host"]} '
-            f'(request {_latest["number"]}). Try again.')
+    return (f'Checking this link took too long. Wrath was waiting for {latest["host"]} '
+            f'(request {latest["number"]}). Try again.')

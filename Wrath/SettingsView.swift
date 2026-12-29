@@ -15,11 +15,6 @@ struct SettingsView: View {
     private var usage: String? {
         store.storage.map { MediaLabels.bytes($0.savedBytes + $0.temporaryBytes + $0.cacheBytes) }
     }
-    /// Common heights, plus the current choice if a link set another one.
-    private var qualities: [Quality] {
-        let heights = Set([2160, 1440, 1080, 720, 480, 360, store.quality.rawValue]).subtracting([0])
-        return [Quality.best] + heights.sorted(by: >).compactMap(Quality.init(rawValue:))
-    }
     var body: some View {
         NavigationStack {
             Form {
@@ -28,7 +23,7 @@ struct SettingsView: View {
                         ForEach([MediaKind.video, .audio], id: \.self) { Text($0.rawValue.capitalized).tag($0) }
                     }
                     Picker("Video quality", selection: $store.quality) {
-                        ForEach(qualities, id: \.self) { Text($0.label).tag($0) }
+                        ForEach(Quality.common(including: store.quality), id: \.self) { Text($0.label).tag($0) }
                     }
                     Picker("Audio format", selection: $store.options.audioFormat) {
                         ForEach(AudioFormat.allCases, id: \.self) { Text($0.label).tag($0) }

@@ -109,6 +109,13 @@ extension DownloadJob {
 
     /// Whether both save the same thing, so adding one again can replace the other.
     public func isSameDownload(as other: DownloadJob) -> Bool {
-        sourceURL == other.sourceURL && kind == other.kind && playlist?.item == other.playlist?.item
+        kind == other.kind && playlist?.item == other.playlist?.item
+            && LinkInput.page(of: sourceURL) == LinkInput.page(of: other.sourceURL)
+    }
+
+    /// Whether both save the same file, so there is no need for the second while the first is still waiting.
+    public func isRepeat(of other: DownloadJob) -> Bool {
+        isSameDownload(as: other) && (kind != .video || quality == other.quality)
+            && effectiveOptions == other.effectiveOptions
     }
 }

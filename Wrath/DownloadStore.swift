@@ -35,6 +35,10 @@ import WrathCore
     @ObservationIgnored private var pauseControl = DownloadPauseControl()
     @ObservationIgnored private var backgroundSession: DownloadBackgroundSession?
     @ObservationIgnored private var activeTransfer: JobTransferProgress?
+    /// The running download's thumbnail, on its way.
+    @ObservationIgnored private var cover: Task<URL?, Never>?
+    /// The check of the next link in Up Next.
+    @ObservationIgnored private var lookAhead: (item: JobItem, check: Task<Void, Never>)?
     @ObservationIgnored private let liveActivity = DownloadLiveActivityController()
     @ObservationIgnored private let keepAlive = BackgroundKeepAlive()
     @ObservationIgnored private let artwork = GlanceArtwork()
@@ -57,14 +61,20 @@ import WrathCore
     var upNext: [JobItem] { items.filter { $0.job.state == .queued } }
     /// Downloads that stopped before finishing. Retry continues them from what they already saved.
     var failed: [JobItem] { items.filter { $0.job.state == .failed } }
+    /// The download was cancelled, and what it was doing hasn't stopped yet.
+    var isCancelling: Bool { items.contains { $0.id == runningID && $0.job.state == .cancelled } }
     /// Whether a new link waits in Up Next instead of starting at once.
     var addsToUpNext: Bool { isDownloadOccupied || !upNext.isEmpty }
     /// The places of a playlist's videos that are already in the library.
     func savedPlaces(in videos: [PlaylistVideo]) -> Set<Int> {
-        // YouTube has several links for one video.
-        func key(_ url: URL) -> String { YouTubeLink.videoID(url) ?? url.absoluteString }
-        let saved = Set(library.map { key($0.job.sourceURL) })
-        return Set(videos.filter { $0.url.map { saved.contains(key($0)) } == true }.map(\.item))
+        let saved = savedPages
+        return Set(videos.filter { $0.url.map { saved.contains(LinkInput.page(of: $0)) } == true }.map(\.item))
+    }
+    /// Whether what `url` leads to is already in the library.
+    func isSaved(_ url: URL) -> Bool { savedPages.contains(LinkInput.page(of: url)) }
+    private var savedPages: Set<String> {
+        // A video that is only known by its place in a playlist shares the playlist's link.
+        Set(library.filter { $0.job.playlist?.item == nil }.map { LinkInput.page(of: $0.job.sourceURL) })
     }
 
     init() {
@@ -150,13 +160,23 @@ import WrathCore
             url: url, kind: kind ?? self.kind, quality: quality ?? self.quality,
             options: (options ?? self.options).forSource(url))
         if let availability { Self.configure(&job, with: availability) }
-        enqueue([JobItem(job)])
+        addNew([job])
     }
 
     /// Adds the chosen videos of a playlist to Up Next, or starts the first when nothing else is running.
     func add(_ videos: [PlaylistVideo], of title: String, at link: URL, choices: DownloadChoices) {
         failedSignInLink = nil
-        enqueue(DownloadJob.jobs(for: videos, of: title, at: link, choices: choices).map { JobItem($0) })
+        addNew(DownloadJob.jobs(for: videos, of: title, at: link, choices: choices))
+    }
+
+    /// Adds downloads, except those that are waiting or running already.
+    private func addNew(_ jobs: [DownloadJob]) {
+        let unfinished = upNext + (activeItem.map { [$0] } ?? [])
+        let new = jobs.filter { job in !unfinished.contains { job.isRepeat(of: $0.job) } }
+        if new.isEmpty, let job = jobs.first {
+            toast = activeItem.map { job.isRepeat(of: $0.job) } == true ? "Already downloading" : "Already in Up Next"
+        }
+        enqueue(new.map { JobItem($0) })
     }
 
     /// Runs a failed download again. Whatever it already downloaded is still in its working folder, so yt-dlp
@@ -428,16 +448,17 @@ import WrathCore
         let background = DownloadBackgroundSession()
         backgroundSession = background
         let directory = AppDirectories.working(for: item.id)
+        beginBackgroundWork(background, for: item, token: token)
         do {
-            let notice = try await beginBackgroundWork(background, for: item, token: token)
+            // Cancelled before it began.
             try Task.checkCancellation()
-            item.backgroundNotice = notice
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             item.job.state = .resolving
             item.preparationLabel = item.job.needsCheck ? "Checking link" : "Finding media"
             save()
             let ticker = startProgressTicker(for: item)
             defer { ticker.cancel() }
+            await finishLookAhead(for: item)
             if item.job.needsCheck {
                 try await checkLink(item, token: token)
                 item.preparationLabel = "Finding media"
@@ -506,23 +527,68 @@ import WrathCore
         SaveFolders.shared.locate()
     }
 
-    /// Keeps the download running after you leave Wrath, in the way chosen in Settings. Returns a notice when
-    /// that isn't possible.
+    /// Keeps the download running after you leave Wrath, in the way chosen in Settings. The download's page says so
+    /// when that isn't possible.
     private func beginBackgroundWork(
         _ background: DownloadBackgroundSession, for item: JobItem, token: OperationToken
-    ) async throws -> String? {
+    ) {
         let mode = BackgroundMode.current
         let awake = keepAlive.start(mode) { [weak self] playing in
             guard let self, let item = activeItem, item.isPaused == playing else { return }
             toggleDownloadPause(item)
         }
-        if awake { return nil }
-        let notice = try await background.begin(id: item.id) { [weak self, weak item] in
-            guard let self, let item else { return }
-            self.stopForSystem(item, token: token)
-        }
-        return notice ?? (mode.staysAwake ? "Silent audio couldn’t start, so iOS may stop this download early." : nil)
+        if awake { return }
+        background.begin(
+            id: item.id,
+            onExpiration: { [weak self, weak item] in
+                guard let self, let item else { return }
+                self.stopForSystem(item, token: token)
+            },
+            onAnswer: { [weak item] notice in
+                item?.backgroundNotice =
+                    notice
+                    ?? (mode.staysAwake ? "Silent audio couldn’t start, so iOS may stop this download early." : nil)
+            })
     }
+
+    // MARK: - Looking ahead in Up Next
+
+    /// Checks the next link while the running download ends, so that it can start without a wait. The engine
+    /// remembers what it finds.
+    private func lookAhead(during item: JobItem) {
+        guard canContinueUpNext, let next = upNext.first, lookAhead?.item !== next, item.isNearlyDone else { return }
+        lookAhead?.check.cancel()
+        let job = next.job
+        lookAhead = (
+            next,
+            Task {
+                // Whatever goes wrong shows when its turn comes.
+                _ = try? await MediaEngine.shared.inspect(
+                    url: job.sourceURL, item: job.playlist?.item, cache: AppDirectories.extractorCache,
+                    token: OperationToken())
+            }
+        )
+    }
+
+    /// Lets the check of `item` finish if it is under way, or stops the one for a link that isn't next any more.
+    private func finishLookAhead(for item: JobItem) async {
+        guard let (next, check) = lookAhead else { return }
+        lookAhead = nil
+        guard next === item else { return check.cancel() }
+        await withTaskCancellationHandler {
+            await check.value
+        } onCancel: {
+            check.cancel()
+        }
+    }
+
+    /// The engine checks one link at a time, and someone is waiting for this one.
+    func makeWay(for url: URL) {
+        // It stays noted, so that it doesn't start again and get in the way.
+        if let lookAhead, lookAhead.item.job.sourceURL != url { lookAhead.check.cancel() }
+    }
+
+    // MARK: - Progress
 
     /// Reads what a link added without the add-link screen offers, then adjusts its choices to match.
     private func checkLink(_ item: JobItem, token: OperationToken) async throws {
@@ -565,6 +631,7 @@ import WrathCore
                 guard let self else { break }
                 activeTransfer?.refresh()
                 publishProgress()
+                lookAhead(during: item)
             }
         }
     }
@@ -579,7 +646,7 @@ import WrathCore
         keepAlive.show(glance, now: now)
         if backgroundSession.showsSystemProgress {
             liveActivity.dismiss()
-        } else {
+        } else if !backgroundSession.isDeciding {
             liveActivity.update(glance, now: now)
         }
     }
@@ -609,7 +676,9 @@ import WrathCore
             item.job.author = plan.author
             item.job.thumbnail = plan.thumbnail
             item.job.state = .downloading
-            if item.job.kind != .images { activeTransfer = JobTransferProgress(item: item, tracks: plan.tracks) }
+            guard item.job.kind != .images else { return }
+            activeTransfer = JobTransferProgress(item: item, tracks: plan.tracks)
+            if item.job.effectiveOptions.embedThumbnail { loadCover(plan.thumbnail, for: item) }
         case "galleryProgress":
             item.receivedBytes = event.bytes ?? item.receivedBytes
             item.progress = min(1, max(0, event.fraction ?? 0))
@@ -693,7 +762,7 @@ import WrathCore
         item.speed = 0
         item.eta = nil
         save()
-        let cover = try await prepareCover(for: plan, item: item, in: directory)
+        let cover = try await prepareCover(for: plan, item: item)
         let staged = try await process(plan, for: item, cover: cover, in: directory, token: token)
         try await pauseControl.wait()
         item.phase = .saving
@@ -707,13 +776,29 @@ import WrathCore
         if let cover { copyArtwork(cover, to: item) }
     }
 
-    /// Downloads the thumbnail to embed. A failed download only adds a warning; cancellation propagates.
-    private func prepareCover(for plan: MediaPlan, item: JobItem, in directory: URL) async throws -> URL? {
+    private func coverFile(for item: JobItem) -> URL {
+        AppDirectories.working(for: item.id).appendingPathComponent("cover.jpg")
+    }
+
+    /// Downloads the thumbnail to embed while the media downloads.
+    private func loadCover(_ url: URL?, for item: JobItem) {
+        let file = coverFile(for: item)
+        cover = Task { try? await EmbeddedArtwork.prepare(url: url, destination: file) }
+    }
+
+    /// The thumbnail to embed. If it can't be downloaded, that only adds a warning; cancellation propagates.
+    private func prepareCover(for plan: MediaPlan, item: JobItem) async throws -> URL? {
         guard item.job.effectiveOptions.embedThumbnail else { return nil }
         item.preparationLabel = "Preparing thumbnail"
+        let early = await withTaskCancellationHandler { [cover] in
+            await cover?.value
+        } onCancel: { [cover] in
+            cover?.cancel()
+        }
+        try Task.checkCancellation()
+        if let early { return early }
         do {
-            return try await EmbeddedArtwork.prepare(
-                url: plan.thumbnail, destination: directory.appendingPathComponent("cover.jpg"))
+            return try await EmbeddedArtwork.prepare(url: plan.thumbnail, destination: coverFile(for: item))
         } catch {
             try Task.checkCancellation()
             if error is CancellationError { throw error }
@@ -803,6 +888,8 @@ import WrathCore
     private func finishRun(_ item: JobItem, directory: URL, background: DownloadBackgroundSession) async {
         item.isPaused = false
         activeTransfer = nil
+        cover?.cancel()
+        cover = nil
         let glance = glance(at: item)
         // The activity stays for the next download, which couldn't start a new one from the background.
         let continuing = canContinueUpNext

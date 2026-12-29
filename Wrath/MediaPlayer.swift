@@ -21,8 +21,10 @@ import WrathCore
     ) async -> Bool {
         guard let url = item.fileURL else { return false }
         let asset = AVURLAsset(url: url)
-        guard (try? await asset.load(.isPlayable)) == true else { return false }
-        let artwork = await Self.artwork(of: item)
+        async let saved = Self.savedArtwork(of: item)
+        let isPlayable = (try? await asset.load(.isPlayable)) == true
+        let artwork = await saved
+        guard isPlayable else { return false }
         guard let presenter = UIViewController.topmost, !(presenter is AVPlayerViewController) else { return true }
         close()
 
@@ -42,6 +44,7 @@ import WrathCore
             Self.show(artwork, in: overlay)
         }
         self.controller = controller
+        if artwork == nil { addArtwork(of: item, to: playerItem, in: controller) }
         self.onClose = onClose
         try? AVAudioSession.sharedInstance().setCategory(
             .playback, mode: item.job.kind == .video ? .moviePlayback : .default)
@@ -95,9 +98,25 @@ import WrathCore
         onClose = nil
     }
 
-    private static func artwork(of item: JobItem) async -> UIImage? {
+    private static let artworkSize = 1200
+
+    /// The picture if it is on this device. Playing never waits for the internet.
+    private static func savedArtwork(of item: JobItem) async -> UIImage? {
         guard let url = item.libraryArtwork else { return nil }
-        return await ThumbnailCache.shared.image(for: url, maxPixelSize: 1200)
+        guard url.isFileURL else { return ThumbnailCache.shared.cached(url, maxPixelSize: artworkSize) }
+        return await ThumbnailCache.shared.image(for: url, maxPixelSize: artworkSize)
+    }
+
+    /// Adds the website's picture to media that is already playing, once it arrives.
+    private func addArtwork(of item: JobItem, to playerItem: AVPlayerItem, in controller: AVPlayerViewController) {
+        guard let url = item.libraryArtwork, !url.isFileURL else { return }
+        Task { [weak self, weak controller] in
+            guard let artwork = await ThumbnailCache.shared.image(for: url, maxPixelSize: Self.artworkSize),
+                let self, let controller, controller === self.controller
+            else { return }
+            playerItem.externalMetadata = Self.metadata(for: item.job, artwork: artwork)
+            if item.job.kind == .audio, let overlay = controller.contentOverlayView { Self.show(artwork, in: overlay) }
+        }
     }
 
     private static func metadata(for job: DownloadJob, artwork: UIImage?) -> [AVMetadataItem] {

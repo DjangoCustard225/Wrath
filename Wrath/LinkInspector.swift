@@ -10,7 +10,8 @@ struct LinkInspectionRequest: Hashable {
 extension LinkInspector {
     convenience init() {
         self.init { url in
-            try await MediaEngine.shared.inspect(
+            await DownloadStore.current?.makeWay(for: url)
+            return try await MediaEngine.shared.inspect(
                 url: url, cache: AppDirectories.extractorCache, token: OperationToken())
         }
     }

@@ -39,7 +39,7 @@ actor ThumbnailCache {
         // repopulate the cache after the user clears it.
         config.urlCache = nil
         config.timeoutIntervalForRequest = 15
-        config.httpMaximumConnectionsPerHost = 2
+        config.httpMaximumConnectionsPerHost = 6
         return URLSession(configuration: config)
     }
 

@@ -11,6 +11,7 @@ import math
 import os
 import re
 import time
+from concurrent.futures import wait
 from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path
 
@@ -19,16 +20,25 @@ import yt_dlp
 from yt_dlp.networking.exceptions import HTTPError
 from yt_dlp.utils import update_url_query
 
-from . import imitation, javascript, lookup  # noqa: F401  Importing javascript gives yt-dlp an engine.
+from . import checked, imitation, javascript, lookup  # noqa: F401  Importing javascript gives yt-dlp an engine.
 from .formats import codec_availability, make_plan, selected_formats, selector, supported_format
 from .gallery import GalleryLimitError, clear_gallery_cache, download_gallery, gallery_availability, gallery_catalog
-from .playlists import is_list, list_options, listing_url, open_only_video, playlist_availability, single_video
+from .playlists import (
+    NoVideosError,
+    is_list,
+    list_options,
+    listing_url,
+    open_only_video,
+    playlist_availability,
+    single_video,
+)
 from .runtime import (
     DownloadCancelled,
     QuietLogger,
     check_cancelled,
     checkpoint,
     native_context,
+    on_thread,
     report,
     require_info,
     retry_wait,
@@ -37,22 +47,30 @@ from .runtime import (
 from .signin import browser_agent, cookie_jar, explain
 from .sponsorblock import sponsor_segments
 from .subtitles import download_subtitle
-from .urls import is_youtube_media
-from .watch import within_limit
+from .urls import domain_matches, hostname, is_youtube_media
+from .watch import alongside, within_limit
 
 __all__ = ['extract', 'download', 'prewarm']
 
 lookup.use()
 # The app stops waiting for a link check after 30 seconds. Shorter limits let the check itself say what went wrong.
 INSPECTION_TIMEOUT = 10
+# yt-dlp waits 20 seconds for a connection that went quiet, then opens a new one. The new one usually works at once.
+DOWNLOAD_TIMEOUT = 12
 # How often one track may start a new session with the site after its link is refused.
 LINK_REFRESHES = 5
 # YouTube at times refuses requests for its usual 10 MB, while still answering ones this small.
 PIECE_SIZE = 1 << 20
+# Sites whose posts hold photos or a video, and that don't mind being asked for both at once.
+MIXED_SITES = ('x.com', 'twitter.com', 'tiktok.com', 'bsky.app')
 
 
-class LinkRefused(ValueError):
-    """The site answered 403 for a media link that it gave out itself."""
+class LinkFailed(ValueError):
+    """The site answered with an error for a media link that it gave out itself."""
+
+
+class LinkRefused(LinkFailed):
+    """That error was 403, which a new session with the site may not get."""
 
 
 class InspectionYoutubeDL(imitation.Session):
@@ -79,6 +97,7 @@ def request_options(data, logger):
         result['simulate'] = 'list_only'
         result['socket_timeout'] = INSPECTION_TIMEOUT
     else:
+        result['socket_timeout'] = DOWNLOAD_TIMEOUT
         # A stream with a missing piece must fail rather than be saved with a gap.
         result['skip_unavailable_fragments'] = False
         # Pieces of a split file or stream to fetch at once.
@@ -96,17 +115,16 @@ def request_options(data, logger):
     return result, cookie_jar(data['url'], access)
 
 
-def prepare_plan(info, data, ydl):
-    plan = make_plan(info)
+def _subtitles(info, data, ydl):
+    """The part of the plan about subtitles."""
     options = data.get('options') or {}
-    if options.get('embedSubtitles') and data['kind'] == 'video':
-        try:
-            plan['subtitle'] = download_subtitle(info, options, ydl)
-        except Exception:
-            check_cancelled()
-            plan['subtitleWarning'] = 'Saved without subtitles: the selected track could not be downloaded or read.'
-    plan['sponsorSegments'] = sponsor_segments(info, options)
-    return plan
+    if not options.get('embedSubtitles') or data['kind'] != 'video':
+        return {}
+    try:
+        return {'subtitle': download_subtitle(info, options, ydl)}
+    except Exception:
+        check_cancelled()
+        return {'subtitleWarning': 'Saved without subtitles: the selected track could not be downloaded or read.'}
 
 
 @contextmanager
@@ -115,6 +133,16 @@ def _open(params, cookies, ydl_class=imitation.Session):
         for cookie in cookies:
             ydl.cookiejar.set_cookie(cookie)
         yield ydl
+
+
+@contextmanager
+def _alongside(work, context):
+    """The Future of `work`, which runs at the same time. It is always over when this ends."""
+    future = on_thread(work, context)
+    try:
+        yield future
+    finally:
+        wait([future])
 
 
 def _error_reply(error, data):
@@ -127,10 +155,10 @@ def _error_reply(error, data):
 
 
 def _inspect_gallery(data):
-    """Gallery availability, or None to fall through to yt-dlp."""
+    """Gallery availability, or None to fall through to yt-dlp, and why gallery-dl found nothing."""
     try:
         catalog = gallery_catalog(data)
-        return gallery_availability(catalog) if catalog else None
+        return gallery_availability(catalog) if catalog else None, None
     except (DownloadCancelled, GalleryLimitError):
         raise
     except Exception as error:
@@ -140,10 +168,11 @@ def _inspect_gallery(data):
         # A video post may also match an image extractor. Preserve the
         # existing yt-dlp path when gallery-dl cannot find its images.
         check_cancelled()
-        return None
+        return None, error
 
 
 def _inspect_media(data):
+    """What yt-dlp offers for a link, and what a download can reuse: the video's details and the website's cookies."""
     logger = QuietLogger()
     params, cookies = request_options(data, logger)
     url = listing_url(data['url'])
@@ -155,8 +184,8 @@ def _inspect_media(data):
         info = open_only_video(ydl, require_info(info, logger))
         check_cancelled()
         if is_list(info):
-            return playlist_availability(info, ydl)
-        return codec_availability(info, ydl)
+            return playlist_availability(info, ydl), None, []
+        return codec_availability(info, ydl), info, list(ydl.cookiejar)
 
 
 def prewarm(_request):
@@ -169,8 +198,34 @@ def prewarm(_request):
 
 
 def _inspect(data):
-    availability = _inspect_gallery(data) if not data.get('item') else None
-    return availability or imitation.attempt(data['url'], lambda: _inspect_media(data))
+    if known := checked.availability(data):
+        return known
+    photos, media = _inspect_both(data)
+    if photos:
+        return photos
+    checked.remember(data, *media)
+    return media[0]
+
+
+def _inspect_both(data):
+    """What gallery-dl offers, or else what `_inspect_media` returns."""
+    def inspect_media():
+        return imitation.attempt(data['url'], lambda: _inspect_media(data))
+    if data.get('item'):
+        return None, inspect_media()
+    # A post with photos doesn't wait for yt-dlp, whose thread then ends with this check.
+    media = alongside(inspect_media) if domain_matches(hostname(data['url']) or '', MIXED_SITES) else None
+    availability, reason = _inspect_gallery(data)
+    if availability:
+        return availability, None
+    try:
+        return None, media.result() if media else inspect_media()
+    except Exception as error:
+        # For photos that need an account, yt-dlp only says that there is no video.
+        account = reason and explain(reason, data['url'])[1]
+        if account and (isinstance(error, NoVideosError) or not explain(error, data['url'])[1]):
+            raise reason from error
+        raise
 
 
 def extract(request):
@@ -181,6 +236,7 @@ def extract(request):
         check_cancelled()
         if data['operation'] == 'clearInspectionCache':
             clear_gallery_cache()
+            checked.clear()
             return json.dumps({'cleared': True})
         return json.dumps({'availability': within_limit(lambda: _inspect(data))})
     except (DownloadCancelled, Exception) as error:
@@ -195,6 +251,8 @@ class _TrackProgress:
         self.index = 0
         self.total = None
         self.last_report = 0.0
+        # Work alongside the download whose failure ends it.
+        self.needed = None
 
     def start(self, index, total=None):
         """`total` is the track's size where yt-dlp could only estimate it."""
@@ -204,6 +262,8 @@ class _TrackProgress:
 
     def __call__(self, status):
         checkpoint(self.context)
+        if self.needed and self.needed.done():
+            self.needed.result()
         now = time.monotonic()
         finished = status.get('status') == 'finished'
         if not finished and now - self.last_report < 0.25:
@@ -294,21 +354,24 @@ def _download_track(ydl, info, fmt, filename, context):
         success = False
         errors.insert(0, safe_message(error))
     if not success:
-        refused = any(re.search(r'HTTP Error 403\b', error) for error in errors)
-        raise (LinkRefused if refused else ValueError)(_transfer_failure(errors))
+        text = ' '.join(errors)
+        refused, failed = re.search(r'HTTP Error 403\b', text), 'HTTP Error' in text
+        raise (LinkRefused if refused else LinkFailed if failed else ValueError)(_transfer_failure(errors))
     check_cancelled(context)
     if not os.path.isfile(filename) or os.path.getsize(filename) == 0:
         raise ValueError('The downloaded media track is empty.')
     return dict(url=Path(filename).as_uri(), bytes=os.path.getsize(filename))
 
 
-def _download_tracks(url, connect, directory, progress, session):
+def _download_tracks(url, connect, directory, progress, session, *, reused=False):  # noqa: PLR0913
     """Downloads every selected track. A site can refuse a media link partway: YouTube limits some sessions, and
     links expire. A new session (`connect`) then checks the page again, because new links from the same session are
-    refused too. The track continues from its partial file, in smaller requests."""
+    refused too. The track continues from its partial file, in smaller requests.
+
+    `reused` links come from the link check, so any error may only mean that they are too old by now."""
     context = progress.context
     ydl, info = session
-    wait = retry_wait(context, 8)
+    pause = retry_wait(context, 8)
     formats = selected_formats(info)
     filenames = [_track_filename(directory, index, fmt) for index, fmt in enumerate(formats)]
     parallel = ydl.params['concurrent_fragment_downloads'] > 1
@@ -330,12 +393,14 @@ def _download_tracks(url, connect, directory, progress, session):
                     raise ValueError('The downloaded pieces did not add up to the whole file. Retry the download.')
                 tracks.append(track)
                 break
-            except LinkRefused as error:
-                refused = True
-                if attempt == LINK_REFRESHES:
+            except LinkFailed as error:
+                if attempt == LINK_REFRESHES or not (reused or isinstance(error, LinkRefused)):
                     raise
-                imitation.turn_on(url, error)
-                wait(n=attempt)
+                if not reused:
+                    refused = True
+                    imitation.turn_on(url, error)
+                    pause(n=attempt)
+                reused = False
                 ydl, info = connect()
                 formats = selected_formats(info)
                 # The new links must be for the same files, or the tracks wouldn't belong together.
@@ -357,15 +422,30 @@ def download(request):
         directory = os.path.abspath(data['directory'])
         os.makedirs(directory, exist_ok=True)
         with ExitStack() as sessions:
-            def connect():
+            def connect(check=None):
+                """A session with the site and the chosen formats, from the link `check` if there was one just now."""
                 ydl = sessions.enter_context(_open(*request_options(data, logger)))
                 ydl.add_progress_hook(progress)
                 check_cancelled(context)
-                info = require_info(ydl.extract_info(data['url'], download=False), logger)
-                return ydl, single_video(ydl, info)
+                if check:
+                    for cookie in check.cookies:
+                        ydl.cookiejar.set_cookie(cookie)
+                    info = ydl.process_ie_result(check.info, download=False)
+                else:
+                    info = ydl.extract_info(data['url'], download=False)
+                return ydl, single_video(ydl, require_info(info, logger))
 
-            ydl, info = imitation.attempt(data['url'], connect)
-            plan = prepare_plan(info, data, ydl)
+            check = checked.take(data)
+            if check:
+                try:
+                    ydl, info = connect(check)
+                except Exception:
+                    check_cancelled(context)
+                    logger.errors.clear()
+                    check = None
+            if not check:
+                ydl, info = imitation.attempt(data['url'], connect)
+            plan = make_plan(info)
             formats = selected_formats(info)
             if any(not supported_format(fmt) for fmt in formats):
                 raise ValueError('This format requires an external downloader that is unavailable on iOS.')
@@ -373,7 +453,15 @@ def download(request):
             details = ('subtitle', 'sponsorSegments', 'chapters', 'postText')
             summary = {key: value for key, value in plan.items() if key not in details}
             report(context, {'type': 'resolved', 'plan': summary})
-            plan['tracks'] = _download_tracks(data['url'], connect, directory, progress, (ydl, info))
+            # Neither has to hold up the download. Leaving this block waits for both.
+            subtitles = sessions.enter_context(_alongside(lambda: _subtitles(info, data, ydl), context))
+            sponsors = sessions.enter_context(
+                _alongside(lambda: sponsor_segments(info, data.get('options') or {}), context))
+            progress.needed = sponsors
+            plan['tracks'] = _download_tracks(data['url'], connect, directory, progress, (ydl, info),
+                                              reused=check is not None)
+            plan['sponsorSegments'] = sponsors.result()
+            plan.update(subtitles.result())
             plan['warnings'] = logger.warnings
             return json.dumps({'plan': plan})
     except (DownloadCancelled, Exception) as error:

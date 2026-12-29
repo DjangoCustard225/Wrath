@@ -21,10 +21,14 @@ struct AddLinkSheet: View {
     @State private var linkAudioTrack: String?
     @State private var presetApplied = false
     @State private var editedLink: String?
+    /// The link is being typed, so checking it waits for a pause. One that was shared or pasted is complete.
+    @State private var isTyping = false
     /// The places of a playlist's videos that won't be downloaded.
     @State private var skipped: Set<Int> = []
     /// The places of its videos that are already in the library.
     @State private var savedVideos: Set<Int> = []
+    /// What this link leads to is already in the library.
+    @State private var isSaved = false
     @State private var inspector = LinkInspector()
     @State private var signIns = SignInStore.shared
     @State private var keyboardVisible = false
@@ -49,8 +53,6 @@ struct AddLinkSheet: View {
     }
 
     private var validURL: URL? { LinkInput.parse(link) }
-    /// The link arrived complete rather than being typed, so it can be checked without waiting.
-    private var linkIsComplete: Bool { editedLink == nil && !initialLink.isEmpty }
     private var website: Website? { validURL.flatMap(Website.init(for:)) }
     /// The link's website where an account is often needed, already saved, or was just asked for.
     private var signInSite: Website? {
@@ -120,7 +122,7 @@ struct AddLinkSheet: View {
         NavigationStack(path: $path) {
             AddLinkPage {
                 LinkSourceCard(
-                    link: Binding(get: { link }, set: { link = $0 }), url: validURL, checked: sourceReady,
+                    link: Binding(get: { link }, set: edit), url: validURL, checked: sourceReady,
                     signInSite: signInSite, focus: $focused, submit: continueToOptions
                 ) { site in
                     focused = false
@@ -128,7 +130,7 @@ struct AddLinkSheet: View {
                 }
                 VStack(spacing: 12) {
                     CohesivePasteButton { value in
-                        link = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                        open(value.trimmingCharacters(in: .whitespacesAndNewlines))
                         focused = false
                     }
                     if !link.isEmpty { clearLinkButton }
@@ -154,10 +156,11 @@ struct AddLinkSheet: View {
             applyPreset()
             // Track IDs belong to one source, so each link starts from the best track.
             linkAudioTrack = nil
-            await inspector.inspect(validURL, context: accessRevision, immediately: linkIsComplete)
+            await inspector.inspect(validURL, context: accessRevision, immediately: !isTyping)
             guard !Task.isCancelled else { return }
             savedVideos = store.savedPlaces(in: availability?.playlist?.videos ?? [])
             skipped = savedVideos
+            isSaved = availability?.playlist == nil && validURL.map(store.isSaved) == true
             continueToOptions()
         }
         .sensoryFeedback(.success, trigger: sourceReady) { _, ready in ready }
@@ -172,7 +175,6 @@ struct AddLinkSheet: View {
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
             keyboardVisible = false
         }
-        .onChange(of: validURL) { _, _ in path = [] }
     }
 
     /// Saved sign-ins change what a link can return, so they are part of the inspection key.
@@ -182,10 +184,10 @@ struct AddLinkSheet: View {
         AddLinkPage {
             if let availability, !availability.mediaKinds.isEmpty {
                 let current = choices
-                SourcePreview(availability: availability, kind: current.kind)
+                SourcePreview(availability: availability, kind: current.kind, isSaved: isSaved)
                     .modifier(MediaCardStyle(padding: 12))
                 if let playlist = validURL.flatMap(YouTubeLink.playlist(containing:)) {
-                    PlaylistLinkRow { link = playlist.absoluteString }
+                    PlaylistLinkRow { open(playlist.absoluteString) }
                 }
                 if let gallery = availability.gallery {
                     GalleryCard(gallery: gallery)
@@ -235,6 +237,19 @@ struct AddLinkSheet: View {
     private var videoCount: String? {
         guard availability?.playlist != nil, !selectedVideos.isEmpty else { return nil }
         return PlaylistCard.count(selectedVideos.count)
+    }
+
+    /// Checks another link that is already complete.
+    private func open(_ newLink: String) {
+        isTyping = false
+        link = newLink
+    }
+
+    /// The text field changed. A paste adds far more at once than typing does.
+    private func edit(_ newLink: String) {
+        guard newLink != link else { return }
+        isTyping = newLink.count - link.count < 8
+        link = newLink
     }
 
     /// Applies the share sheet's format and quality to this link once, before it is checked.

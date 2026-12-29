@@ -17,6 +17,10 @@ _UNAVAILABLE = re.compile(r'\[(?:private|deleted|unavailable) video\]', re.I)
 SEVERAL_VIDEOS = 'This link has several videos. Add it again to choose which to download.'
 
 
+class NoVideosError(ValueError):
+    """A list without a video that could be downloaded, such as a post with only photos."""
+
+
 def is_list(info):
     return isinstance(info, dict) and (info.get('_type') in ('playlist', 'multi_video')
                                        or info.get('entries') is not None)
@@ -98,7 +102,7 @@ def playlist_availability(info, ydl):
             duration=duration if isinstance(duration, (int, float)) and 0 < duration < 2**31 else None,
             thumbnail=thumbnail_url(entry)))
     if not videos:
-        raise ValueError('This playlist has no videos that can be downloaded.')
+        raise NoVideosError('There are no videos here that can be downloaded.')
     count = info.get('playlist_count')
     listed = len(videos) + unavailable
     durations = [video['duration'] for video in videos]

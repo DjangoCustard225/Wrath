@@ -61,6 +61,28 @@ import Testing
         #expect(!added[1].isSameDownload(as: jobs([PlaylistVideo(item: 6, url: nil)])[0]))
     }
 
+    @Test func knowsADownloadThatIsAlreadyWaiting() {
+        let first = DownloadJob(url: youTube, kind: .video, quality: .fullHD)
+        let id = YouTubeLink.videoID(youTube)!
+        let mobile = URL(string: "https://m.youtube.com/watch?v=\(id)&t=5")!
+        #expect(DownloadJob(url: mobile, kind: .video, quality: .fullHD).isRepeat(of: first))
+        #expect(!DownloadJob(url: mobile, kind: .video, quality: .best).isRepeat(of: first))
+        #expect(DownloadJob(url: mobile, kind: .video, quality: .best).isSameDownload(as: first))
+        #expect(!DownloadJob(url: youTube, kind: .audio, quality: .fullHD).isRepeat(of: first))
+        // An audio file has no quality to differ in.
+        let audio = DownloadJob(url: youTube, kind: .audio, quality: .best)
+        #expect(DownloadJob(url: youTube, kind: .audio, quality: .fullHD).isRepeat(of: audio))
+        var options = DownloadOptions()
+        options.audioFormat = .mp3
+        #expect(!DownloadJob(url: youTube, kind: .audio, quality: .best, options: options).isRepeat(of: audio))
+    }
+
+    @Test func offersTheCurrentQualityAmongTheCommonOnes() {
+        #expect(Quality.common().map(\.rawValue) == [0, 2160, 1440, 1080, 720, 480, 360])
+        #expect(Quality.common(including: .fullHD) == Quality.common())
+        #expect(Quality.common(including: Quality(rawValue: 240)!).last?.rawValue == 240)
+    }
+
     @Test func checksOnlyVideosItCannotPredict() {
         #expect(!jobs([PlaylistVideo(item: 1, url: youTube)])[0].needsCheck)
         #expect(jobs([PlaylistVideo(item: 1, url: page)])[0].needsCheck)

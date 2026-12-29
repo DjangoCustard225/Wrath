@@ -256,7 +256,6 @@ private struct FormatChoices: View {
     @Binding var kind: MediaKind
     @Binding var quality: Int
 
-    private static let qualities = [0, 2160, 1440, 1080, 720, 480]
     private static let videoNote = "Wrath picks the closest quality the video offers."
     private static let audioNote = "Wrath uses the audio format from its settings."
 
@@ -276,9 +275,7 @@ private struct FormatChoices: View {
                         Text("Quality").accessibilityHidden(true)
                         Spacer()
                         Picker("Quality", selection: $quality) {
-                            ForEach(Self.qualities, id: \.self) { value in
-                                Text(Quality(rawValue: value)?.label ?? "").tag(value)
-                            }
+                            ForEach(Quality.common(), id: \.self) { Text($0.label).tag($0.rawValue) }
                         }
                         .labelsHidden().pickerStyle(.menu).tint(.secondary)
                     }

@@ -9,7 +9,8 @@ import WrathCore
     private var identifier: String?
     private var continuedTask: BGTask?
     private var shortTask: UIBackgroundTaskIdentifier = .invalid
-    private var waiting: CheckedContinuation<String?, Error>?
+    /// Set until iOS has answered whether the download may continue in the background.
+    private var answer: ((String?) -> Void)?
     private var expiration: (() -> Void)?
     private var launchTimeout: Task<Void, Never>?
     private var finished = false
@@ -21,22 +22,21 @@ import WrathCore
     /// Whether iOS is showing its own continued-processing progress for this download.
     var showsSystemProgress: Bool { continuedTask != nil }
 
-    /// Returns a user-facing notice only when iOS 26 declines continued work.
-    func begin(id: UUID, onExpiration: @escaping () -> Void) async throws -> String? {
-        try Task.checkCancellation()
+    /// iOS hasn't answered yet, so it may still show its own progress.
+    var isDeciding: Bool { answer != nil }
+
+    /// Asks iOS to let the download continue after you leave Wrath. The download itself doesn't wait for the answer.
+    /// - Parameter onAnswer: Called with a notice for the user when iOS 26 declines.
+    func begin(id: UUID, onExpiration: @escaping () -> Void, onAnswer: @escaping (String?) -> Void) {
         expiration = onExpiration
-        if #available(iOS 26, *) {
-            return try await withTaskCancellationHandler {
-                try await withCheckedThrowingContinuation { continuation in
-                    waiting = continuation
-                    submit(id: id)
-                }
-            } onCancel: {
-                Task { @MainActor in self.finish(success: false) }
-            }
-        }
+        // Covers leaving Wrath before the answer, and is all there is before iOS 26.
         beginLimitedTime()
-        return nil
+        if #available(iOS 26, *) {
+            answer = onAnswer
+            submit(id: id)
+        } else {
+            onAnswer(nil)
+        }
     }
 
     @available(iOS 26, *)
@@ -62,7 +62,7 @@ import WrathCore
                 forTaskWithIdentifier: name, using: .main,
                 launchHandler: { [weak self] task in
                     MainActor.assumeIsolated {
-                        guard let self, !self.finished, self.waiting != nil,
+                        guard let self, !self.finished, self.isDeciding,
                             let task = task as? BGContinuedProcessingTask
                         else {
                             task.setTaskCompleted(success: false)
@@ -79,9 +79,8 @@ import WrathCore
                         task.progress.totalUnitCount = -1
                         task.progress.completedUnitCount = 0
                         self.lastAdvance = ProcessInfo.processInfo.systemUptime
-                        let continuation = self.waiting
-                        self.waiting = nil
-                        continuation?.resume(returning: nil)
+                        self.endLimitedTime()
+                        self.reply(nil)
                     }
                 })
         else {
@@ -90,8 +89,7 @@ import WrathCore
         }
         launchTimeout = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(5)) } catch { return }
-            // An immediate request must not leave the download screen waiting
-            // forever if the system fails to deliver its launch callback.
+            // The system may fail to deliver its launch callback.
             self?.useForegroundFallback()
         }
         if #available(iOS 27, *) {
@@ -128,21 +126,30 @@ import WrathCore
         notice: String =
             "Background downloading is unavailable. Keep Wrath open for this download, or choose Silent audio in Settings › Background Downloads for the next one."
     ) {
-        guard !finished, waiting != nil else { return }
+        guard !finished, isDeciding else { return }
         launchTimeout?.cancel()
         launchTimeout = nil
         if let identifier { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: identifier) }
         identifier = nil
-        beginLimitedTime()
-        let continuation = waiting
-        waiting = nil
-        continuation?.resume(returning: notice)
+        reply(notice)
+    }
+
+    private func reply(_ notice: String?) {
+        let answer = answer
+        self.answer = nil
+        answer?(notice)
     }
 
     private func beginLimitedTime() {
         shortTask = UIApplication.shared.beginBackgroundTask(withName: "Finish media download") { [weak self] in
             Task { @MainActor in self?.expire() }
         }
+    }
+
+    private func endLimitedTime() {
+        guard shortTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(shortTask)
+        shortTask = .invalid
     }
 
     private func expire() {
@@ -190,9 +197,7 @@ import WrathCore
         launchTimeout?.cancel()
         launchTimeout = nil
         expiration = nil
-        let continuation = waiting
-        waiting = nil
-        continuation?.resume(throwing: CancellationError())
+        answer = nil
         if let task = continuedTask {
             if #available(iOS 26, *), let task = task as? BGContinuedProcessingTask, success {
                 task.progress.totalUnitCount = 1_000
@@ -207,9 +212,6 @@ import WrathCore
             BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: identifier)
         }
         identifier = nil
-        if shortTask != .invalid {
-            UIApplication.shared.endBackgroundTask(shortTask)
-            shortTask = .invalid
-        }
+        endLimitedTime()
     }
 }

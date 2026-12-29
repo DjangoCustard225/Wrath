@@ -49,7 +49,10 @@ import WrathCore
         item.progress = snapshot.fraction ?? 0
         let fresh = now - lastProgressTime < 2
         item.speed = fresh ? (upstreamSpeed ?? snapshot.speed) : snapshot.speed
-        item.eta = fresh ? (upstreamETA ?? snapshot.eta) : snapshot.eta
+        // The website's own estimate is for one track, so it is only used while the size of the others is unknown.
+        let left = snapshot.total.map { Double(max(0, $0 - snapshot.received)) }
+        let estimate = upstreamSpeed.flatMap { speed in speed > 1 ? left.map { $0 / speed } : nil }
+        item.eta = fresh ? estimate ?? upstreamETA ?? snapshot.eta : snapshot.eta
         lastTime = now
     }
 }

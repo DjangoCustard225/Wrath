@@ -48,6 +48,16 @@ import WrathCore
         startedFromUpNext = false
     }
 
+    /// Whether it ends within seconds, as far as anyone can tell.
+    var isNearlyDone: Bool {
+        guard !isPaused else { return false }
+        return switch job.state {
+        case .downloading: (eta ?? .infinity) < 20 || clampedProgress > 0.9
+        case .processing: true
+        default: false
+        }
+    }
+
     /// What to call it in questions about it.
     var noun: String { job.kind == .images ? "gallery" : "file" }
 

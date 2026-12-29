@@ -196,16 +196,18 @@ private struct VideoBadge: View {
 /// Reads how wide photos and videos are for their height, without decoding them.
 private enum PhotoShapes {
     @concurrent static func ratios(of urls: [URL]) async -> [Double] {
-        var ratios: [Double] = []
-        for url in urls {
-            if GalleryFile.isVideo(url.lastPathComponent) {
-                let size = await VideoFile.size(of: url) ?? .zero
-                ratios.append(PhotoRows.ratio(width: size.width, height: size.height))
-            } else {
-                ratios.append(ratio(of: url))
+        await withTaskGroup(of: (Int, Double).self) { group in
+            for (index, url) in urls.enumerated() {
+                group.addTask {
+                    guard GalleryFile.isVideo(url.lastPathComponent) else { return (index, ratio(of: url)) }
+                    let size = await VideoFile.size(of: url) ?? .zero
+                    return (index, PhotoRows.ratio(width: size.width, height: size.height))
+                }
             }
+            var ratios = [Double](repeating: 1, count: urls.count)
+            for await (index, ratio) in group { ratios[index] = ratio }
+            return ratios
         }
-        return ratios
     }
 
     private static func ratio(of url: URL) -> Double {

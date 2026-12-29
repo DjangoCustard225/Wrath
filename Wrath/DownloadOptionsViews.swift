@@ -4,6 +4,7 @@ import WrathCore
 struct SourcePreview: View {
     let availability: CodecAvailability
     let kind: MediaKind
+    let isSaved: Bool
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             MediaArtwork(url: availability.thumbnail, kind: kind, maxPixelSize: 1200)
@@ -26,6 +27,7 @@ struct SourcePreview: View {
         if let duration = MediaLabels.duration(availability.duration) {
             Label(duration, systemImage: "clock").monospacedDigit().fixedSize()
         }
+        if isSaved { Label("In Library", systemImage: "checkmark.circle").fixedSize() }
     }
 }
 
@@ -173,12 +175,6 @@ struct PlaylistFormatCard: View {
     @Binding var quality: Quality
     @Binding var options: DownloadOptions
 
-    private static let qualities = [0, 2160, 1440, 1080, 720, 480].compactMap(Quality.init(rawValue:))
-    private var qualities: [Quality] {
-        Self.qualities.contains(quality)
-            ? Self.qualities : [.best] + (Self.qualities.dropFirst() + [quality]).sorted { $0.rawValue > $1.rawValue }
-    }
-
     var body: some View {
         VStack(spacing: 14) {
             Picker("Save as", selection: $kind) {
@@ -188,7 +184,7 @@ struct PlaylistFormatCard: View {
             if kind == .video {
                 OptionMenuRow(title: "Quality", value: quality == .best ? quality.label : "Up to " + quality.label) {
                     Picker("Quality", selection: $quality) {
-                        ForEach(qualities, id: \.self) { Text($0.label).tag($0) }
+                        ForEach(Quality.common(including: quality), id: \.self) { Text($0.label).tag($0) }
                     }
                 }
                 .optionCard()

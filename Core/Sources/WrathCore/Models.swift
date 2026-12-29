@@ -50,6 +50,11 @@ public struct Quality: RawRepresentable, Codable, Hashable, Sendable {
     }
     public static let best = Quality(rawValue: 0)!
     public static let fullHD = Quality(rawValue: 1080)!
+    /// The ones to choose from before a video is known, from the highest. `current` is always among them.
+    public static func common(including current: Quality = .best) -> [Quality] {
+        let heights = Set([2160, 1440, 1080, 720, 480, 360, current.rawValue]).subtracting([0])
+        return [.best] + heights.sorted(by: >).compactMap(Quality.init(rawValue:))
+    }
     public var label: String { self == .best ? "Best available" : "\(rawValue)p" }
     // Keep the integer encoding used by existing queue/preferences records.
     public init(from decoder: Decoder) throws {
@@ -245,7 +250,7 @@ public enum LinkInput {
     }
 
     /// The same for every address of a page: its mobile and desktop versions, and any link to a YouTube video.
-    private static func page(of link: URL) -> String {
+    public static func page(of link: URL) -> String {
         if let video = YouTubeLink.videoID(link) { return "youtube:" + video }
         guard var parts = URLComponents(url: link, resolvingAgainstBaseURL: false), let host = parts.host?.lowercased()
         else { return link.absoluteString }

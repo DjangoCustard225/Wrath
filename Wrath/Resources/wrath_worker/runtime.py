@@ -3,6 +3,7 @@ import json
 import re
 import threading
 import time
+from concurrent.futures import Future
 
 try:
     import wrath_native
@@ -26,12 +27,30 @@ def stop_with(event):
     _thread.stop = event
 
 
+def on_thread(work, context=None):
+    """Runs `work` alongside, on a thread that stops when this one's work does. Returns its Future.
+
+    Whoever passes `context` must wait for the Future before the app's call ends, because it belongs to that call."""
+    future, stop = Future(), getattr(_thread, 'stop', None)
+
+    def run():
+        _thread.stop, _thread.context = stop, context
+        try:
+            future.set_result(work())
+        except BaseException as error:  # noqa: BLE001  Raised again wherever the result is needed.
+            future.set_exception(error)
+
+    threading.Thread(target=run, daemon=True).start()
+    return future
+
+
 def _is_stopped():
     stop = getattr(_thread, 'stop', None)
     return stop is not None and stop.is_set()
 
 
 def check_cancelled(context=None):
+    context = context or getattr(_thread, 'context', None)
     if _is_stopped() or (wrath_native and wrath_native.cancelled(context)):
         raise DownloadCancelled()
 

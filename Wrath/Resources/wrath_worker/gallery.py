@@ -5,14 +5,16 @@ import itertools
 import json
 import logging
 import shutil
+import threading
 import time
 import urllib.parse
+from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from pathlib import Path
 
 import requests
 
 from . import posts, reddit
-from .runtime import checkpoint, report, retry_wait
+from .runtime import checkpoint, report, retry_wait, stop_with
 from .signin import browser_agent, cookie_jar
 from .urls import domain_matches, hostname
 from .watch import contacting
@@ -34,6 +36,8 @@ LONGEST_WAIT = 5
 MOST_WAITS = 2
 # How often one file is tried again, which waits about 23 seconds in all.
 FILE_RETRIES = 6
+# How many of a post's files download at the same time. Most are small, so waiting for each answer took longest.
+FILES_AT_ONCE = 4
 GALLERY_IMAGE_LIMIT = 100 * 1024 * 1024
 GALLERY_TOTAL_LIMIT = 2 * 1024 * 1024 * 1024
 # What websites call photos and videos. Anything else is usually a page that says why there is none.
@@ -340,9 +344,9 @@ def video_extension(signature):
     return 'mov' if signature[8:12] == b'qt  ' else 'mp4'
 
 
-def _fetch_file(media, target, context, progress):
+def _fetch_file(media, target, context, progress):  # noqa: PLR0914
     """Streams one photo or video to target, continuing what an earlier attempt left there."""
-    received, last_report = target.stat().st_size if target.is_file() else 0, 0
+    received = target.stat().st_size if target.is_file() else 0
     headers = media['headers'] | {'Accept-Encoding': 'identity'} | (
         {'Range': f'bytes={received}-'} if received else {})
     with media['session'].get(media['url'], headers=headers, stream=True, timeout=(15, 20)) as response:
@@ -362,19 +366,14 @@ def _fetch_file(media, target, context, progress):
         length = int(response.headers.get('Content-Length') or 0)
         total = received + length if length > 0 else 0
         with target.open('ab') as output:
-            waiting = time.monotonic()
             for chunk in response.iter_content(64 * 1024):
-                progress.add_received(len(chunk), time.monotonic() - waiting)
+                progress.count_received(len(chunk))
                 checkpoint(context)
                 output.write(chunk)
                 received += len(chunk)
                 if received > GALLERY_IMAGE_LIMIT and not media['video']:
                     raise ValueError('An image was larger than the 100 MB limit, so the download was stopped.')
-                progress.check_total(received)
-                now = waiting = time.monotonic()
-                if now - last_report >= 0.25:
-                    progress.update(received, min(0.99, received / total if total > 0 else 0))
-                    last_report = now
+                progress.update(media, received, min(0.99, received / total if total > 0 else 0))
     checkpoint(context)
     if received == 0 or (total > 0 and received != total and not response.headers.get('Content-Encoding')):
         raise requests.ConnectionError('The file was incomplete.')
@@ -382,7 +381,7 @@ def _fetch_file(media, target, context, progress):
 
 def _download_file(media, target, context, progress):
     """Fetches one photo or video, and again after a dropped connection or a busy server, as yt-dlp does for videos."""
-    wait = retry_wait(context, 8)
+    pause = retry_wait(context, 8)
     for attempt in range(FILE_RETRIES + 1):
         try:
             _fetch_file(media, target, context, progress)
@@ -395,50 +394,91 @@ def _download_file(media, target, context, progress):
         except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError) as error:
             if attempt == FILE_RETRIES:
                 raise ValueError('The connection was lost. Retry to continue where the download stopped.') from error
-        wait(n=attempt)
+        pause(n=attempt)
 
 
 class _GalleryProgress:
+    """Adds up what the files have received. They report from several threads."""
+
     def __init__(self, context, files):
         self.context = context
         self.files = files
-        self.index = 0
-        self.completed_bytes = 0
-        # Only what came over the network, and the time it took. Neither files kept from a failed attempt nor a
-        # pause say anything about the speed.
+        self.lock = threading.Lock()
+        self.bytes = [0] * len(files)
+        self.fractions = [0.0] * len(files)
+        # Only what came over the network, and while it did. Neither files kept from a failed attempt nor a pause
+        # say anything about the speed.
         self.received_bytes = 0
         self.receiving_seconds = 0.0
+        self.last_received = time.monotonic()
+        self.last_report = 0.0
 
-    def add_received(self, size, seconds):
-        self.received_bytes += size
-        self.receiving_seconds += seconds
+    def count_received(self, size):
+        with self.lock:
+            now = time.monotonic()
+            self.received_bytes += size
+            self.receiving_seconds += min(now - self.last_received, 2)
+            self.last_received = now
 
-    def check_total(self, received):
-        if self.completed_bytes + received > GALLERY_TOTAL_LIMIT:
-            raise ValueError('This gallery was larger than the 2 GB limit, so the download was stopped.')
+    def update(self, media, received, fraction):
+        """Notes how far a file is, which is all of it when `fraction` is 1."""
+        index = media['index']
+        with self.lock:
+            self.bytes[index], self.fractions[index] = received, fraction
+            if sum(self.bytes) > GALLERY_TOTAL_LIMIT:
+                raise ValueError('This gallery was larger than the 2 GB limit, so the download was stopped.')
+            now = time.monotonic()
+            if fraction < 1 and now - self.last_report < 0.25:
+                return
+            self.last_report = now
+            # The first file still on its way stands for all of them.
+            unfinished = [number for number, done in enumerate(self.fractions) if done < 1]
+            current = unfinished[0] if unfinished else len(self.files) - 1
+            report(self.context, dict(type='galleryProgress', bytes=sum(self.bytes),
+                                      fraction=sum(self.fractions) / len(self.files),
+                                      fileIndex=min(len(self.files), len(self.files) - len(unfinished) + 1),
+                                      fileCount=len(self.files), isVideo=self.files[current]['video'],
+                                      speed=self.received_bytes / max(0.1, self.receiving_seconds)))
 
-    def update(self, received, fraction):
-        report(self.context, dict(type='galleryProgress', bytes=self.completed_bytes + received,
-                                  fraction=(self.index + fraction) / len(self.files),
-                                  fileIndex=self.index + 1, fileCount=len(self.files),
-                                  isVideo=self.files[self.index]['video'],
-                                  speed=self.received_bytes / max(0.1, self.receiving_seconds)))
 
-    def finish_file(self, received):
-        self.completed_bytes += received
-        self.update(0, 1)
-
-
-def _stored_file(media, index, folder, context, progress):
-    """The downloaded photo or video, reusing one a failed attempt already finished."""
+def _stored_file(media, folder, context, progress):
+    """The downloaded photo or video and its plan entry, reusing one that a failed attempt already finished."""
     # Signed links change between attempts, so only the file's place and path identify it.
     path = urllib.parse.urlsplit(media['url']).path
-    stored = folder / hashlib.sha256(f'{index}|{path}'.encode()).hexdigest()
+    stored = folder / hashlib.sha256(f'{media["index"]}|{path}'.encode()).hexdigest()
     if not stored.is_file():
         partial = stored.with_suffix('.part')
         _download_file(media, partial, context, progress)
         partial.rename(stored)
-    return stored
+    with stored.open('rb') as content:
+        signature = content.read(64)
+    # Sites often serve a different format than the URL suggests; name the file after its contents.
+    extension = image_extension(signature) or video_extension(signature)
+    if extension is None:
+        stored.unlink()
+        raise ValueError('The website did not return a photo or video. Retry, or check the post link.')
+    size = stored.stat().st_size
+    progress.update(media, size, 1)
+    return stored, dict(filename=f'{media["index"] + 1:03d}.{extension}', bytes=size)
+
+
+def _store_files(files, folder, context, progress):
+    """Downloads every file, several at once, and returns them in the post's order."""
+    stop = threading.Event()
+
+    def store(media):
+        stop_with(stop)
+        checkpoint(context)
+        return _stored_file(media, folder, context, progress)
+    with ThreadPoolExecutor(FILES_AT_ONCE, thread_name_prefix='Wrath.Photos') as pool:
+        waiting = [pool.submit(store, media) for media in files]
+        finished, _ = wait(waiting, return_when=FIRST_EXCEPTION)
+        failed = next((file for file in finished if file.exception()), None)
+        if failed:
+            # The others only stop because of this one.
+            stop.set()
+            raise failed.exception()
+        return [file.result() for file in waiting]
 
 
 def download_gallery(data, context):
@@ -451,28 +491,13 @@ def download_gallery(data, context):
         plan['warnings'].append('Some attachments were not included')
     # Files collect in one folder, which survives a failed attempt, then move to the finished gallery.
     directory, downloads = Path(data['directory']) / 'gallery', Path(data['directory']) / 'images'
-    progress = _GalleryProgress(context, catalog['files'])
+    files = [{**file, 'index': index} for index, file in enumerate(catalog['files'])]
     try:
         shutil.rmtree(directory, ignore_errors=True)
         directory.mkdir(parents=True)
         downloads.mkdir(exist_ok=True)
-        stored = []
         report(context, {'type': 'resolved', 'plan': plan})
-        for index, media in enumerate(catalog['files']):
-            checkpoint(context)
-            progress.index = index
-            path = _stored_file(media, index, downloads, context, progress)
-            with path.open('rb') as content:
-                signature = content.read(64)
-            # Sites often serve a different format than the URL suggests; name the file after its contents.
-            extension = image_extension(signature) or video_extension(signature)
-            if extension is None:
-                path.unlink()
-                raise ValueError('The website did not return a photo or video. Retry, or check the post link.')
-            size = path.stat().st_size
-            progress.finish_file(size)
-            stored.append((path, dict(filename=f'{index + 1:03d}.{extension}', bytes=size)))
-        for path, file in stored:
+        for path, file in _store_files(files, downloads, context, _GalleryProgress(context, files)):
             path.rename(directory / file['filename'])
             plan['galleryFiles'].append(file)
         return plan

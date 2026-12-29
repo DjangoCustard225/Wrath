@@ -59,7 +59,8 @@ struct DownloadsView: View {
             .accessibilityIdentifier("open-download-progress")
             .accessibilityHint("Show download details and controls")
         } else if store.isDownloadOccupied {
-            ProgressView("Finishing up…").frame(maxWidth: .infinity).padding(.vertical, 24)
+            ProgressView(store.isCancelling ? "Cancelling…" : "Finishing up…").frame(maxWidth: .infinity).padding(
+                .vertical, 24)
         }
         // Links waiting for the current download. Each starts on its own when the one before it finishes.
         if !store.upNext.isEmpty {

@@ -30,6 +30,7 @@ import requests  # noqa: E402
 import wrath_worker  # noqa: E402
 import yt_dlp  # noqa: E402
 from wrath_worker import (  # noqa: E402
+    checked,
     formats,
     gallery,
     imitation,
@@ -331,7 +332,8 @@ class GalleryTests(unittest.TestCase):
 
         session = mock.Mock()
         session.get.side_effect = map(reply, answers)
-        media = {'url': 'https://example.com/a.jpg?secret=1', 'headers': {}, 'session': session, 'video': video}
+        media = {'url': 'https://example.com/a.jpg?secret=1', 'headers': {}, 'session': session, 'video': video,
+                 'index': 0}
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(runtime.time, 'sleep'), \
                 mock.patch.object(gallery, 'report') as report, mock.patch.object(gallery, 'retry_wait') as wait:
             target = Path(folder) / 'file'
@@ -389,16 +391,61 @@ class GalleryTests(unittest.TestCase):
         self.assertIsNone(self.catalog('a.mp4', 'b.mov'))
 
     def test_the_speed_leaves_out_pauses_and_images_kept_from_before(self):
-        progress = gallery._GalleryProgress(None, [{'video': False}, {'video': True}])
-        with mock.patch.object(gallery, 'report') as report:
-            progress.finish_file(9_000_000)
-            progress.add_received(1_000_000, 2)
-            progress.index = 1
-            progress.finish_file(1_000_000)
+        photo, video = {'video': False, 'index': 0}, {'video': True, 'index': 1}
+        now = 100.0
+        with mock.patch.object(gallery, 'report') as report, \
+                mock.patch.object(gallery.time, 'monotonic', lambda: now):
+            progress = gallery._GalleryProgress(None, [photo, video])
+            progress.update(photo, 9_000_000, 1)
+            now += 1
+            progress.count_received(500_000)
+            # A pause of a minute.
+            now += 60
+            progress.count_received(1_000_000)
+            progress.update(video, 1_500_000, 1)
         first, last = (call.args[1] for call in report.call_args_list)
         self.assertEqual((first['speed'], last['speed']), (0, 500_000))
-        self.assertEqual((last['bytes'], last['fraction']), (10_000_000, 1))
-        self.assertEqual((first['isVideo'], last['isVideo'], last['fileIndex']), (False, True, 2))
+        self.assertEqual((last['bytes'], last['fraction']), (10_500_000, 1))
+        self.assertEqual((first['isVideo'], last['isVideo']), (True, True))
+        self.assertEqual((first['fileIndex'], last['fileIndex'], last['fileCount']), (2, 2, 2))
+
+    def test_a_post_downloads_several_files_at_once_and_keeps_their_order(self):
+        together = threading.Barrier(gallery.FILES_AT_ONCE, timeout=5)
+
+        def fetch(media, target, _context, _progress):
+            together.wait()
+            target.write_bytes(b'\xff\xd8\xff\xe0' + bytes([media['index']]))
+
+        files = [dict(url=f'https://cdn.test/{index}', video=False, index=index)
+                 for index in range(gallery.FILES_AT_ONCE * 2)]
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(gallery, '_download_file', fetch), \
+                mock.patch.object(gallery, 'report'):
+            stored = gallery._store_files(files, Path(folder), None, gallery._GalleryProgress(None, files))
+            self.assertEqual([path.read_bytes()[-1] for path, _ in stored], list(range(len(files))))
+        self.assertEqual([file['filename'] for _, file in stored][:2], ['001.jpg', '002.jpg'])
+
+    def test_a_file_that_fails_stops_the_others(self):
+        stopped, together = [], threading.Barrier(gallery.FILES_AT_ONCE, timeout=5)
+
+        def fetch(media, _target, context, _progress):
+            if media['index'] < gallery.FILES_AT_ONCE:
+                together.wait()
+            if media['index'] == 1:
+                raise ValueError('Gone')
+            with self.assertRaises(runtime.DownloadCancelled):
+                for _ in range(500):
+                    runtime.time.sleep(0.01)
+                    runtime.checkpoint(context)
+            stopped.append(media['index'])
+            raise runtime.DownloadCancelled
+
+        files = [dict(url=f'https://cdn.test/{index}', video=False, index=index) for index in range(9)]
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(gallery, '_download_file', fetch), \
+                self.assertRaisesRegex(ValueError, 'Gone'):
+            gallery._store_files(files, Path(folder), None, gallery._GalleryProgress(None, files))
+        # The ones already on their way. At most one more starts before they are told to stop.
+        self.assertLessEqual({0, 2, 3}, set(stopped))
+        self.assertLessEqual(len(stopped), gallery.FILES_AT_ONCE)
 
 
 class RateLimitTests(unittest.TestCase):
@@ -616,8 +663,8 @@ class TransferTests(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
 
-    def download(self, path, kind='video', parallel=1):
-        request = dict(parallel=parallel, url=self.base + path, kind=kind, quality=0, options={}, signIn={},
+    def download(self, path, kind='video', parallel=1, options=None):
+        request = dict(parallel=parallel, url=self.base + path, kind=kind, quality=0, options=options or {}, signIn={},
                        cache=str(self.folder / 'cache'), directory=str(self.folder / 'job'))
         with mock.patch.object(native, 'context', lambda: None, create=True), \
                 mock.patch.object(native, 'report', lambda _, event: self.events.append(event), create=True):
@@ -669,6 +716,63 @@ class TransferTests(unittest.TestCase):
         # New links from a session that was refused would be refused too.
         self.assertEqual(len({id(ydl) for ydl in checks}), len(checks))
         return reply, len(checks)
+
+    def check(self, path, **extra):
+        request = dict(operation='inspect', url=self.base + path, signIn={}, cache=str(self.folder / 'cache')) | extra
+        return json.loads(wrath_worker.extract(json.dumps(request)))['availability']
+
+    def after_a_check(self, status=None, options=None, **extra):
+        """Checks a link and downloads it, while the checked link itself answers with `status`. Returns the reply
+        and how often the site was asked about the video."""
+        lookups = []
+
+        def extract_info(ydl, url, download=True):
+            lookups.append(url)
+            path = f'/link-{len(lookups)}.mp4'
+            if status and len(lookups) == 1:
+                Site.failing[path] = status
+            info = dict(id='video', title='Video', ext='mp4', format_id='18', url=self.base + path, vcodec='avc1',
+                        acodec='mp4a', height=360, filesize=len(Site.VIDEO), extractor='youtube',
+                        extractor_key='Youtube', webpage_url=url)
+            return ydl.process_ie_result(info, download=False)
+
+        checked.clear()
+        self.addCleanup(checked.clear)
+        with mock.patch.object(wrath_worker.yt_dlp.YoutubeDL, 'extract_info', extract_info), \
+                mock.patch.object(wrath_worker, 'gallery_catalog', return_value=None):
+            self.assertTrue(self.check('/video.mp4', **extra)['choices'])
+            self.check('/video.mp4', **extra)
+            reply = self.download('/video.mp4', options=options or {})
+        return reply, len(lookups)
+
+    def test_a_download_uses_what_the_check_just_found(self):
+        reply, lookups = self.after_a_check()
+        self.assertEqual(self.saved(reply), Site.VIDEO)
+        self.assertEqual(lookups, 1)
+        # Only once, because trying again needs fresh links.
+        self.assertIsNone(checked.take(dict(url=self.base + '/video.mp4', signIn={})))
+
+    def test_links_from_a_check_that_no_longer_work_are_replaced(self):
+        for status in (403, 404, 410):
+            with self.subTest(status=status):
+                shutil.rmtree(self.folder / 'job', ignore_errors=True)
+                reply, lookups = self.after_a_check(status)
+                self.assertEqual(self.saved(reply), Site.VIDEO)
+                self.assertEqual(lookups, 2)
+
+    def test_a_check_with_another_sign_in_is_not_used(self):
+        _, lookups = self.after_a_check(signIn=dict(domains=['127.0.0.1'], userAgent='Browser'))
+        self.assertEqual(lookups, 2)
+
+    def test_sponsored_parts_and_subtitles_are_read_during_the_download(self):
+        options = dict(sponsorMode='remove', sponsorCategories=['sponsor'], embedSubtitles=True)
+        with mock.patch.object(wrath_worker, 'sponsor_segments', return_value=[dict(start=1, end=2)]), \
+                mock.patch.object(wrath_worker, 'download_subtitle', side_effect=ValueError('Broken')):
+            plan = self.after_a_check(options=options)[0]['plan']
+        self.assertEqual(plan['sponsorSegments'], [dict(start=1, end=2)])
+        self.assertIn('without subtitles', plan['subtitleWarning'])
+        with mock.patch.object(wrath_worker, 'sponsor_segments', side_effect=ValueError(sponsorblock.UNAVAILABLE)):
+            self.assertEqual(self.after_a_check(options=options)[0]['error'], sponsorblock.UNAVAILABLE)
 
     def test_a_refused_link_is_replaced_and_the_download_continues(self):
         first, _ = self.download_with_expiring_links([])
@@ -756,13 +860,72 @@ class TransferTests(unittest.TestCase):
         with mock.patch.object(gallery, 'gallery_catalog', catalog), mock.patch.object(gallery, 'FILE_RETRIES', 1):
             Site.failing = {'/b.jpg': 503}
             self.assertIn('HTTP Error 503', self.download('/post', 'images')['error'])
-            self.assertEqual([path for path, _ in Site.requests], ['/a.jpg', '/b.jpg', '/b.jpg'])
+            self.assertEqual([path for path, _ in Site.requests].count('/b.jpg'), 2)
+            saved = [file for file in (self.folder / 'job/images').iterdir() if not file.suffix]
             Site.failing, Site.requests = {}, []
             plan = self.download('/post', 'images')['plan']
-        self.assertEqual([path for path, _ in Site.requests], ['/b.jpg', '/c.jpg'])
+        self.assertIn('/b.jpg', [path for path, _ in Site.requests])
+        self.assertEqual(len(Site.requests), 3 - len(saved))
         names = [file['filename'] for file in plan['galleryFiles']]
         self.assertEqual(names, ['001.jpg', '002.jpg', '003.jpg'])
         self.assertEqual(sorted(file.name for file in (self.folder / 'job/gallery').iterdir()), names)
+
+
+class CheckTests(unittest.TestCase):
+    VIDEO = dict(choices=[dict(height=360)])
+
+    def setUp(self):
+        checked.clear()
+        self.addCleanup(checked.clear)
+
+    def test_remembers_a_few_recent_checks_that_offered_something(self):
+        now = 100.0
+        with mock.patch.object(checked.time, 'monotonic', lambda: now):
+            checked.remember(dict(url='empty'), dict(choices=[]), dict(id='a'))
+            self.assertIsNone(checked.availability(dict(url='empty')))
+            checked.remember(dict(url='list'), dict(choices=[], playlist=dict(videos=[])))
+            self.assertIsNotNone(checked.availability(dict(url='list')))
+            self.assertIsNone(checked.take(dict(url='list')))
+            for number in range(checked.KEPT + 1):
+                checked.remember(dict(url=str(number)), self.VIDEO, dict(id='a'))
+            self.assertIsNone(checked.availability(dict(url='0')))
+            self.assertIsNone(checked.availability(dict(url='1', item=2)))
+            self.assertIsNotNone(checked.availability(dict(url='1')))
+            now += checked.KEEP_SECONDS + 1
+            self.assertIsNone(checked.availability(dict(url='1')))
+            self.assertIsNone(checked.take(dict(url='2')))
+
+    def test_the_links_of_a_live_video_are_not_kept(self):
+        checked.remember(dict(url='live'), self.VIDEO, dict(id='a', live_status='post_live'))
+        self.assertIsNone(checked.take(dict(url='live')))
+
+    def inspect(self, photos, media, url='https://x.com/a/status/1'):
+        """Checks a post for which gallery-dl and yt-dlp answer with these, or raise them."""
+        def answer(value):
+            return mock.Mock(side_effect=value) if isinstance(value, Exception) else mock.Mock(return_value=value)
+
+        with mock.patch.object(wrath_worker, 'gallery_catalog', answer(photos)), \
+                mock.patch.object(wrath_worker, 'gallery_availability', lambda catalog: catalog), \
+                mock.patch.object(wrath_worker, '_inspect_media', answer(media)):
+            request = dict(operation='inspect', url=url, signIn={}, cache='')
+            return json.loads(wrath_worker.extract(json.dumps(request)))
+
+    def test_a_post_is_checked_for_photos_and_video(self):
+        photos, video = dict(choices=[], gallery=dict(count=2)), (self.VIDEO, dict(id='a'), [])
+        self.assertEqual(self.inspect(photos, video)['availability'], photos)
+        # The video found alongside isn't what the user was shown.
+        self.assertIsNone(checked.availability(dict(url='https://x.com/a/status/1')))
+        self.assertEqual(self.inspect(None, video)['availability'], self.VIDEO)
+        self.assertIsNotNone(checked.take(dict(url='https://x.com/a/status/1')))
+
+    def test_photos_that_need_an_account_say_so(self):
+        url = 'https://www.instagram.com/p/abc/'
+        account = ValueError('HTTP redirect to login page: authentication required')
+        for nothing in (playlists.NoVideosError('There are no videos here.'), ValueError('Unsupported URL')):
+            reply = self.inspect(account, nothing, url)
+            self.assertTrue(reply['signIn'], reply)
+            self.assertIn('Instagram asks for an account', reply['error'])
+        self.assertFalse(self.inspect(ValueError('Odd'), ValueError('Unsupported URL'), url).get('signIn'))
 
 
 class PlaylistTests(unittest.TestCase):
