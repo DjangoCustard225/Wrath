@@ -159,6 +159,8 @@ import WrathCore
         var job = DownloadJob(
             url: url, kind: choices.kind, quality: choices.quality, options: choices.options.forSource(url))
         Self.configure(&job, with: availability)
+        // Shown until the download itself finds it.
+        if let title = availability.title, !title.isEmpty { job.title = title }
         let item = JobItem(job)
         if !isDownloadOccupied { item.shortcut = .inBackground }
         enqueue([item], ahead: true)

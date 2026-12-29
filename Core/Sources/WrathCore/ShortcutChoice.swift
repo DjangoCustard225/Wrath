@@ -74,7 +74,7 @@ extension CodecAvailability {
     }
 
     /// What to offer for `kind`, best first: as many as fit, and always `chosen`.
-    public func shortcutChoices(for kind: MediaKind, chosen: ShortcutChoice, limit: Int = 6) -> [ShortcutChoice] {
+    public func shortcutChoices(for kind: MediaKind, chosen: ShortcutChoice, limit: Int = 5) -> [ShortcutChoice] {
         guard mediaKinds.contains(kind) else { return [] }
         guard kind == .video else { return AudioFormat.allCases.map { .audio($0) } }
         let named = qualities.filter { $0 != .best }
@@ -86,8 +86,7 @@ extension CodecAvailability {
             return false
         }
         if kept.count < 3 { kept = Array(all.prefix(limit)) }
-        guard all.contains(chosen), !kept.contains(chosen) else { return kept }
-        // In its place among the others, rather than the one next to it.
+        // In its place among the others.
         kept = all.filter { kept.contains($0) || $0 == chosen }
         while kept.count > limit, let last = kept.lastIndex(where: { $0 != chosen }) { kept.remove(at: last) }
         return kept

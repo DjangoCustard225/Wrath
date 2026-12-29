@@ -20,10 +20,10 @@ import Testing
         #expect(labels(offering([720, 480]), chosen: 720) == ["720p", "480p"])
         #expect(labels(offering([]), chosen: 0) == ["Best"])
         let everything = offering([4320, 2160, 1440, 1080, 720, 480, 360, 240, 144])
-        #expect(labels(everything, chosen: 1080) == ["2160p", "1440p", "1080p", "720p", "480p", "360p"])
-        #expect(labels(everything, chosen: 240) == ["2160p", "1440p", "1080p", "720p", "480p", "240p"])
+        #expect(labels(everything, chosen: 1080) == ["2160p", "1440p", "1080p", "720p", "480p"])
+        #expect(labels(everything, chosen: 240) == ["2160p", "1440p", "1080p", "720p", "240p"])
         // A site with heights of its own.
-        #expect(labels(offering([1920, 1280, 960, 852, 640, 426, 320, 256]), chosen: 1920).count == 6)
+        #expect(labels(offering([1920, 1280, 960, 852, 640, 426, 320, 256]), chosen: 1920).count == 5)
     }
 
     @Test func offersAudioOnlyWhereThereIsSome() {
