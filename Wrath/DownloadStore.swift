@@ -2,9 +2,19 @@ import Foundation
 import Observation
 import UIKit
 import WrathCore
+import os
 
 @Observable @MainActor final class DownloadStore {
-    private(set) var items: [JobItem] = []
+    private(set) var items: [JobItem] = [] { didSet { refreshLists() } }
+    // Kept rather than worked out from `items` each time, so that a screen only updates when a download it lists comes
+    // or goes, not with every change to any of them.
+    private(set) var library: [JobItem] = []
+    /// The one download that is resolving, downloading or processing, if any.
+    private(set) var activeItem: JobItem?
+    /// Links waiting for the current download, in the order they were added. Downloads run one at a time.
+    private(set) var upNext: [JobItem] = []
+    /// Downloads that stopped before finishing. Retry continues them from what they already saved.
+    private(set) var failed: [JobItem] = []
     var message: String?
     /// The download that `message` is about, when signing in to its website may help.
     var failedForSignIn: JobItem?
@@ -23,13 +33,13 @@ import WrathCore
     /// A link added without the add-link screen that leads to several videos, to be shown there for choosing.
     var linkWithSeveralVideos: URL?
     /// The download whose work hasn't finished, including one that already failed but is still stopping.
-    private(set) var runningID: UUID?
+    private(set) var running: JobItem?
     private(set) var libraryBusyIDs: Set<UUID> = []
     private(set) var storage: StorageSnapshot?
     private(set) var measuringStorage = false
     private(set) var clearingCache = false
     /// A short confirmation, such as after saving to Photos.
-    var toast: String?
+    var toast: Toast?
     @ObservationIgnored private var runner: Task<Void, Never>?
     @ObservationIgnored private var token: OperationToken?
     @ObservationIgnored private var pauseControl = DownloadPauseControl()
@@ -48,21 +58,16 @@ import WrathCore
     @ObservationIgnored private let persistence = DispatchQueue(label: "Wrath.Persistence", qos: .utility)
     private let files = LibraryFiles(documents: AppDirectories.documents, support: AppDirectories.support)
     private let history = LibraryHistory(file: AppDirectories.history)
+    /// Records that aren't written yet. Changes that follow each other closely are written once.
+    private let unsaved = OSAllocatedUnfairLock<[DownloadJob]?>(initialState: nil)
     /// Off until the saved records are read, so a failed launch never replaces them.
     @ObservationIgnored private var canSaveHistory = false
     @ObservationIgnored private var probingIDs: Set<UUID> = []
     @ObservationIgnored private var storageRefreshPending = false
     @ObservationIgnored private var artworkQueue: [JobItem] = []
     @ObservationIgnored private var artworkTask: Task<Void, Never>?
-    var library: [JobItem] { items.filter { $0.job.state == .completed } }
-    /// The one download that is resolving, downloading or processing, if any.
-    var activeItem: JobItem? { items.first { $0.job.state.isActive } }
-    /// Links waiting for the current download, in the order they were added. Downloads run one at a time.
-    var upNext: [JobItem] { items.filter { $0.job.state == .queued } }
-    /// Downloads that stopped before finishing. Retry continues them from what they already saved.
-    var failed: [JobItem] { items.filter { $0.job.state == .failed } }
     /// The download was cancelled, and what it was doing hasn't stopped yet.
-    var isCancelling: Bool { items.contains { $0.id == runningID && $0.job.state == .cancelled } }
+    var isCancelling: Bool { running?.job.state == .cancelled }
     /// Whether a new link waits in Up Next instead of starting at once.
     var addsToUpNext: Bool { isDownloadOccupied || !upNext.isEmpty }
     /// The places of a playlist's videos that are already in the library.
@@ -75,6 +80,24 @@ import WrathCore
     private var savedPages: Set<String> {
         // A video that is only known by its place in a playlist shares the playlist's link.
         Set(library.filter { $0.job.playlist?.item == nil }.map { LinkInput.page(of: $0.job.sourceURL) })
+    }
+
+    private func refreshLists() {
+        func update(_ list: ReferenceWritableKeyPath<DownloadStore, [JobItem]>, _ state: JobState) {
+            let current = items.filter { $0.job.state == state }
+            if !current.elementsEqual(self[keyPath: list], by: ===) { self[keyPath: list] = current }
+        }
+        update(\.library, .completed)
+        update(\.upNext, .queued)
+        update(\.failed, .failed)
+        let active = items.first { $0.job.state.isActive }
+        if active !== activeItem { activeItem = active }
+    }
+
+    private func makeItem(_ job: DownloadJob) -> JobItem {
+        let item = JobItem(job)
+        item.stateChanged = { [weak self] in self?.refreshLists() }
+        return item
     }
 
     init() {
@@ -141,7 +164,7 @@ import WrathCore
                 }
             case .cancelled: return nil
             }
-            return JobItem(job)
+            return makeItem(job)
         }
         if restored.problem != nil || items.count != restored.jobs.count { save() }
         // A retried download waiting in Up Next still has what it saved before.
@@ -171,12 +194,12 @@ import WrathCore
 
     /// Adds downloads, except those that are waiting or running already.
     private func addNew(_ jobs: [DownloadJob]) {
-        let unfinished = upNext + (activeItem.map { [$0] } ?? [])
-        let new = jobs.filter { job in !unfinished.contains { job.isRepeat(of: $0.job) } }
+        let unfinished = (upNext + [activeItem].compactMap { $0 }).map(\.job)
+        let new = DownloadJob.withoutRepeats(jobs, besides: unfinished)
         if new.isEmpty, let job = jobs.first {
-            toast = activeItem.map { job.isRepeat(of: $0.job) } == true ? "Already downloading" : "Already in Up Next"
+            toast = Toast(job.output == activeItem?.job.output ? "Already downloading" : "Already in Up Next")
         }
-        enqueue(new.map { JobItem($0) })
+        enqueue(new.map(makeItem))
     }
 
     /// Runs a failed download again. Whatever it already downloaded is still in its working folder, so yt-dlp
@@ -184,7 +207,7 @@ import WrathCore
     func retry(_ item: JobItem) { retry([item]) }
 
     private func retry(_ stopped: [JobItem]) {
-        let ready = stopped.filter { $0.job.state == .failed && $0.id != runningID }
+        let ready = stopped.filter { $0.job.state == .failed && $0 !== running }
         guard !ready.isEmpty else { return }
         failedForSignIn = nil
         for item in ready { item.prepareForRetry() }
@@ -201,7 +224,7 @@ import WrathCore
 
     /// Forgets a failed download and deletes what it had downloaded.
     func removeFailed(_ item: JobItem) {
-        guard item.job.state == .failed, item.id != runningID else { return }
+        guard item.job.state == .failed, item !== running else { return }
         forget([item])
     }
 
@@ -211,9 +234,13 @@ import WrathCore
         items.removeAll { ids.contains($0.id) }
         save()
         shareFinished()
-        let folders = ids.map(AppDirectories.working(for:))
+        Self.discard(ids.map(AppDirectories.working(for:)))
+    }
+
+    /// Deletes files and folders that nothing needs or waits for.
+    private static func discard(_ files: [URL]) {
         Task.detached(priority: .utility) {
-            for folder in folders { try? FileManager.default.removeItem(at: folder) }
+            for file in files { try? FileManager.default.removeItem(at: file) }
         }
     }
 
@@ -221,7 +248,8 @@ import WrathCore
     private func enqueue(_ added: [JobItem]) {
         guard let first = added.first else { return }
         // Adding a failed link again, for example after signing in, replaces its failed entry.
-        for old in failed where added.contains(where: { $0.job.isSameDownload(as: old.job) }) { removeFailed(old) }
+        let sources = Set(added.map(\.job.source))
+        forget(failed.filter { $0 !== running && sources.contains($0.job.source) })
         let waits = addsToUpNext
         for item in added { item.job.state = .queued }
         if !waits { first.job.state = .resolving }
@@ -230,7 +258,7 @@ import WrathCore
         Haptics.started()
         DownloadNotifier.requestPermissionIfNeeded()
         if waits {
-            toast = added.count == 1 ? "Added to Up Next" : "Added \(added.count) to Up Next"
+            toast = Toast(added.count == 1 ? "Added to Up Next" : "Added \(added.count) to Up Next")
             startNextIfReady()
         } else {
             isDownloadOccupied = true
@@ -350,7 +378,7 @@ import WrathCore
         }
         items.removeAll { removed.contains($0.id) }
         artworkQueue.removeAll { removed.contains($0.id) }
-        for id in removed { try? FileManager.default.removeItem(at: AppDirectories.artwork(for: id)) }
+        Self.discard(removed.map(AppDirectories.artwork(for:)))
         save()
         if !problems.isEmpty {
             let more = problems.count > 3 ? ["And \(problems.count - 3) more."] : []
@@ -411,7 +439,7 @@ import WrathCore
     func saveToPhotos(urls: [URL]) async {
         do {
             let count = try await PhotoLibrarySaver.save(urls)
-            toast = count == 1 ? "Saved to Photos" : "Saved \(count) items to Photos"
+            toast = Toast(count == 1 ? "Saved to Photos" : "Saved \(count) items to Photos")
             Haptics.success()
         } catch {
             message = error.localizedDescription
@@ -422,20 +450,23 @@ import WrathCore
     /// Opens a saved video or audio file. Returns false when iOS can't play it.
     /// - Parameter start: Where to start, in seconds.
     func play(_ item: JobItem, from start: Double = 0, staysInApp: Bool) async -> Bool {
-        await MediaPlayer.shared.play(item, from: start, staysInApp: staysInApp) { [keepAlive] in
-            keepAlive.playerClosed()
-        }
+        await MediaPlayer.shared.play(item, from: start, staysInApp: staysInApp, changed: mediaChanged)
     }
 
-    /// Call when a video in a gallery stops, as `play` does for the library's videos.
-    func playbackEnded() { keepAlive.playerClosed() }
+    /// Call when a video in a gallery first plays and when it is done, as `play` does for the library's videos.
+    func mediaChanged(isOpen: Bool) { keepAlive.mediaChanged(isOpen: isOpen) }
 
     private func save() {
         guard canSaveHistory else { return }
-        let snapshot = items.map(\.job)
-        let history = history
-        persistence.async { [weak self] in
-            do { try history.save(snapshot) } catch {
+        let jobs = items.map(\.job)
+        unsaved.withLock { $0 = jobs }
+        persistence.async { [weak self, unsaved, history] in
+            let newest = unsaved.withLock { jobs in
+                defer { jobs = nil }
+                return jobs
+            }
+            guard let newest else { return }
+            do { try history.save(newest) } catch {
                 Task { @MainActor in self?.message = "Could not save download history: \(error.localizedDescription)" }
             }
         }
@@ -445,7 +476,7 @@ import WrathCore
         let token = OperationToken()
         pauseControl = DownloadPauseControl()
         self.token = token
-        runningID = item.id
+        running = item
         runner = Task { await run(item, token: token) }
     }
     /// Call when Wrath leaves the foreground.
@@ -468,7 +499,8 @@ import WrathCore
         let background = DownloadBackgroundSession()
         backgroundSession = background
         let directory = AppDirectories.working(for: item.id)
-        beginBackgroundWork(background, for: item, token: token)
+        await beginBackgroundWork(background, for: item, token: token)
+        var isResumable = true
         do {
             // Cancelled before it began.
             try Task.checkCancellation()
@@ -503,9 +535,11 @@ import WrathCore
             keepArtwork(for: [item])
             await followUp(item)
         } catch {
+            // The tracks downloaded but couldn't be processed, so retrying needs fresh ones.
+            isResumable = item.job.state != .processing
             recordFailure(error, for: item)
         }
-        await finishRun(item, directory: directory, background: background)
+        await finishRun(item, directory: directory, isResumable: isResumable, background: background)
     }
 
     /// Adds a finished download to Photos or offers to share it, as chosen in Settings.
@@ -527,7 +561,7 @@ import WrathCore
             }
         case .photos: break
         }
-        if UIApplication.shared.applicationState == .active { toast = "Saved to \(places)" }
+        if UIApplication.shared.applicationState == .active { toast = Toast("Saved to \(places)") }
     }
 
     /// Opens the share menu for finished downloads. A playlist's wait for its last one.
@@ -551,9 +585,9 @@ import WrathCore
     /// when that isn't possible.
     private func beginBackgroundWork(
         _ background: DownloadBackgroundSession, for item: JobItem, token: OperationToken
-    ) {
+    ) async {
         let mode = BackgroundMode.current
-        let awake = keepAlive.start(mode) { [weak self] playing in
+        let awake = await keepAlive.start(mode) { [weak self] playing in
             guard let self, let item = activeItem, item.isPaused == playing else { return }
             toggleDownloadPause(item)
         }
@@ -661,7 +695,7 @@ import WrathCore
     private func publishProgress(now: Bool = false) {
         guard let backgroundSession, let item = activeItem else { return }
         let glance = glance(at: item)
-        backgroundSession.update(glance.progress)
+        backgroundSession.update(glance.progress, now: now)
         keepAlive.show(glance, now: now)
         if backgroundSession.showsSystemProgress {
             liveActivity.dismiss()
@@ -886,10 +920,6 @@ import WrathCore
     private func recordFailure(_ error: Error, for item: JobItem) {
         guard item.job.state.isActive else { return }
         let cancelled = Task.isCancelled
-        // The tracks downloaded but couldn't be processed, so retrying needs fresh ones.
-        if item.job.state == .processing {
-            try? FileManager.default.removeItem(at: AppDirectories.working(for: item.id))
-        }
         item.job.state = cancelled ? .cancelled : .failed
         item.job.error = cancelled ? nil : error.localizedDescription
         item.job.needsSignIn = !cancelled && (error as? EngineFailure)?.needsSignIn == true ? true : nil
@@ -902,7 +932,9 @@ import WrathCore
         message = error.localizedDescription
     }
 
-    private func finishRun(_ item: JobItem, directory: URL, background: DownloadBackgroundSession) async {
+    private func finishRun(
+        _ item: JobItem, directory: URL, isResumable: Bool, background: DownloadBackgroundSession
+    ) async {
         item.isPaused = false
         activeTransfer = nil
         cover?.cancel()
@@ -920,8 +952,8 @@ import WrathCore
             DownloadNotifier.post(
                 for: item.job, failures: failures, hideDetails: AppLockServices.controller.isEnabled)
         }
-        // A failed download keeps its files and its place on the Downloads screen for Retry.
-        if item.job.state != .failed { try? FileManager.default.removeItem(at: directory) }
+        // A failed download keeps its place on the Downloads screen for Retry, and the files that can be continued.
+        if item.job.state != .failed || !isResumable { await Self.delete(directory) }
         if item.job.state == .cancelled { items.removeAll { $0.id == item.id } }
         save()
         // Finishing the system task may suspend the app immediately. Wait for
@@ -931,7 +963,7 @@ import WrathCore
         }
         self.token = nil
         runner = nil
-        runningID = nil
+        running = nil
         isDownloadOccupied = false
         backgroundSession = nil
         background.finish(success: item.job.state == .completed)
@@ -940,6 +972,11 @@ import WrathCore
         guard runner == nil else { return }
         if continuing { liveActivity.end(glance, inForeground: UIApplication.shared.applicationState == .active) }
         keepAlive.stop()
+    }
+
+    /// A folder with many pieces of a download takes a moment to delete.
+    @concurrent private static func delete(_ directory: URL) async {
+        try? FileManager.default.removeItem(at: directory)
     }
 
     // MARK: - Library artwork
@@ -959,12 +996,13 @@ import WrathCore
         }
     }
 
-    /// Saves local copies of library thumbnails one at a time. Social sites' image links expire,
-    /// so without a copy the library would lose its artwork. Connection failures are retried on the next launch.
+    /// Saves local copies of library thumbnails one at a time. Social sites' image links expire, so without a copy the
+    /// library would lose its artwork. A video without a picture gets one of its own frames. Failures are retried on
+    /// the next launch.
     private func keepArtwork(for candidates: [JobItem]) {
         let missing = candidates.filter { item in
             item.job.state == .completed && item.job.kind != .images && item.localArtwork == nil
-                && item.job.thumbnail != nil && !artworkQueue.contains { $0 === item }
+                && (item.job.thumbnail != nil || item.job.kind == .video) && !artworkQueue.contains { $0 === item }
         }
         artworkQueue += missing
         guard artworkTask == nil else { return }
@@ -982,12 +1020,16 @@ import WrathCore
         do {
             try FileManager.default.createDirectory(
                 at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-            do {
-                _ = try await EmbeddedArtwork.prepare(url: item.job.thumbnail, destination: destination)
-            } catch is EmbeddedArtwork.Gone {
-                // Asking again at every launch would never find it. A video still has its own frames.
-                item.job.thumbnail = nil
-                save()
+            if let thumbnail = item.job.thumbnail {
+                do {
+                    _ = try await EmbeddedArtwork.prepare(url: thumbnail, destination: destination)
+                } catch is EmbeddedArtwork.Gone {
+                    // Asking again at every launch would never find it.
+                    item.job.thumbnail = nil
+                    save()
+                }
+            }
+            if item.job.thumbnail == nil {
                 guard item.job.kind == .video, let video = item.fileURL else { return }
                 _ = try await EmbeddedArtwork.frame(of: video, destination: destination)
             }

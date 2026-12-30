@@ -11,7 +11,7 @@ struct PhotoViewer: View {
     let preview: UIImage?
     let pageChanged: (Int) -> Void
     let pageShown: (ZoomView) -> Void
-    let playbackEnded: () -> Void
+    let audioChanged: (Bool) -> Void
     let close: () -> Void
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @State private var current: Int?
@@ -19,19 +19,19 @@ struct PhotoViewer: View {
     @State private var playback: VideoPlayback?
     @State private var controlsHidden = false
     @State private var saving = false
-    @State private var toast: String?
+    @State private var toast: Toast?
     @State private var failure: String?
 
     init(
         urls: [URL], first: Int, preview: UIImage?, pageChanged: @escaping (Int) -> Void,
-        pageShown: @escaping (ZoomView) -> Void, playbackEnded: @escaping () -> Void, close: @escaping () -> Void
+        pageShown: @escaping (ZoomView) -> Void, audioChanged: @escaping (Bool) -> Void, close: @escaping () -> Void
     ) {
         self.urls = urls
         self.first = first
         self.preview = preview
         self.pageChanged = pageChanged
         self.pageShown = pageShown
-        self.playbackEnded = playbackEnded
+        self.audioChanged = audioChanged
         self.close = close
         _current = State(initialValue: first)
     }
@@ -69,7 +69,11 @@ struct PhotoViewer: View {
             openVideo(at: index)
         }
         .onAppear { if playback == nil { openVideo(at: index) } }
-        .onDisappear { playback?.stop() }
+        .onDisappear {
+            playback?.stop()
+            // Something may only have covered it for a while. A stopped video can't play again.
+            playback = nil
+        }
         // At the end, or when a call interrupts it, there should be something to press.
         .onChange(of: playback?.isPlaying) { _, playing in
             if playing == false { withAnimation(.easeInOut(duration: 0.2)) { controlsHidden = false } }
@@ -87,7 +91,7 @@ struct PhotoViewer: View {
             }
         }
         .overlay { if showsControls { controls.transition(.opacity) } }
-        .overlay(alignment: .top) { ToastOverlay(message: $toast) }
+        .overlay(alignment: .top) { ToastOverlay(toast: $toast) }
         .statusBarHidden(!showsControls)
         .persistentSystemOverlays(showsControls ? .automatic : .hidden)
         .alert(
@@ -102,7 +106,7 @@ struct PhotoViewer: View {
 
     private func openVideo(at index: Int) {
         playback?.stop()
-        playback = Self.isVideo(urls[index]) ? VideoPlayback(url: urls[index], onStop: playbackEnded) : nil
+        playback = Self.isVideo(urls[index]) ? VideoPlayback(url: urls[index], audioChanged: audioChanged) : nil
         // A video needs its play button.
         if playback != nil { controlsHidden = false }
     }
@@ -148,7 +152,7 @@ struct PhotoViewer: View {
         Task {
             do {
                 _ = try await PhotoLibrarySaver.save([url])
-                toast = "Saved to Photos"
+                toast = Toast("Saved to Photos")
                 Haptics.success()
             } catch {
                 failure = error.localizedDescription

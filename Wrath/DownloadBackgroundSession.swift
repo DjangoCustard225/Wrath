@@ -16,6 +16,8 @@ import WrathCore
     private var finished = false
     private var latest: BackgroundDownloadProgress?
     private var lastUpdate: TimeInterval = 0
+    /// The words in the system progress, and since when.
+    private var shown: (title: String, subtitle: String, time: TimeInterval)?
     private var lastAdvance: TimeInterval = 0
     private static let heartbeatInterval: TimeInterval = 3
 
@@ -159,12 +161,13 @@ import WrathCore
         finish(success: false)
     }
 
-    func update(_ snapshot: BackgroundDownloadProgress) {
+    /// - Parameter isDue: Shows the text now, such as when Wrath is left. While Wrath is open, nobody sees it.
+    func update(_ snapshot: BackgroundDownloadProgress, now isDue: Bool) {
         guard !finished, #available(iOS 26, *),
             let task = continuedTask as? BGContinuedProcessingTask
         else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        guard latest == nil || now - lastUpdate >= 0.5 else { return }
+        guard isDue || latest == nil || now - lastUpdate >= 0.5 else { return }
         let sameScale = latest?.total == snapshot.total
         let previous = task.progress.completedUnitCount
         var completed = sameScale ? max(previous, snapshot.completed) : snapshot.completed
@@ -177,8 +180,11 @@ import WrathCore
         if !sameScale { task.progress.completedUnitCount = 0 }
         task.progress.totalUnitCount = snapshot.total
         task.progress.completedUnitCount = completed
-        if latest?.title != snapshot.title || latest?.subtitle != snapshot.subtitle {
+        let wait: TimeInterval = isDue || UIApplication.shared.applicationState != .active ? 0 : 10
+        if shown?.title != snapshot.title || (shown?.subtitle != snapshot.subtitle && now - (shown?.time ?? 0) >= wait)
+        {
             task.updateTitle(snapshot.title, subtitle: snapshot.subtitle)
+            shown = (snapshot.title, snapshot.subtitle, now)
         }
         latest = snapshot
         lastUpdate = now
@@ -187,6 +193,7 @@ import WrathCore
     func redactMediaDetails() {
         guard #available(iOS 26, *), let task = continuedTask as? BGContinuedProcessingTask else { return }
         task.updateTitle(BackgroundDownloadProgress.privateTitle, subtitle: latest?.subtitle ?? "Finding media")
+        shown = nil
         lastUpdate = 0
     }
 

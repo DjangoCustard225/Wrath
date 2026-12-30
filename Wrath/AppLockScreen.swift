@@ -66,7 +66,7 @@ private struct LockedPane: View {
                 if let message = lock.message {
                     Text(message).font(.footnote).foregroundStyle(.secondary)
                 }
-                AppLockRetryLabel(deadline: lock.retryAfter)
+                AppLockRetryLabel(lock: lock)
                 Button("Forgot PIN?") { Task { await lock.authorizeRecovery() } }
                     .disabled(lock.isBusy || !lock.canRecover)
             }
@@ -87,15 +87,25 @@ private struct LockedPane: View {
     }
 }
 
+/// Counts down to when a PIN can be tried again after too many wrong ones.
 struct AppLockRetryLabel: View {
-    let deadline: Date?
+    let lock: AppLockController
+
     var body: some View {
-        if let deadline {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                if deadline > context.date {
-                    Text("Try your PIN again in \(Int(ceil(deadline.timeIntervalSince(context.date)))) seconds")
-                        .font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+        if let deadline = lock.retryAfter, deadline > .now {
+            // No wait is longer than five minutes. Counting from there changes the number on the second.
+            TimelineView(.periodic(from: deadline - 300, by: 1)) { context in
+                let seconds = max(1, Int(deadline.timeIntervalSince(context.date).rounded()))
+                Text("Try your PIN again in \(seconds) \(seconds == 1 ? "second" : "seconds")")
+                    .font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+            }
+            .task(id: deadline) {
+                while deadline > .now {
+                    do { try await Task.sleep(for: .seconds(max(0.01, deadline.timeIntervalSinceNow))) } catch {
+                        return
+                    }
                 }
+                lock.endWait()
             }
         }
     }

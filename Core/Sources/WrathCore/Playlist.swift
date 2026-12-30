@@ -107,15 +107,29 @@ extension DownloadJob {
             || options.audioCodec != .automatic || options.embedSubtitles
     }
 
-    /// Whether both save the same thing, so adding one again can replace the other.
-    public func isSameDownload(as other: DownloadJob) -> Bool {
-        kind == other.kind && playlist?.item == other.playlist?.item
-            && LinkInput.page(of: sourceURL) == LinkInput.page(of: other.sourceURL)
+    /// What it downloads, at whatever quality. Adding the same again can replace an earlier one that failed.
+    public struct Source: Hashable, Sendable {
+        let kind: MediaKind
+        let item: Int?
+        let page: String
+    }
+    public var source: Source {
+        Source(kind: kind, item: playlist?.item, page: LinkInput.page(of: sourceURL))
     }
 
-    /// Whether both save the same file, so there is no need for the second while the first is still waiting.
-    public func isRepeat(of other: DownloadJob) -> Bool {
-        isSameDownload(as: other) && (kind != .video || quality == other.quality)
-            && effectiveOptions == other.effectiveOptions
+    /// The file it saves. There is no need for a second download with the same one while the first still waits.
+    public struct Output: Hashable, Sendable {
+        let source: Source
+        let quality: Quality?
+        let options: DownloadOptions
+    }
+    public var output: Output {
+        Output(source: source, quality: kind == .video ? quality : nil, options: effectiveOptions)
+    }
+
+    /// Those of `jobs` that save something else than `others` and each other.
+    public static func withoutRepeats(_ jobs: [DownloadJob], besides others: [DownloadJob]) -> [DownloadJob] {
+        var known = Set(others.map(\.output))
+        return jobs.filter { known.insert($0.output).inserted }
     }
 }

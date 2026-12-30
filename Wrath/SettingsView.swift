@@ -12,9 +12,6 @@ struct SettingsView: View {
     @State private var photosDenied = false
     @Environment(\.scenePhase) private var scenePhase
     private var backgroundNeedsFix: Bool { backgroundMode == .standard && BackgroundTaskSetup.needsFix }
-    private var usage: String? {
-        store.storage.map { MediaLabels.bytes($0.savedBytes + $0.temporaryBytes + $0.cacheBytes) }
-    }
     var body: some View {
         NavigationStack {
             Form {
@@ -121,11 +118,7 @@ struct SettingsView: View {
                         HStack {
                             Label("Storage", systemImage: "internaldrive")
                             Spacer()
-                            if let usage {
-                                Text(usage).foregroundStyle(.secondary)
-                            } else if store.measuringStorage {
-                                ProgressView().controlSize(.small)
-                            }
+                            StorageUsage(store: store)
                         }
                     }
                     NavigationLink {
@@ -158,6 +151,25 @@ struct SettingsView: View {
 
     private func refreshNotificationStatus() async {
         notificationsDenied = await DownloadNotifier.isDenied()
+    }
+}
+
+// Without this, opening a sheet or switching tabs would draw every tab again.
+extension SettingsView: @MainActor Equatable {
+    static func == (first: Self, second: Self) -> Bool { first.store === second.store }
+}
+
+/// How much space Wrath uses. Apart from the rest of Settings, which needn't wait for it or change with it.
+private struct StorageUsage: View {
+    let store: DownloadStore
+
+    var body: some View {
+        if let storage = store.storage {
+            Text(MediaLabels.bytes(storage.savedBytes + storage.temporaryBytes + storage.cacheBytes))
+                .foregroundStyle(.secondary)
+        } else if store.measuringStorage {
+            ProgressView().controlSize(.small)
+        }
     }
 }
 

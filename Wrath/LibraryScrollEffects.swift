@@ -21,9 +21,8 @@ extension EnvironmentValues {
 
 struct LibraryListScrollView<Content: View>: View {
     private let content: Content
-    @State private var hasStartedScrolling = false
-    @State private var isAnimatingScroll = false
-    @State private var isUserScrolling = false
+    /// On from the first scroll by hand, except while iOS scrolls to the top.
+    @State private var effectsEnabled = false
     @State private var isAtTop = true
 
     init(@ViewBuilder content: () -> Content) { self.content = content() }
@@ -37,7 +36,7 @@ struct LibraryListScrollView<Content: View>: View {
             .padding(.horizontal, 20)
             .padding(.top, 12)
             .padding(.bottom, 20)
-            .environment(\.libraryScrollEffectsEnabled, hasStartedScrolling && !isAnimatingScroll)
+            .environment(\.libraryScrollEffectsEnabled, effectsEnabled)
             .environment(\.libraryScrollAtTop, isAtTop)
         }
     }
@@ -48,18 +47,13 @@ struct LibraryListScrollView<Content: View>: View {
                 geometry.contentOffset.y + geometry.contentInsets.top <= 1
             } action: { _, atTop in
                 isAtTop = atTop
-                if !atTop, isUserScrolling { hasStartedScrolling = true }
             }
             .onScrollPhaseChange { _, phase in
-                let animating = phase == .animating
-                let userScrolling = phase == .interacting || phase == .decelerating
-                let started = !animating && (hasStartedScrolling || userScrolling)
-                guard
-                    hasStartedScrolling != started || isAnimatingScroll != animating || isUserScrolling != userScrolling
-                else { return }
-                hasStartedScrolling = started
-                isAnimatingScroll = animating
-                isUserScrolling = userScrolling
+                switch phase {
+                case .interacting, .decelerating: effectsEnabled = true
+                case .animating: effectsEnabled = false
+                default: break
+                }
             }
         } else {
             scrollContent

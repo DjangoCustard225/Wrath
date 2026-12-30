@@ -4,11 +4,14 @@ import WrathCore
 /// Plays silence on a loop. iOS doesn't suspend an app while it plays audio, and this mixes with whatever else
 /// is playing instead of stopping it.
 @MainActor final class SilentPlayback {
+    /// Set while a saved video or audio file is open. The silence then leaves the audio settings to that.
+    var sharesAudio = false
     private var player: AVAudioPlayer?
     private var observers: [any NSObjectProtocol] = []
+    private var stopped = false
 
-    func start() throws {
-        try play()
+    func start() async throws {
+        try await play()
         let center = NotificationCenter.default
         // Calls and Siri stop playback, and a media services reset invalidates the player.
         observers = [
@@ -35,20 +38,24 @@ import WrathCore
     }
 
     /// Plays again with this audio's own session settings.
-    func restart() { try? play() }
+    func restart() { Task { try? await play() } }
 
     func stop() {
+        stopped = true
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
         player?.stop()
         player = nil
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        // A video that is playing would stop with it.
+        if !sharesAudio { AudioSession.release() }
     }
 
-    private func play() throws {
-        let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playback, mode: .default, options: .mixWithOthers)
-        try session.setActive(true)
+    private func play() async throws {
+        if !sharesAudio { try await AudioSession.mix() }
+        guard !stopped else {
+            if !sharesAudio { AudioSession.release() }
+            throw CancellationError()
+        }
         let player = try self.player ?? AVAudioPlayer(data: Self.silence, fileTypeHint: AVFileType.wav.rawValue)
         player.numberOfLoops = -1
         guard player.play() else { throw EngineFailure(message: "Silent audio could not start.") }

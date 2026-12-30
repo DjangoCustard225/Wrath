@@ -4,7 +4,9 @@ import WrathCore
 
 /// One download: its saved record plus the live progress shown while it runs.
 @Observable @MainActor final class JobItem: Identifiable {
-    var job: DownloadJob
+    var job: DownloadJob { didSet { if job.state != oldValue.state { stateChanged() } } }
+    /// Tells the store, whose lists go by the state.
+    @ObservationIgnored var stateChanged: () -> Void = {}
     var progress: Double = 0
     var receivedBytes: Int64 = 0
     var expectedBytes: Int64 = 0
@@ -88,6 +90,7 @@ import WrathCore
 
     var libraryArtwork: URL? {
         guard job.kind == .images else { return localArtwork ?? job.thumbnail }
-        return galleryURLs.first { !GalleryFile.isVideo($0.lastPathComponent) } ?? galleryURLs.first
+        let files = job.savedFile?.gallery ?? []
+        return (files.first { !GalleryFile.isVideo($0) } ?? files.first).flatMap { fileURL?.appendingPathComponent($0) }
     }
 }

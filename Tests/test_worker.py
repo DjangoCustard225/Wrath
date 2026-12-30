@@ -185,6 +185,13 @@ class ExplainTests(unittest.TestCase):
                 '[TikTok] 1: Failed to perform, curl: (7) Failed to connect to a.b port 443 after 3 ms'):
             self.assertEqual(signin.explain(Exception(error), 'https://www.example.com/v'),
                              ('Wrath could not reach example.com. Check your connection, then try again.', False))
+        for error in (
+                "[generic] Unable to download webpage: ('Connection aborted.', RemoteDisconnected('Remote end closed "
+                "connection without response'))",
+                '[x] 1: Failed to perform, curl: (56) Recv failure: Connection reset by peer',
+                'Response ended prematurely: IncompleteRead(10 bytes read, 20 more expected)'):
+            self.assertEqual(signin.explain(Exception(error), page),
+                             ('example.com ended the connection early. Try again.', False))
         blocked = signin.explain(Exception('[TikTok] 1: Video not available, status code 10231; please report'),
                                  'https://www.tiktok.com/@a/video/1')
         self.assertIn('blocked in your region', blocked[0])

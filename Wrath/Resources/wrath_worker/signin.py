@@ -101,6 +101,11 @@ def cookie_jar(url, access):
 # How urllib3, curl and iOS say that there is no way to reach a website, most often because the iPhone is offline.
 _UNREACHABLE = re.compile(r'Failed to (?:resolve|connect|establish a new connection)|Could not (?:resolve|connect)|'
                           r'nodename nor servname|Network is (?:down|unreachable)|No route to host', re.I)
+# How they say that the website answered too late, or hung up in the middle.
+_CUT_SHORT = (
+    (re.compile(r'timed out', re.I), 'took too long to answer. Check your connection, then try again.'),
+    (re.compile(r'Connection (?:aborted|broken|reset)|RemoteDisconnected|IncompleteRead|Empty reply from server|'
+                r'transfer closed|EOF occurred', re.I), 'ended the connection early. Try again.'))
 
 
 def _readable(message, host):
@@ -110,8 +115,9 @@ def _readable(message, host):
     plain = re.split(r'\s*\(caused by |;\s*please report this issue on', message)[0].strip()
     if missing := re.search(r'^Unable to download .*(HTTP Error 4(?:04|10)\b.*)', plain):
         return f'{host or "The website"} has nothing at this link. It may have been removed. ({missing[1]})'
-    if re.search(r'timed out', message, re.I):
-        return f'{host or "The website"} took too long to answer. Check your connection, then try again.'
+    for pattern, what in _CUT_SHORT:
+        if pattern.search(message):
+            return f'{host or "The website"} {what}'
     if _UNREACHABLE.search(message):
         return f'Wrath could not reach {host or "the website"}. Check your connection, then try again.'
     if domain_matches(host, ('tiktok.com',)) and re.search(r'Video not available, status code', message):

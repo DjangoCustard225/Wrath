@@ -34,15 +34,20 @@ private struct PlainHasher: AppPINHashing {
     func cancel() {}
 }
 
+@MainActor private final class FakeClock {
+    var now = Date(timeIntervalSince1970: 1_000)
+}
+
 @MainActor @Suite struct AppLockControllerTests {
     private let store = MemoryLockStore()
     private let authentication = FakeAuthentication()
-    private var clock = Date(timeIntervalSince1970: 1_000)
+    private let clock = FakeClock()
 
     private func controller() -> AppLockController {
-        let now = clock
+        let clock = clock
         return AppLockController(
-            storage: store, hashing: PlainHasher(), authentication: authentication, now: { now })
+            storage: store, hashing: PlainHasher(), authentication: authentication,
+            now: { MainActor.assumeIsolated { clock.now } })
     }
 
     private func enabledController(pin: String = "123456") async -> AppLockController {
@@ -71,9 +76,24 @@ private struct PlainHasher: AppPINHashing {
         let lock = await enabledController()
         lock.lock()
         for _ in 0..<5 { _ = await lock.unlock(pin: "000000") }
-        #expect(lock.retryAfter == clock.addingTimeInterval(30))
+        #expect(lock.retryAfter == clock.now.addingTimeInterval(30))
         #expect(!(await lock.unlock(pin: "123456")))
         #expect(lock.message == "Too many attempts. Wait for the timer before trying your PIN again.")
+    }
+
+    @Test func endsTheWaitOnlyOnceItIsOver() async {
+        let lock = await enabledController()
+        lock.lock()
+        for _ in 0..<5 { _ = await lock.unlock(pin: "000000") }
+        lock.endWait()
+        #expect(lock.retryAfter != nil)
+        clock.now += 30
+        lock.endWait()
+        #expect(lock.retryAfter == nil)
+        #expect(lock.message == nil)
+        // The wrong PINs still count, so the next wait is longer.
+        _ = await lock.unlock(pin: "000000")
+        #expect(lock.retryAfter == clock.now.addingTimeInterval(60))
     }
 
     @Test func rejectsInvalidPINs() {

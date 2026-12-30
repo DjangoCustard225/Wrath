@@ -211,11 +211,11 @@ struct AppPINSetupForm: View {
 private struct AppLockFeedback: View {
     let lock: AppLockController
     var body: some View {
-        if lock.isBusy || lock.message != nil || lock.retryAfter != nil {
+        if lock.isBusy || lock.message != nil || lock.retryAfter.map({ $0 > .now }) == true {
             Section {
                 if lock.isBusy { ProgressView("Authenticating…") }
                 if let message = lock.message { Text(message).font(.footnote).foregroundStyle(.secondary) }
-                AppLockRetryLabel(deadline: lock.retryAfter)
+                AppLockRetryLabel(lock: lock)
             }
         }
     }

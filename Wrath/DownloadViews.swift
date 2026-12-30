@@ -2,13 +2,16 @@ import SwiftUI
 import WrathCore
 
 struct DownloadsView: View {
-    @Bindable var store: DownloadStore
+    let store: DownloadStore
     let add: () -> Void
     let showProgress: (UUID) -> Void
     let signIn: (JobItem) -> Void
     @State private var confirmingClear = false
+    /// The last download is over, but the work after it is taking long enough to mention.
+    @State private var showsFinishing = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private var isFinishing: Bool { store.isDownloadOccupied && store.activeItem == nil }
     private var showsList: Bool { store.addsToUpNext || !store.failed.isEmpty }
 
     var body: some View {
@@ -47,6 +50,12 @@ struct DownloadsView: View {
                 }
             }
         }
+        // Usually it is only an instant, and the list would jump for nothing.
+        .task(id: isFinishing) {
+            showsFinishing = false
+            guard isFinishing, (try? await Task.sleep(for: .milliseconds(600))) != nil else { return }
+            showsFinishing = true
+        }
     }
 
     @ViewBuilder private var rows: some View {
@@ -59,7 +68,7 @@ struct DownloadsView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("open-download-progress")
             .accessibilityHint("Show download details and controls")
-        } else if store.isDownloadOccupied {
+        } else if showsFinishing {
             ProgressView(store.isCancelling ? "Cancelling…" : "Finishing up…").frame(maxWidth: .infinity).padding(
                 .vertical, 24)
         }
@@ -92,7 +101,7 @@ struct DownloadsView: View {
                     item: item, signIn: { signIn(item) }, retry: { store.retry(item) },
                     remove: { store.removeFailed(item) }
                 )
-                .disabled(item.id == store.runningID)
+                .disabled(item === store.running)
             }
         }
     }
@@ -100,6 +109,12 @@ struct DownloadsView: View {
     private func header(_ title: String) -> some View {
         Text(title).font(.headline).padding(.horizontal, 2).padding(.top, 12).accessibilityAddTraits(.isHeader)
     }
+}
+
+// The actions only reach the screen that holds the tabs, so they stay the same. Without this, opening a sheet or
+// switching tabs would draw every tab again.
+extension DownloadsView: @MainActor Equatable {
+    static func == (first: Self, second: Self) -> Bool { first.store === second.store }
 }
 
 /// A link waiting its turn. Swiping it left removes it.
@@ -220,6 +235,8 @@ private struct DownloadThumbnail: View {
     let item: JobItem
     var body: some View {
         MediaArtwork(url: item.downloadArtwork, kind: item.job.kind, maxPixelSize: 320, wholeCornerRadius: 10)
+            // The next download never starts with this one's picture.
+            .id(item.id)
             .frame(width: 96, height: 54)
             .clipShape(RoundedRectangle(cornerRadius: 10))
     }
@@ -249,19 +266,37 @@ private struct ActiveDownloadRow: View {
             DownloadThumbnail(item: item)
             VStack(alignment: .leading, spacing: 6) {
                 Text(item.downloadTitle).font(.headline).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                Text(status).font(.caption).foregroundStyle(.secondary)
+                // The parts that change several times a second, apart from the rest.
+                ActiveDownloadStatus(item: item)
                 PlaylistPlaceLabel(place: item.job.playlist)
-                if item.progressKnown {
-                    ProgressView(value: item.clampedProgress).tint(.orange)
-                } else if !item.isPaused {
-                    ProgressView().controlSize(.mini)
-                }
+                ActiveDownloadBar(item: item)
             }.frame(maxWidth: .infinity, alignment: .leading)
             Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
         }
         .foregroundStyle(.primary).modifier(MediaCardStyle())
         .accessibilityElement(children: .combine)
     }
+}
+
+private struct ActiveDownloadBar: View {
+    let item: JobItem
+    var body: some View {
+        // As high whichever it shows, so the row keeps its size from start to finish.
+        ZStack(alignment: .leading) {
+            if item.progressKnown {
+                ProgressView(value: item.clampedProgress).tint(.orange)
+            } else if !item.isPaused {
+                ProgressView().controlSize(.mini)
+            }
+        }
+        .frame(height: 14)
+    }
+}
+
+private struct ActiveDownloadStatus: View {
+    let item: JobItem
+    var body: some View { Text(status).font(.caption).monospacedDigit().foregroundStyle(.secondary) }
+
     private var status: String {
         if item.isPaused { return "Paused" }
         switch item.job.state {

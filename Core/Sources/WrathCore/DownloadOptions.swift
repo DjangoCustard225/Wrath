@@ -79,7 +79,7 @@ public struct SponsorSegment: Codable, Sendable {
     public let start: Double
     public let end: Double
 }
-public struct DownloadOptions: Codable, Equatable, Sendable {
+public struct DownloadOptions: Codable, Hashable, Sendable {
     public var videoCodec: VideoCodec = .automatic
     public var audioCodec: AudioCodec = .automatic
     public var embedThumbnail = false

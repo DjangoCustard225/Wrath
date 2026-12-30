@@ -164,7 +164,7 @@ struct GalleryDetailsView: View {
         let noun = GalleryFile.isVideo(url.lastPathComponent) ? "video" : "photo"
         return Button {
             stage.open(
-                item.galleryURLs, at: number - 1, moved: { shownPhoto = $0 }, playbackEnded: store.playbackEnded)
+                item.galleryURLs, at: number - 1, moved: { shownPhoto = $0 }, audioChanged: store.mediaChanged)
         } label: {
             PhotoTile(url: url, maxPixelSize: large ? 1200 : 800, index: number - 1, stage: stage)
                 .overlay(alignment: .bottomTrailing) { if noun == "video" { VideoBadge(url: url) } }

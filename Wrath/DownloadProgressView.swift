@@ -5,24 +5,9 @@ struct DownloadProgressView: View {
     let item: JobItem
     let cancel: () -> Void
     let togglePause: () -> Void
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var transferring: Bool { item.job.state == .downloading }
-    /// Working, rather than paused or over.
-    private var isMoving: Bool { item.job.state.isActive && !item.isPaused }
-    private var status: String {
-        if item.isPaused { return "Paused" }
-        return switch item.job.state {
-        case .queued, .resolving: "Preparing"
-        case .downloading: "Downloading"
-        case .processing: "Finishing"
-        // Seen for a moment while the sheet closes.
-        case .completed: "Saved"
-        case .failed: "Failed"
-        case .cancelled: "Cancelled"
-        }
-    }
     private var symbol: String {
         if item.isPaused { return "pause" }
         return switch item.job.state {
@@ -34,23 +19,16 @@ struct DownloadProgressView: View {
         case .cancelled: "xmark"
         }
     }
-    private var stage: String {
-        if item.isPaused { return "Download paused" }
-        return switch item.job.state {
-        case .queued, .resolving: item.preparationLabel
-        case .downloading, .processing: item.phase.label
-        case .completed, .failed, .cancelled: status
-        }
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            mediaHeader
-            Label(status, systemImage: symbol)
+            DownloadHeader(item: item)
+            Label(item.status, systemImage: symbol)
                 .font(.caption.weight(.semibold)).foregroundStyle(.orange)
                 .padding(.horizontal, 10).padding(.vertical, 6)
                 .background(Color.orange.opacity(0.1), in: Capsule())
-            content
+            // Its numbers change several times a second, and nothing else here does.
+            DownloadTransfer(item: item)
             if item.job.kind == .images, item.job.state == .downloading {
                 Text(item.preparationLabel).font(.footnote).foregroundStyle(.secondary)
             }
@@ -77,9 +55,29 @@ struct DownloadProgressView: View {
             .disabled(!item.job.state.isActive)
             .accessibilityIdentifier("cancel-download")
         }.foregroundStyle(.primary).modifier(MediaCardStyle())
+            .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: item.job.state)
+    }
+}
+
+/// How far the download is: its stage, amount, bar, speed and time left.
+private struct DownloadTransfer: View {
+    let item: JobItem
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// Working, rather than paused or over.
+    private var isMoving: Bool { item.job.state.isActive && !item.isPaused }
+    private var stage: String {
+        if item.isPaused { return "Download paused" }
+        return switch item.job.state {
+        case .queued, .resolving: item.preparationLabel
+        case .downloading, .processing: item.phase.label
+        case .completed, .failed, .cancelled: item.status
+        }
     }
 
-    private var content: some View {
+    var body: some View {
+        let status = item.status
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 10) {
                 if item.job.state == .downloading {
@@ -151,19 +149,6 @@ struct DownloadProgressView: View {
             value: item.progressKnown ? item.eta.flatMap { TransferLabels.timeLeft($0) } ?? "—" : "—")
     }
 
-    private var mediaHeader: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            MediaArtwork(url: item.downloadArtwork, kind: item.job.kind, maxPixelSize: 1200)
-                .aspectRatio(16 / 9, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: 16))
-            VStack(alignment: .leading, spacing: 6) {
-                Text(item.downloadTitle).font(.headline).fixedSize(horizontal: false, vertical: true)
-                Text([item.downloadSource, item.downloadQuality].compactMap { $0 }.joined(separator: " · "))
-                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-            }.frame(maxWidth: .infinity, alignment: .leading)
-        }.foregroundStyle(.primary)
-    }
-
     @ViewBuilder private var progressLabel: some View {
         if item.progressKnown {
             Text(item.clampedProgress, format: .progress)
@@ -184,6 +169,24 @@ struct DownloadProgressView: View {
                 : "\(MediaLabels.bytes(item.receivedBytes)) downloaded"
         )
         .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+    }
+}
+
+/// The picture, title and quality of a download.
+private struct DownloadHeader: View {
+    let item: JobItem
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            MediaArtwork(url: item.downloadArtwork, kind: item.job.kind, maxPixelSize: 1200).id(item.id)
+                .aspectRatio(16 / 9, contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: 16))
+            VStack(alignment: .leading, spacing: 6) {
+                Text(item.downloadTitle).font(.headline).fixedSize(horizontal: false, vertical: true)
+                Text([item.downloadSource, item.downloadQuality].compactMap { $0 }.joined(separator: " · "))
+                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }
 
@@ -211,6 +214,18 @@ private struct IndeterminateDownloadBar: View {
 }
 
 extension JobItem {
+    fileprivate var status: String {
+        if isPaused { return "Paused" }
+        return switch job.state {
+        case .queued, .resolving: "Preparing"
+        case .downloading: "Downloading"
+        case .processing: "Finishing"
+        // Seen for a moment while the sheet closes.
+        case .completed: "Saved"
+        case .failed: "Failed"
+        case .cancelled: "Cancelled"
+        }
+    }
     var downloadTitle: String {
         if [.resolving, .queued, .failed].contains(job.state), let title = job.codecAvailability?.title, !title.isEmpty
         {

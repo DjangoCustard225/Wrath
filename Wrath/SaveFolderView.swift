@@ -6,13 +6,17 @@ struct SaveFolderView: View {
     @Bindable private var saving = SaveFolders.shared
     @State private var choosing = false
     @State private var problem: String?
+    /// Which part of Files each folder is in.
+    @State private var places: [UUID: String] = [:]
 
     var body: some View {
         Form {
             Section {
                 row(nil, name: "Wrath", detail: "In Files, on this \(UIDevice.current.localizedModel)")
                 ForEach(saving.folders) { folder in
-                    row(folder.id, name: folder.name, detail: saving.place(folder.id)?.directory.whereabouts)
+                    row(
+                        folder.id, name: folder.name,
+                        detail: saving.place(folder.id).map { _ in places[folder.id] ?? "In Files" })
                 }
                 Button("Choose folder…", systemImage: "folder.badge.plus") { choosing = true }
             } footer: {
@@ -41,6 +45,14 @@ struct SaveFolderView: View {
         }
         // A drive may have been connected since.
         .onAppear { saving.locate() }
+        .task(id: directories) {
+            for (id, directory) in directories { places[id] = await directory.whereabouts() }
+        }
+    }
+
+    /// Where the folders are that can be reached.
+    private var directories: [UUID: URL] {
+        saving.folders.reduce(into: [:]) { $0[$1.id] = saving.place($1.id)?.directory }
     }
 
     private var footer: String {
@@ -71,8 +83,8 @@ struct SaveFolderView: View {
 }
 
 extension URL {
-    /// Which part of Files a folder is in, as Files names it.
-    @MainActor fileprivate var whereabouts: String {
+    /// Which part of Files a folder is in, as Files names it. A drive can be slow to say.
+    @concurrent fileprivate func whereabouts() async -> String {
         if path.contains("/Mobile Documents/") { return "iCloud Drive" }
         let values = try? resourceValues(forKeys: [.volumeIsInternalKey, .volumeLocalizedNameKey])
         if values?.volumeIsInternal == false, let drive = values?.volumeLocalizedName { return drive }

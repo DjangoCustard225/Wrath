@@ -22,9 +22,9 @@ import WrathCore
 
     /// - Parameters:
     ///   - moved: Called with the photo on screen after a swipe.
-    ///   - playbackEnded: Called after a video among them played.
+    ///   - audioChanged: Called when a video among them starts to use the audio, and when it is done.
     func open(
-        _ urls: [URL], at index: Int, moved: @escaping (Int) -> Void, playbackEnded: @escaping () -> Void
+        _ urls: [URL], at index: Int, moved: @escaping (Int) -> Void, audioChanged: @escaping (Bool) -> Void
     ) {
         // A photo on its way back doesn't hold up the next one.
         guard opening?.viewer.map(\.isBeingDismissed) ?? true, let presenter = UIViewController.topmost else { return }
@@ -36,7 +36,7 @@ import WrathCore
                     opening.index = $0
                     moved($0)
                 },
-                pageShown: { opening.page = $0 }, playbackEnded: playbackEnded,
+                pageShown: { opening.page = $0 }, audioChanged: audioChanged,
                 close: { opening.viewer?.dismiss(animated: true) }))
         viewer.overrideUserInterfaceStyle = .dark
         viewer.view.backgroundColor = .black

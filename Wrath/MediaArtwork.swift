@@ -35,8 +35,11 @@ struct MediaArtwork: View {
                 }
             }.clipped().accessibilityHidden(true)
             .task(id: ArtworkRequest(url: url, maxPixelSize: maxPixelSize)) {
-                loaded = nil
-                guard let url else { return }
+                guard let url else {
+                    loaded = nil
+                    return
+                }
+                // Until it is here, the last one stays, which is the same picture when a download saves its own copy.
                 let picture = await ThumbnailCache.shared.image(for: url, maxPixelSize: maxPixelSize)
                 if !Task.isCancelled { loaded = picture }
             }

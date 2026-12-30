@@ -7,7 +7,7 @@ import WrathCore
     static let shared = MediaPlayer()
     /// Kept while the player is open, including in Picture in Picture, when nothing else holds on to it.
     private var controller: AVPlayerViewController?
-    private var onClose: (() -> Void)?
+    private var changed: ((Bool) -> Void)?
     private var inWindow = false
     /// Closes the player when the media ends.
     private var ending: Task<Void, Never>?
@@ -16,8 +16,9 @@ import WrathCore
     /// - Parameters:
     ///   - start: Where to start, in seconds.
     ///   - staysInApp: Keeps the media out of Picture in Picture, which App Lock couldn't cover.
+    ///   - changed: Called when the player opens and when it closes.
     func play(
-        _ item: JobItem, from start: Double, staysInApp: Bool, onClose: @escaping () -> Void
+        _ item: JobItem, from start: Double, staysInApp: Bool, changed: @escaping (Bool) -> Void
     ) async -> Bool {
         guard let url = item.fileURL else { return false }
         let asset = AVURLAsset(url: url)
@@ -25,8 +26,11 @@ import WrathCore
         let isPlayable = (try? await asset.load(.isPlayable)) == true
         let artwork = await saved
         guard isPlayable else { return false }
-        guard let presenter = UIViewController.topmost, !(presenter is AVPlayerViewController) else { return true }
+        guard Self.presenter != nil else { return true }
         close()
+        await AudioSession.prepare(for: item.job.kind == .video ? .moviePlayback : .default)
+        // A second tap may have opened it meanwhile.
+        guard let presenter = Self.presenter else { return true }
 
         let playerItem = AVPlayerItem(asset: asset)
         playerItem.externalMetadata = Self.metadata(for: item.job, artwork: artwork)
@@ -41,13 +45,12 @@ import WrathCore
         controller.delegate = self
         controller.allowsPictureInPicturePlayback = item.job.kind == .video && !staysInApp
         if item.job.kind == .audio, let artwork, let overlay = controller.contentOverlayView {
-            Self.show(artwork, in: overlay)
+            Self.show(artwork.image, in: overlay)
         }
         self.controller = controller
         if artwork == nil { addArtwork(of: item, to: playerItem, in: controller) }
-        self.onClose = onClose
-        try? AVAudioSession.sharedInstance().setCategory(
-            .playback, mode: item.job.kind == .video ? .moviePlayback : .default)
+        self.changed = changed
+        changed(true)
         present(controller, from: presenter) { player.play() }
         ending = Task { [weak self] in
             let ends = NotificationCenter.default.notifications(
@@ -94,32 +97,55 @@ import WrathCore
         controller.player = nil
         self.controller = nil
         inWindow = false
-        onClose?()
-        onClose = nil
+        changed?(false)
+        changed = nil
+    }
+
+    /// The screen to open the player over, unless that is a player already.
+    private static var presenter: UIViewController? {
+        UIViewController.topmost.flatMap { $0 is AVPlayerViewController ? nil : $0 }
+    }
+
+    /// A picture for the player, and the JPEG that iOS shows on the Lock Screen.
+    private struct Artwork: Sendable {
+        let image: UIImage
+        let jpeg: Data?
+
+        @concurrent static func encoding(_ image: UIImage) async -> Artwork {
+            Artwork(image: image, jpeg: image.jpegData(compressionQuality: 0.9))
+        }
     }
 
     private static let artworkSize = 1200
 
     /// The picture if it is on this device. Playing never waits for the internet.
-    private static func savedArtwork(of item: JobItem) async -> UIImage? {
+    private static func savedArtwork(of item: JobItem) async -> Artwork? {
         guard let url = item.libraryArtwork else { return nil }
-        guard url.isFileURL else { return ThumbnailCache.shared.cached(url, maxPixelSize: artworkSize) }
-        return await ThumbnailCache.shared.image(for: url, maxPixelSize: artworkSize)
+        let image =
+            url.isFileURL
+            ? await ThumbnailCache.shared.image(for: url, maxPixelSize: artworkSize)
+            : ThumbnailCache.shared.cached(url, maxPixelSize: artworkSize)
+        guard let image else { return nil }
+        return await .encoding(image)
     }
 
     /// Adds the website's picture to media that is already playing, once it arrives.
     private func addArtwork(of item: JobItem, to playerItem: AVPlayerItem, in controller: AVPlayerViewController) {
         guard let url = item.libraryArtwork, !url.isFileURL else { return }
         Task { [weak self, weak controller] in
-            guard let artwork = await ThumbnailCache.shared.image(for: url, maxPixelSize: Self.artworkSize),
-                let self, let controller, controller === self.controller
-            else { return }
+            guard let image = await ThumbnailCache.shared.image(for: url, maxPixelSize: Self.artworkSize) else {
+                return
+            }
+            let artwork = await Artwork.encoding(image)
+            guard let self, let controller, controller === self.controller else { return }
             playerItem.externalMetadata = Self.metadata(for: item.job, artwork: artwork)
-            if item.job.kind == .audio, let overlay = controller.contentOverlayView { Self.show(artwork, in: overlay) }
+            if item.job.kind == .audio, let overlay = controller.contentOverlayView {
+                Self.show(artwork.image, in: overlay)
+            }
         }
     }
 
-    private static func metadata(for job: DownloadJob, artwork: UIImage?) -> [AVMetadataItem] {
+    private static func metadata(for job: DownloadJob, artwork: Artwork?) -> [AVMetadataItem] {
         func entry(_ identifier: AVMetadataIdentifier, _ value: any NSCopying & NSObjectProtocol) -> AVMetadataItem {
             let item = AVMutableMetadataItem()
             item.identifier = identifier
@@ -132,7 +158,7 @@ import WrathCore
             items.append(entry(.iTunesMetadataTrackSubTitle, job.author as NSString))
             items.append(entry(.commonIdentifierArtist, job.author as NSString))
         }
-        if let data = artwork?.jpegData(compressionQuality: 0.9) {
+        if let data = artwork?.jpeg {
             items.append(entry(.commonIdentifierArtwork, data as NSData))
         }
         return items

@@ -58,23 +58,38 @@ import Testing
         #expect(added.map(\.playlist?.label) == ["1 of 2 · Lectures", "2 of 2 · Lectures"])
         #expect(added.map(\.playlist?.item) == [nil, 5])
         #expect(Set(added.map(\.playlist?.batch)).count == 1)
-        #expect(!added[1].isSameDownload(as: jobs([PlaylistVideo(item: 6, url: nil)])[0]))
+        #expect(added[1].source != jobs([PlaylistVideo(item: 6, url: nil)])[0].source)
     }
 
     @Test func knowsADownloadThatIsAlreadyWaiting() {
         let first = DownloadJob(url: youTube, kind: .video, quality: .fullHD)
         let id = YouTubeLink.videoID(youTube)!
         let mobile = URL(string: "https://m.youtube.com/watch?v=\(id)&t=5")!
-        #expect(DownloadJob(url: mobile, kind: .video, quality: .fullHD).isRepeat(of: first))
-        #expect(!DownloadJob(url: mobile, kind: .video, quality: .best).isRepeat(of: first))
-        #expect(DownloadJob(url: mobile, kind: .video, quality: .best).isSameDownload(as: first))
-        #expect(!DownloadJob(url: youTube, kind: .audio, quality: .fullHD).isRepeat(of: first))
+        #expect(DownloadJob(url: mobile, kind: .video, quality: .fullHD).output == first.output)
+        #expect(DownloadJob(url: mobile, kind: .video, quality: .best).output != first.output)
+        #expect(DownloadJob(url: mobile, kind: .video, quality: .best).source == first.source)
+        #expect(DownloadJob(url: youTube, kind: .audio, quality: .fullHD).source != first.source)
         // An audio file has no quality to differ in.
         let audio = DownloadJob(url: youTube, kind: .audio, quality: .best)
-        #expect(DownloadJob(url: youTube, kind: .audio, quality: .fullHD).isRepeat(of: audio))
+        #expect(DownloadJob(url: youTube, kind: .audio, quality: .fullHD).output == audio.output)
         var options = DownloadOptions()
         options.audioFormat = .mp3
-        #expect(!DownloadJob(url: youTube, kind: .audio, quality: .best, options: options).isRepeat(of: audio))
+        #expect(DownloadJob(url: youTube, kind: .audio, quality: .best, options: options).output != audio.output)
+    }
+
+    @Test func leavesOutRepeatsInALargePlaylist() {
+        func video(_ number: Int, at item: Int) -> PlaylistVideo {
+            let id = String(repeating: "0", count: 11 - String(number).count) + String(number)
+            return PlaylistVideo(item: item, url: URL(string: "https://www.youtube.com/watch?v=\(id)"))
+        }
+        let waiting = jobs((1...500).map { video($0, at: $0) })
+        // The first 500 wait already, and the last is the same video as number 501.
+        let added = jobs((1...600).map { video($0 == 600 ? 501 : $0, at: $0) })
+        let clock = ContinuousClock()
+        var new: [DownloadJob] = []
+        // Comparing each with each took most of a second.
+        #expect(clock.measure { new = DownloadJob.withoutRepeats(added, besides: waiting) } < .milliseconds(500))
+        #expect(new.map(\.playlist?.number) == Array(501...599))
     }
 
     @Test func offersTheCurrentQualityAmongTheCommonOnes() {

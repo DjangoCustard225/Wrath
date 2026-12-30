@@ -20,11 +20,11 @@ import WrathCore
     private static let account = "cookies"
 
     init() {
-        let saved = (try? KeychainItem.services(account: Self.account)) ?? []
-        let sites = saved.compactMap { service in
+        // The Keychain is slow to answer, so this only reads the sign-ins there are.
+        let saved = try? KeychainItem.services(account: Self.account).compactMap { service in
             service.hasPrefix(Self.service) ? Website(id: String(service.dropFirst(Self.service.count))) : nil
         }
-        for site in Set(sites + Website.featured) {
+        for site in Set(saved ?? Website.featured) {
             do { cookieCounts[site] = try cookies(for: site)?.count } catch {
                 errors[site] = "Saved cookies could not be read. Disconnect and sign in again."
             }

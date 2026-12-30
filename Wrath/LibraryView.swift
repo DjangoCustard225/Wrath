@@ -14,34 +14,47 @@ private enum LibrarySheet: Identifiable {
     }
 }
 
+/// Sorts the library. Only a change to it needs that, and not every tap in the list.
 struct LibraryView: View {
-    @Bindable var store: DownloadStore
+    let store: DownloadStore
     @AppStorage(PreferenceKey.librarySort) private var sort: LibrarySort = .newest
+
+    var body: some View {
+        LibraryList(store: store, library: store.library.sorted { sort.precedes($0.job, $1.job) }, sort: $sort)
+    }
+}
+
+// Without this, opening a sheet or switching tabs would draw every tab again.
+extension LibraryView: @MainActor Equatable {
+    static func == (first: Self, second: Self) -> Bool { first.store === second.store }
+}
+
+private struct LibraryList: View {
+    let store: DownloadStore
+    let library: [JobItem]
+    @Binding var sort: LibrarySort
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(AppLockController.self) private var lock
     @State private var sheet: LibrarySheet?
     @State private var detail: JobItem?
+    /// What to delete. It stays after the question about it is answered, which needs its words until it is gone.
     @State private var deleting: [JobItem] = []
-    @State private var busyDeleting = false
+    @State private var confirmingDelete = false
     @State private var selection: Set<UUID> = []
     @State private var selecting = false
 
-    private var ordered: [JobItem] {
-        store.library.sorted { sort.precedes($0.job, $1.job) }
-    }
-    private var selectedItems: [JobItem] { ordered.filter { selection.contains($0.id) } }
+    private var selectedItems: [JobItem] { library.filter { selection.contains($0.id) } }
     private var deletionTransition: AnyTransition {
         reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.97, anchor: .top))
     }
 
     var body: some View {
-        let library = ordered
         NavigationStack {
             ZStack {
                 LibraryListScrollView {
                     ForEach(library) { item in
                         row(for: item)
-                            .disabled(busyDeleting || store.libraryBusyIDs.contains(item.id))
+                            .disabled(store.libraryBusyIDs.contains(item.id))
                             .contextMenu { if !selecting { fileActions(for: item) } }
                             .modifier(LibraryCardScrollEffect())
                             .transition(.asymmetric(insertion: .opacity, removal: deletionTransition))
@@ -71,7 +84,7 @@ struct LibraryView: View {
             }
             .toolbar { toolbar }
             .toolbar(selecting ? .hidden : .automatic, for: .tabBar)
-            .onChange(of: store.library.map(\.id)) { _, ids in selection.formIntersection(ids) }
+            .onChange(of: library.map(\.id)) { _, ids in selection.formIntersection(ids) }
         }.sheet(item: $sheet) { presented in
             switch presented {
             case .preview(let url): FilePreview(url: url).holdsAlerts()
@@ -91,7 +104,7 @@ struct LibraryView: View {
             .accessibilityAddTraits(selected == true ? .isSelected : [])
             // On the card itself, so an iPad's popover points at what it deletes.
             .confirmationDialog(
-                deletionTitle, isPresented: isDeleting(!selecting && deleting.first?.id == item.id),
+                deletionTitle, isPresented: isConfirming(!selecting && deleting.first?.id == item.id),
                 titleVisibility: .visible
             ) { deletionActions }
     }
@@ -115,16 +128,18 @@ struct LibraryView: View {
     @ViewBuilder private var deletionActions: some View {
         Button("Delete \(deletionNoun)", role: .destructive) {
             let ids = Set(deleting.map(\.id))
-            deleting = []
-            busyDeleting = true
             Task {
                 let removed = await store.deleteFiles(ids)
                 selection.subtract(removed)
-                if selection.isEmpty { stopSelecting() }
-                busyDeleting = false
+                if selecting, selection.isEmpty { withAnimation { stopSelecting() } }
             }
         }
-        Button("Cancel", role: .cancel) { deleting = [] }
+        Button("Cancel", role: .cancel) {}
+    }
+
+    private func delete(_ items: [JobItem]) {
+        deleting = items
+        confirmingDelete = true
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
@@ -135,7 +150,7 @@ struct LibraryView: View {
         }
         ToolbarItem(placement: .topBarTrailing) {
             if selecting {
-                let all = Set(store.library.map(\.id))
+                let all = Set(library.map(\.id))
                 Button(selection == all ? "Deselect all" : "Select all") {
                     selection = selection == all ? [] : all
                 }
@@ -160,10 +175,10 @@ struct LibraryView: View {
                     Task { await store.saveToPhotos(items) }
                 }.disabled(!items.contains { PhotoLibraryCompatibility.canSave($0.job) })
                 Spacer()
-                Button("Delete", systemImage: "trash", role: .destructive) { deleting = items }
+                Button("Delete", systemImage: "trash", role: .destructive) { delete(items) }
                     .disabled(items.isEmpty).tint(.red)
                     .confirmationDialog(
-                        deletionTitle, isPresented: isDeleting(!deleting.isEmpty), titleVisibility: .visible
+                        deletionTitle, isPresented: isConfirming(true), titleVisibility: .visible
                     ) { deletionActions }
             }
         }
@@ -173,8 +188,8 @@ struct LibraryView: View {
         selection.isEmpty ? "Select items" : "\(selection.count) selected"
     }
 
-    private func isDeleting(_ asking: Bool) -> Binding<Bool> {
-        Binding(get: { asking }, set: { if !$0 { deleting = [] } })
+    private func isConfirming(_ here: Bool) -> Binding<Bool> {
+        Binding(get: { here && confirmingDelete }, set: { if !$0 { confirmingDelete = false } })
     }
 
     private var deletionNoun: String { deleting.count == 1 ? deleting[0].noun : "\(deleting.count) items" }
@@ -210,7 +225,7 @@ struct LibraryView: View {
         if PhotoLibraryCompatibility.canSave(item.job) {
             Button("Save to Photos", systemImage: "photo.badge.plus") { Task { await store.saveToPhotos([item]) } }
         }
-        Button("Delete", systemImage: "trash", role: .destructive) { deleting = [item] }
+        Button("Delete", systemImage: "trash", role: .destructive) { delete([item]) }
     }
 }
 

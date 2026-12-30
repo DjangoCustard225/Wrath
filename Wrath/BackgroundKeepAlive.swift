@@ -1,4 +1,3 @@
-import AVFoundation
 import UIKit
 
 /// Keeps Wrath running in the background for the silent audio and Picture in Picture modes. It stays on from the
@@ -7,21 +6,25 @@ import UIKit
     private var silence: SilentPlayback?
     private var window: ProgressWindow?
     private var lastFrame: TimeInterval = 0
+    /// Whether a saved video or audio file is open.
+    private var isPlayingMedia = false { didSet { silence?.sharesAudio = isPlayingMedia } }
 
     var isActive: Bool { silence != nil }
 
     /// Returns false when `mode` leaves background work to iOS, or audio can't start.
-    func start(_ mode: BackgroundMode, setPlaying: @escaping @MainActor @Sendable (Bool) -> Void) -> Bool {
+    func start(_ mode: BackgroundMode, setPlaying: @escaping @MainActor @Sendable (Bool) -> Void) async -> Bool {
         guard mode.staysAwake else {
             stop()
             return false
         }
         if silence == nil {
             let playback = SilentPlayback()
-            do { try playback.start() } catch {
+            playback.sharesAudio = isPlayingMedia
+            do { try await playback.start() } catch {
                 playback.stop()
                 return false
             }
+            playback.sharesAudio = isPlayingMedia
             silence = playback
         }
         if mode != .pictureInPicture {
@@ -36,13 +39,11 @@ import UIKit
     /// Call when leaving the foreground, in case a video preview took over the audio session.
     func resume() { silence?.resume() }
 
-    /// Gives the audio session back after a video or audio file played, so other apps' audio can continue.
-    func playerClosed() {
-        if let silence {
-            silence.restart()
-        } else {
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        }
+    /// Call when a saved video or audio file opens, and when it closes, so that other apps' audio can continue.
+    func mediaChanged(isOpen: Bool) {
+        isPlayingMedia = isOpen
+        guard !isOpen else { return }
+        if let silence { silence.restart() } else { AudioSession.release() }
     }
 
     /// - Parameter now: Rather than when the next picture is due.

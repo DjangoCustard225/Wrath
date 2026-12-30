@@ -12,9 +12,9 @@ struct ChapterList: View {
         // Not worth a button for just one more.
         let shortened = !showsAll && chapters.count > Self.few + 1
         LazyVStack(spacing: 0) {
-            ForEach(shortened ? chapters.prefix(Self.few) : chapters[...], id: \.start) { chapter in
-                if chapter != chapters.first { Divider() }
-                row(chapter)
+            ForEach(shortened ? 0..<Self.few : chapters.indices, id: \.self) { index in
+                if index > 0 { Divider() }
+                row(chapters[index])
             }
             if shortened {
                 Divider()

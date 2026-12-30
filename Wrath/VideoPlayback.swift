@@ -14,11 +14,11 @@ import SwiftUI
     @ObservationIgnored private var isScrubbing = false
     @ObservationIgnored private var resumesAfterScrubbing = false
     @ObservationIgnored private var usedAudio = false
-    @ObservationIgnored private let onStop: () -> Void
+    @ObservationIgnored private let audioChanged: (Bool) -> Void
 
-    /// - Parameter onStop: Called once the audio session is no longer needed, if the video played.
-    init(url: URL, onStop: @escaping () -> Void) {
-        self.onStop = onStop
+    /// - Parameter audioChanged: Called when the video first plays, and once it no longer needs the audio.
+    init(url: URL, audioChanged: @escaping (Bool) -> Void) {
+        self.audioChanged = audioChanged
         let asset = AVURLAsset(url: url)
         player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
         clock = player.addPeriodicTimeObserver(
@@ -46,13 +46,15 @@ import SwiftUI
     func toggle() {
         guard isPlayable == true else { return }
         if isPlaying { return player.pause() }
-        if !usedAudio {
-            usedAudio = true
-            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
-        }
         // At the end, play starts over.
         if duration > 0, time >= duration - 0.1 { player.seek(to: .zero) }
-        player.play()
+        guard !usedAudio else { return player.play() }
+        usedAudio = true
+        audioChanged(true)
+        Task {
+            await AudioSession.prepare(for: .moviePlayback)
+            player.play()
+        }
     }
 
     func scrub(to seconds: Double) {
@@ -81,7 +83,7 @@ import SwiftUI
         player.pause()
         player.replaceCurrentItem(with: nil)
         isPlaying = false
-        if usedAudio { onStop() }
+        if usedAudio { audioChanged(false) }
         usedAudio = false
     }
 }

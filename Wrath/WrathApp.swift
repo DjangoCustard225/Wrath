@@ -47,10 +47,11 @@ struct WrathRoot: View {
                 store: store, add: { presentation.present(.addLink) },
                 showProgress: showProgress, signIn: signIn(for:)
             )
+            .equatable()
             .tabItem { Label("Downloads", systemImage: "arrow.down.circle") }.tag(AppTab.downloads)
-            LibraryView(store: store)
+            LibraryView(store: store).equatable()
                 .tabItem { Label("Library", systemImage: "play.rectangle.on.rectangle") }.tag(AppTab.library)
-            SettingsView(store: store)
+            SettingsView(store: store).equatable()
                 .tabItem { Label("Settings", systemImage: "gearshape") }.tag(AppTab.settings)
         }
         // The Downloads screen seldom has enough to scroll, which is what brings a small tab bar back.
@@ -72,7 +73,7 @@ struct WrathRoot: View {
                 _ = handoff.receive(url)
             }
         }
-        .overlay(alignment: .top) { ToastOverlay(message: $store.toast) }
+        .overlay(alignment: .top) { ToastOverlay(toast: $store.toast) }
         .onChange(of: handoff.pending, initial: true) { openHandedOffLink() }
         .onChange(of: store.linkWithSeveralVideos) { chooseVideos() }
         .onChange(of: lock.isEnabled) { _, enabled in

@@ -122,6 +122,14 @@ public protocol AppPINHashing: Sendable {
 
     public func clearMessage() { message = nil }
 
+    /// Ends the wait after too many wrong PINs once its time has passed, so that whatever shows it is updated.
+    /// The wrong PINs still count.
+    public func endWait() {
+        guard let retryAfter, retryAfter <= now() else { return }
+        record?.retryAfter = nil
+        message = nil
+    }
+
     @discardableResult public func unlock(pin: String) async -> Bool {
         guard !isUnlocked else { return true }
         return await verify(pin, unlocking: true)
