@@ -12,7 +12,7 @@
       "bundleIdentifier": "app.wrath.downloader",
       "developerName": "DjangoCustard225",
       "subtitle": "Download video, audio and photos",
-      "localizedDescription": "Wrath is a native media downloader for iOS, powered by yt-dlp, FFmpeg and gallery-dl.\n\n• Paste a link, choose video or audio, pick the quality and save the file.\n• Share links to Wrath from any app.\n• Choose the audio track, video codec, SponsorBlock categories and more.\n• Download photo galleries, including Instagram posts.\n• Sign in to Reddit and Instagram inside the app for posts that need it.\n• Keep downloads going in the background, with notifications and a Live Activity.\n• Lock the app with a passcode or Face ID.\n\nWrath doesn't host or provide any content. Downloads come from the links you provide. Requires iOS 26 or later.",
+      "localizedDescription": "Wrath is a native media downloader for iOS, powered by yt-dlp, FFmpeg and gallery-dl.\n\n• Paste a link, choose video or audio, pick the quality and save the file.\n• Share links to Wrath from any app.\n• Choose the audio track, video codec, SponsorBlock categories and more.\n• Download photo galleries, including Instagram posts.\n• Sign in to websites inside the app for links that need it.\n• Keep downloads going in the background, with notifications and a Live Activity.\n• Lock the app with a passcode or Face ID.\n\nWrath doesn't host or provide any content. Downloads come from the links you provide. Requires iOS 26 or later.",
       "iconURL": "https://raw.githubusercontent.com/DjangoCustard225/Wrath/main/docs/app-icon.png",
       "tintColor": "F2994A",
       "category": "utilities",
@@ -50,18 +50,18 @@
           "height": 2622
         }
       ],
-      "version": "0.1.6",
-      "versionDate": "2026-12-23",
-      "versionDescription": "• Parallel downloading, an option for faster YouTube downloads\n• Background downloads can stay alive with silent audio or Picture in Picture\n• Richer Live Activity\n• Downloads survive network drops, and Retry continues where they stopped\n• Fewer HTTP 403 errors\n• Simpler download options, with the estimated size\n• Instagram links that need an account now open the right sign-in page",
-      "downloadURL": "https://github.com/DjangoCustard225/Wrath/releases/download/v0.1.6/Wrath-0.1.6-ios26%2B.ipa",
-      "size": 25344769,
+      "version": "0.1.7",
+      "versionDate": "2026-12-30",
+      "versionDescription": "• Download playlists and channels, and choose which videos\n• Save audio as MP3, FLAC or WAV\n• Posts save their videos along with their photos\n• Built-in photo viewer and player\n• Sign in to any website, or import its cookies\n• Choose the save folder, and add downloads to Photos automatically\n• Faster streamed downloads and more accurate sizes\n• iPad layout, and a native iOS 17 look\n• Fixed a crash when retrying a download",
+      "downloadURL": "https://github.com/DjangoCustard225/Wrath/releases/download/v0.1.7/Wrath-0.1.7-ios26%2B.ipa",
+      "size": 27547133,
       "minOSVersion": "26.0",
       "appPermissions": {
         "entitlements": [],
         "privacy": {
           "NSFaceIDUsageDescription": "Use Face ID to unlock Wrath and verify your identity when resetting your app PIN.",
           "NSLocalNetworkUsageDescription": "Download media from links on your local network.",
-          "NSPhotoLibraryAddUsageDescription": "Save photos or videos to your photo library when you choose Save from the share sheet."
+          "NSPhotoLibraryAddUsageDescription": "Wrath adds the videos and photos you download to your photo library when you ask it to."
         }
       }
     }
