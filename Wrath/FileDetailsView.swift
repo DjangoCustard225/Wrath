@@ -55,7 +55,7 @@ struct FileDetailsView: View {
                         } else {
                             DetailMetricCard(
                                 title: "Audio codec",
-                                value: item.job.savedMediaInfo?.audioCodec.map(MediaLabels.codec) ?? "—",
+                                value: item.job.savedMediaInfo?.audioCodec.map(CodecName.label) ?? "—",
                                 symbol: "waveform")
                         }
                     }
@@ -214,10 +214,10 @@ struct FileDetailsView: View {
 
     private func facts(from info: SavedMediaInfo) -> [(title: String, value: String)] {
         var facts: [(title: String, value: String)] = []
-        if let video = info.videoCodec { facts.append(("Video codec", MediaLabels.codec(video))) }
+        if let video = info.videoCodec { facts.append(("Video codec", CodecName.label(video))) }
         // An audio file's codec is at the top already.
         if item.job.kind == .video, let audio = info.audioCodec {
-            facts.append(("Audio codec", MediaLabels.codec(audio)))
+            facts.append(("Audio codec", CodecName.label(audio)))
         }
         if let sponsorBlock { facts.append(("SponsorBlock", sponsorBlock)) }
         if info.subtitles.count > 1 {

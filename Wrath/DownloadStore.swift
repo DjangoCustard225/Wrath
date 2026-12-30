@@ -708,7 +708,8 @@ import os
         BackgroundDownloadProgress(
             title: item.job.title, state: item.job.state, fraction: item.progress,
             known: item.progressKnown, phase: item.phase, paused: item.isPaused,
-            receivedBytes: item.receivedBytes, expectedBytes: item.expectedBytes, speed: item.speed, eta: item.eta,
+            receivedBytes: item.receivedBytes, expectedBytes: item.expectedBytes,
+            isEstimate: item.expectedIsEstimate, speed: item.speed, eta: item.eta,
             hideDetails: AppLockServices.controller.isEnabled)
     }
 
@@ -742,7 +743,8 @@ import os
         case "progress":
             guard let index = event.index else { return }
             activeTransfer?.update(
-                index: index, bytes: event.bytes ?? 0, total: event.total ?? 0, speed: event.speed, eta: event.eta)
+                index: index, bytes: event.bytes ?? 0, total: event.total ?? 0, isEstimate: event.estimated ?? false,
+                speed: event.speed, eta: event.eta)
         default:
             break
         }

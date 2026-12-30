@@ -2,6 +2,7 @@
 import math
 import re
 import urllib.parse
+from types import MappingProxyType
 
 from .posts import chapters, post_text
 from .runtime import NO_INFO, check_cancelled
@@ -18,13 +19,23 @@ def _codec_pattern(codecs, choice):
     return '(' + '|'.join(codecs[choice]) + ')' if choice in codecs else None
 
 
+# Added to every format, for selector expressions.
+LINES = 'wrath_lines'
+
+
+def lines(fmt):
+    """What a format is called by, such as 1080 for 1080p: an upright video's width, and any other's height."""
+    sizes = [fmt[key] for key in ('width', 'height') if _positive(fmt.get(key))]
+    return min(sizes) if sizes and _positive(fmt.get('height')) else None
+
+
 # Format IDs that can be placed in a selector expression without escaping.
 _TRACK_ID = re.compile(r'^[A-Za-z0-9_.-]{1,64}$')
 
 
 def selector(kind, height, video_codec='automatic', audio_codec='automatic', *, exact_height=False,  # noqa: PLR0913
-             audio_track=None):
-    cap = (f'[height={height}]' if exact_height else f'[height<=?{height}]') if height else ''
+             audio_track=None, by=LINES):
+    cap = (f'[{by}={height}]' if exact_height else f'[{by}<=?{height}]') if height else ''
     video = _codec_pattern(VIDEO_CODECS, video_codec)
     audio = _codec_pattern(AUDIO_CODECS, audio_codec)
     vf = f'[vcodec~="^{video}"]' if video else ''
@@ -62,7 +73,8 @@ def audio_tracks(formats, duration):
             id=format_id, codec=_audio_codec_name(acodec), bitrate=_whole(fmt.get('abr') or fmt.get('tbr')),
             sampleRate=_whole(fmt.get('asr')), channels=_whole(fmt.get('audio_channels')),
             language=language if isinstance(language, str) and language else None,
-            stableVolume=format_id.endswith('-drc'), estimatedBytes=estimated_track_bytes(fmt, duration)))
+            stableVolume=format_id.endswith('-drc'), estimatedBytes=estimated_track_bytes(fmt, duration),
+            exactSize=_positive(fmt.get('filesize'))))
     return tracks
 
 
@@ -73,19 +85,21 @@ def require_single_video(info):
         raise ValueError('Live streams are not supported. Try again after the stream has ended.')
 
 
-def _plan_track(fmt):
+def _plan_track(fmt, duration, sizes):
     url = fmt.get('url', '')
     if urllib.parse.urlparse(url).scheme not in ('https', 'http'):
         raise ValueError('This source did not provide a downloadable HTTP stream.')
     protocol = fmt.get('protocol') or 'https'
     if protocol not in ('https', 'http', 'm3u8', 'm3u8_native', 'http_dash_segments'):
         raise ValueError('This stream format is not supported yet.')
-    return dict(url=url, bytes=fmt.get('filesize'))
+    return dict(url=url, bytes=fmt.get('filesize'),
+                estimate=sizes.get(fmt.get('format_id')) or estimated_track_bytes(fmt, duration))
 
 
-def make_plan(info):
+def make_plan(info, sizes=MappingProxyType({})):
+    """`sizes` are what the link check measured, by format ID."""
     require_single_video(info)
-    tracks = [_plan_track(fmt) for fmt in selected_formats(info)]
+    tracks = [_plan_track(fmt, info.get('duration'), sizes) for fmt in selected_formats(info)]
     if not tracks or len(tracks) > 2:
         raise ValueError('No compatible media tracks were found.')
     return dict(title=info.get('title') or info.get('id') or 'Download',
@@ -117,6 +131,17 @@ def estimated_track_bytes(fmt, duration, audio_only=False):
     return None
 
 
+def _estimated_bytes(tracks, duration, audio_only):
+    video, *rest = tracks
+    if rest and video.get('manifest_url') and all(
+            str(t.get('protocol')).startswith('m3u8') and t.get('manifest_url') == video['manifest_url']
+            for t in tracks):
+        # An HLS stream's bitrate counts the separate audio played with it.
+        tracks = [video]
+    sizes = [estimated_track_bytes(track, duration, audio_only=audio_only) for track in tracks]
+    return sum(sizes) if all(size is not None for size in sizes) else None
+
+
 def supported_format(fmt):
     """Formats yt-dlp's built-in downloaders can fetch on iOS, without DRM or external tools."""
     if not isinstance(fmt, dict):
@@ -142,10 +167,9 @@ def _offered_codecs(codecs, field, formats):
                            if any(str(f.get(field) or '').startswith(prefixes) for f in formats)])
 
 
-def _video_heights(formats):
-    return sorted({int(f['height']) for f in formats if f.get('vcodec') != 'none'
-                   and isinstance(f.get('height'), (int, float)) and math.isfinite(f['height'])
-                   and 0 < f['height'] <= 65536 and int(f['height']) == f['height']})
+def _video_lines(formats):
+    offered = {lines(f) for f in formats if f.get('vcodec') != 'none'}
+    return sorted({int(count) for count in offered if count and count <= 65536 and int(count) == count})
 
 
 def _choice(ydl, formats, combination, duration):
@@ -164,10 +188,12 @@ def _choice(ydl, formats, combination, duration):
     tracks = selected_formats(selected[0])
     if all(f.get('acodec' if kind == 'audio' else 'vcodec') == 'none' for f in tracks):
         return None
-    sizes = [estimated_track_bytes(f, duration, audio_only=kind == 'audio') for f in tracks]
-    size = sum(sizes) if sizes and all(s is not None for s in sizes) else None
+    size = _estimated_bytes(tracks, duration, kind == 'audio')
+    whole = kind == 'video' or all(f.get('vcodec') == 'none' for f in tracks)
     return dict(kind=kind, quality=height, videoCodec=video, audioCodec=audio,
-                estimatedBytes=size if size is not None and 0 < size < 2**63 else None)
+                estimatedBytes=size if size is not None and 0 < size < 2**63 else None,
+                # Otherwise it can be measured, except for the audio inside a video.
+                exactSize=not whole or all(_positive(f.get('filesize')) for f in tracks))
 
 
 def codec_availability(info, ydl):
@@ -175,7 +201,7 @@ def codec_availability(info, ydl):
     formats = [dict(fmt) for fmt in (info.get('formats') or [info]) if supported_format(fmt)]
     video_codecs = _offered_codecs(VIDEO_CODECS, 'vcodec', formats)
     audio_codecs = _offered_codecs(AUDIO_CODECS, 'acodec', formats)
-    heights = _video_heights(formats)
+    heights = _video_lines(formats)
     combinations = [('video', height, video, audio)
                     for height in (0, *heights) for video in video_codecs for audio in audio_codecs]
     combinations += [('audio', 0, 'automatic', audio) for audio in audio_codecs]

@@ -21,13 +21,4 @@ enum MediaLabels {
     }
     /// A place in a video, "0:00" at its start.
     static func time(_ seconds: Double) -> String { seconds < 1 ? "0:00" : duration(seconds) ?? "0:00" }
-    static func codec(_ value: String) -> String {
-        switch value {
-        case "h264": "H.264"
-        case "hevc": "HEVC (H.265)"
-        case "av1": "AV1"
-        case "vp9": "VP9"
-        default: value.uppercased()
-        }
-    }
 }

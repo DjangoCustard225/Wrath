@@ -15,6 +15,7 @@ from yt_dlp.networking.exceptions import CertificateVerifyError, TransportError
 from yt_dlp.networking.impersonate import ImpersonateTarget
 
 from . import lookup
+from .formats import LINES, lines
 from .urls import hostname, is_youtube_url
 from .watch import contacting
 
@@ -69,6 +70,18 @@ if curl_cffi:
 
 class Session(YoutubeDL):
     """yt-dlp, using its ordinary connection where a network lets that through but not a browser's."""
+
+    # Those that format expressions can compare.
+    _NUMERIC_FIELDS = YoutubeDL._NUMERIC_FIELDS | {LINES}
+
+    def build_format_selector(self, format_spec):
+        select = super().build_format_selector(format_spec)
+
+        def select_by_lines(context):
+            for fmt in context['formats']:
+                fmt[LINES] = lines(fmt)
+            return select(context)
+        return select_by_lines
 
     def urlopen(self, req):
         contacting(req if isinstance(req, str) else req.url)

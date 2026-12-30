@@ -8,6 +8,43 @@ import Testing
         id: "251", codec: "opus", bitrate: 129, sampleRate: 48000, channels: 2, language: "en", estimatedBytes: 3000)
     private let aac = AudioTrackChoice(
         id: "140", codec: "aac", bitrate: 130, sampleRate: 44100, channels: 2, language: "en", estimatedBytes: 3100)
+    @Test func `Names codecs the same everywhere`() {
+        #expect(
+            ["aac", "opus", "h264", "av1", "pcm_s16le", "mp3"].map(CodecName.label) == [
+                "AAC", "Opus", "H.264", "AV1", "PCM", "MP3",
+            ])
+        #expect(AudioCodec.opus.label == "Opus")
+        #expect(VideoCodec.hevc.label == "HEVC (H.265)")
+    }
+
+    @Test func `Only asks for sizes that the website left out`() throws {
+        func video(exact: Bool, track: Bool) -> CodecAvailability {
+            CodecAvailability(
+                choices: [
+                    CodecChoice(
+                        kind: .video, quality: .best, videoCodec: .automatic, audioCodec: .automatic, exactSize: exact),
+                    CodecChoice(
+                        kind: .audio, quality: .best, videoCodec: .automatic, audioCodec: .automatic, exactSize: exact),
+                ], audioTracks: [AudioTrackChoice(id: "1", codec: "aac", exactSize: track)], duration: 10)
+        }
+        var options = DownloadOptions()
+        #expect(video(exact: true, track: true).sizeQuestion(kind: .video, quality: .best, options: options) == nil)
+        let question = video(exact: false, track: false).sizeQuestion(kind: .video, quality: .best, options: options)
+        // What doesn't change the size doesn't ask again.
+        options.embedThumbnail = true
+        #expect(
+            video(exact: false, track: false).sizeQuestion(kind: .video, quality: .best, options: options) == question)
+        options.audioTrack = "1"
+        #expect(video(exact: false, track: true).sizeQuestion(kind: .audio, quality: .best, options: options) == nil)
+        #expect(video(exact: true, track: false).sizeQuestion(kind: .video, quality: .best, options: options) != nil)
+        // A converted file's size follows from its duration.
+        options.audioFormat = .mp3
+        #expect(video(exact: false, track: false).sizeQuestion(kind: .audio, quality: .best, options: options) == nil)
+        // Saved before Wrath kept track of this.
+        let old = #"{"kind":"audio","quality":0,"videoCodec":"automatic","audioCodec":"automatic"}"#
+        #expect(try JSONDecoder().decode(CodecChoice.self, from: Data(old.utf8)).exactSize)
+    }
+
     private let low = AudioTrackChoice(id: "139", codec: "aac", bitrate: 49, sampleRate: 22050, estimatedBytes: 1000)
 
     private var availability: CodecAvailability {

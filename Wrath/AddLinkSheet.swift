@@ -199,7 +199,8 @@ struct AddLinkSheet: View {
                     PlaylistCard(playlist: playlist, saved: savedVideos, skipped: $skipped)
                 } else {
                     FormatCard(
-                        availability: availability, kind: kindChoice, quality: qualityChoice, options: optionsChoice)
+                        url: validURL, availability: availability, kind: kindChoice, quality: qualityChoice,
+                        options: optionsChoice)
                     ExtrasCard(
                         availability: availability, kind: current.kind, isYouTube: isYouTube, options: optionsChoice)
                 }

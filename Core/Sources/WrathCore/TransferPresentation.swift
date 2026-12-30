@@ -55,6 +55,11 @@ public enum TransferLabels {
         count == 0 ? "0 KB" : ByteCountFormatter.string(fromByteCount: count, countStyle: .file)
     }
 
+    /// How much there is to download: "42 MB", or "≈ 42 MB" while the website hasn't said.
+    public static func total(_ count: Int64, isEstimate: Bool) -> String {
+        (isEstimate ? "≈ " : "") + bytes(count)
+    }
+
     /// "≈ 5 min" or "≈ 1 hr 10 min". Nil when the time isn't known.
     public static func timeLeft(_ seconds: Double) -> String? {
         guard seconds.isFinite, seconds > 0, seconds < 1e9 else { return nil }

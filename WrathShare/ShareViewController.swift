@@ -11,6 +11,8 @@ final class ShareViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        // Wrath's own black, as on the add-link screen, rather than the lighter one iOS gives to sheets.
+        if traitCollection.userInterfaceIdiom == .phone { traitOverrides.userInterfaceLevel = .base }
         let host = UIHostingController(
             rootView: ShareView(
                 model: model,

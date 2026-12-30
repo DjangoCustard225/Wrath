@@ -27,6 +27,7 @@ struct DownloadEvent: Decodable, Sendable {
     let index: Int?
     let bytes: Int64?
     let total: Int64?
+    let estimated: Bool?
     let speed: Double?
     let eta: Double?
     let fraction: Double?
@@ -73,6 +74,8 @@ final class MediaEngine: @unchecked Sendable {
     // Local processing and metadata probing stay off the Python worker threads.
     private let processingQueue = DispatchQueue(label: "Wrath.MediaProcessing", qos: .utility)
     private let downloadQueue = DispatchQueue(label: "Wrath.YtDlpDownload", qos: .utility)
+    // Apart from link checks, which someone is waiting for.
+    private let sizeQueue = DispatchQueue(label: "Wrath.DownloadSize", qos: .utility)
     private let metadataQueue = DispatchQueue(label: "Wrath.LocalMediaInfo", qos: .utility)
 
     private init() {
@@ -225,6 +228,32 @@ final class MediaEngine: @unchecked Sendable {
                         needsSignIn: reply.signIn ?? false)
                 }
                 return availability
+            }
+        } onCancel: {
+            token.cancel()
+        }
+    }
+    /// Asks the website how large the file is that a download of a link checked just now saves. Nil when it won't say.
+    func measure(_ question: SizeQuestion, of url: URL, cache: URL, token: OperationToken) async throws -> Int64? {
+        let signIn = try await SignInStore.shared.snapshot(for: url)
+        var options = DownloadOptions()
+        options.videoCodec = question.videoCodec
+        options.audioCodec = question.audioCodec
+        options.audioTrack = question.audioTrack
+        let request: [String: Any] = [
+            "url": url.absoluteString, "cache": cache.path, "operation": "measure", "signIn": signIn,
+            "kind": question.kind.rawValue, "quality": question.quality.rawValue, "exactQuality": true,
+            "options": try JSONSerialization.jsonObject(with: JSONEncoder().encode(options)),
+        ]
+        let payload = String(decoding: try JSONSerialization.data(withJSONObject: request), as: UTF8.self)
+        return try await withTaskCancellationHandler {
+            try await dispatch(on: sizeQueue) {
+                guard !token.isCancelled else { throw CancellationError() }
+                guard let raw = wrath_extract(Bundle.main.bundlePath, payload, token.pointer) else { return nil }
+                struct Reply: Decodable { let bytes: Int64? }
+                let reply = Result { try decodeBridgeReply(raw, as: Reply.self) }
+                guard !token.isCancelled else { throw CancellationError() }
+                return try reply.get().bytes
             }
         } onCancel: {
             token.cancel()

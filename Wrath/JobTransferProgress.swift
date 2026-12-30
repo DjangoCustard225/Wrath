@@ -6,6 +6,7 @@ import WrathCore
     private let item: JobItem
     private var bytes: [Int64]
     private var totals: [Int64]
+    private var estimated: [Bool]
     private var lastTime = ProcessInfo.processInfo.systemUptime
     private var meter = TransferPresentationMeter()
     private var upstreamSpeed: Double?
@@ -16,17 +17,23 @@ import WrathCore
         self.item = item
         bytes = Array(repeating: 0, count: tracks.count)
         // Use declared sizes until upstream supplies updated transfer totals.
-        totals = tracks.map { max(0, $0.bytes ?? 0) }
+        totals = tracks.map { max(0, $0.bytes ?? $0.estimate ?? 0) }
+        estimated = tracks.map { $0.bytes == nil }
     }
 
-    func update(index: Int, bytes: Int64, total: Int64, speed: Double?, eta: Double?) {
+    func update(index: Int, bytes: Int64, total: Int64, isEstimate: Bool, speed: Double?, eta: Double?) {
         guard item.job.state == .downloading, !item.isPaused else { return }
         guard self.bytes.indices.contains(index) else { return }
         self.bytes[index] = max(self.bytes[index], bytes)
+        if total > 0 {
+            totals[index] = total
+            estimated[index] = isEstimate
+        }
+        // Only the size of a track whose turn comes later.
+        guard bytes > 0 else { return refresh() }
         upstreamSpeed = speed
         upstreamETA = eta
         lastProgressTime = ProcessInfo.processInfo.systemUptime
-        if total > 0 { totals[index] = total }
         refresh()
     }
 
@@ -45,6 +52,7 @@ import WrathCore
         let snapshot = meter.sample(bytes: received, total: totals.allSatisfy({ $0 > 0 }) ? expected : nil, time: now)
         item.receivedBytes = snapshot.received
         item.expectedBytes = snapshot.total ?? 0
+        item.expectedIsEstimate = estimated.contains(true)
         item.progressKnown = snapshot.fraction != nil
         item.progress = snapshot.fraction ?? 0
         let fresh = now - lastProgressTime < 2

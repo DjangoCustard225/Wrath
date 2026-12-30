@@ -115,12 +115,16 @@ import Testing
         #expect(size([opus]) == 1_600_000)
         // An MP3 is copied, whatever the bitrate chosen.
         #expect(size([AudioTrackChoice(id: "0", codec: "mp3", bitrate: 128, estimatedBytes: 700)]) == 900)
+        // The original of a codec without a file of its own is converted too.
+        options.audioFormat = .original
+        #expect(size([AudioTrackChoice(id: "0", codec: "vorbis", channels: 2, estimatedBytes: 700)]) ?? 0 > 900)
         options.audioFormat = .wav
         #expect(size([opus]) == 19_200_000)
         #expect(size([]) == 19_200_000)
+        #expect(size([AudioTrackChoice(id: "0", codec: "aac")]) == 17_640_000)
         #expect(size([AudioTrackChoice(id: "0", codec: "aac", sampleRate: 22050, channels: 1)]) == 4_410_000)
-        // A website that doesn't say how long it is leaves only the size of the download.
-        #expect(size([opus], duration: nil) == 900)
+        // Nothing to go by when the website doesn't say how long it is.
+        #expect(size([opus], duration: nil) == nil)
     }
 
     @Test func convertsFromTheBestCodec() {

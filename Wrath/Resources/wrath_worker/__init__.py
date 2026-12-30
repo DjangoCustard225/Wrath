@@ -20,7 +20,7 @@ import yt_dlp
 from yt_dlp.networking.exceptions import HTTPError
 from yt_dlp.utils import update_url_query
 
-from . import checked, imitation, javascript, lookup  # noqa: F401  Importing javascript gives yt-dlp an engine.
+from . import checked, imitation, javascript, lookup, sizes  # noqa: F401  Importing javascript gives yt-dlp an engine.
 from .formats import codec_availability, make_plan, selected_formats, selector, supported_format
 from .gallery import GalleryLimitError, clear_gallery_cache, download_gallery, gallery_availability, gallery_catalog
 from .playlists import (
@@ -82,16 +82,25 @@ class InspectionYoutubeDL(imitation.Session):
         check_cancelled()
 
 
-def request_options(data, logger):
+def _selection(data):
+    """yt-dlp's format expression for what to download."""
     options = data.get('options') or {}
+
+    def by(**how):
+        return selector(data.get('kind', 'video'), int(data.get('quality', 0)), options.get('videoCodec', 'automatic'),
+                        options.get('audioCodec', 'automatic'), exact_height=bool(data.get('exactQuality')),
+                        audio_track=options.get('audioTrack'), **how)
+    # Downloads added before Wrath named upright videos by their width know them by their height.
+    return by() + '/' + by(by='height') if data.get('exactQuality') and data.get('quality') else by()
+
+
+def request_options(data, logger):
     inspecting = data.get('operation') == 'inspect'
     # Start with CLI defaults: bare YoutubeDL({}) has different retry defaults.
     result = copy.deepcopy(yt_dlp.parse_options(['--ignore-config']).ydl_opts)
     result.update(noplaylist=True, quiet=True, logger=logger, cachedir=data['cache'],
                   ca_certs=certifi.where(), listformats=inspecting,
-                  format=selector(data.get('kind', 'video'), int(data.get('quality', 0)),
-                                  options.get('videoCodec', 'automatic'), options.get('audioCodec', 'automatic'),
-                                  exact_height=bool(data.get('exactQuality')), audio_track=options.get('audioTrack')))
+                  format=_selection(data))
     result.update(list_options(data.get('item'), inspecting))
     if inspecting:
         result['simulate'] = 'list_only'
@@ -133,6 +142,13 @@ def _open(params, cookies, ydl_class=imitation.Session):
         for cookie in cookies:
             ydl.cookiejar.set_cookie(cookie)
         yield ydl
+
+
+def _report_sizes(ydl, plan, formats, context):
+    """Tells how large tracks are whose turn comes later, so that progress is known from the start."""
+    for index, (track, fmt) in enumerate(zip(plan['tracks'], formats, strict=True)):
+        if index and not track['bytes'] and not track['estimate'] and (size := sizes.of_track(ydl, fmt)):
+            report(context, dict(type='progress', index=index, bytes=0, total=size.download, estimated=True))
 
 
 @contextmanager
@@ -228,8 +244,29 @@ def _inspect_both(data):
         raise
 
 
+def _measure(data):
+    """The size of the file that a download with these choices saves, if the link was checked just now."""
+    check = checked.look(data)
+    if not check:
+        return None
+    params, _ = request_options(data, QuietLogger())
+    with _open(params, check.cookies) as ydl:
+        # The same choice as the download's, among the same formats.
+        formats = [dict(fmt) for fmt in check.info.get('formats') or [check.info]]
+        chosen = ydl._select_formats(formats, ydl.build_format_selector(params['format']))
+        tracks = selected_formats(chosen[-1]) if chosen else []
+        if not tracks or (data['kind'] == 'audio' and any(fmt.get('vcodec') != 'none' for fmt in tracks)):
+            return None
+        found = sizes.of_tracks(ydl, tracks)
+        for fmt, size in zip(tracks, found, strict=True):
+            if size:
+                check.sizes[fmt.get('format_id')] = size.download
+        return sum(size.file for size in found) if all(found) else None
+
+
 def extract(request):
-    """Checks what a link offers (operation 'inspect'), or clears the inspection cache."""
+    """Checks what a link offers (operation 'inspect'), measures one of its choices, or clears the inspection
+    cache."""
     data = None
     try:
         data = json.loads(request)
@@ -238,6 +275,8 @@ def extract(request):
             clear_gallery_cache()
             checked.clear()
             return json.dumps({'cleared': True})
+        if data['operation'] == 'measure':
+            return json.dumps({'bytes': _measure(data)})
         return json.dumps({'availability': within_limit(lambda: _inspect(data))})
     except (DownloadCancelled, Exception) as error:
         return _error_reply(error, data)
@@ -250,15 +289,25 @@ class _TrackProgress:
         self.context = context
         self.index = 0
         self.total = None
+        self.measured = {}
+        self.guess = None
         self.last_report = 0.0
         # Work alongside the download whose failure ends it.
         self.needed = None
 
-    def start(self, index, total=None):
+    def start(self, index, fmt, total=None):
         """`total` is the track's size where yt-dlp could only estimate it."""
         self.index = index
         self.total = total
+        self.guess = self.measured.get(fmt.get('format_id'))
         self.last_report = 0.0
+
+    def _estimate(self, status):
+        """yt-dlp goes by the pieces so far, so the size measured beforehand is the better guess at first."""
+        estimate, done = status.get('total_bytes_estimate') or 0, status.get('downloaded_bytes') or 0
+        if not self.guess or done >= estimate:
+            return estimate
+        return max(done, self.guess + (estimate - self.guess) * done / estimate)
 
     def __call__(self, status):
         checkpoint(self.context)
@@ -270,7 +319,8 @@ class _TrackProgress:
             return
         self.last_report = now
         event = dict(type='progress', index=self.index, bytes=status.get('downloaded_bytes') or 0,
-                     total=self.total or status.get('total_bytes') or status.get('total_bytes_estimate') or 0,
+                     total=self.total or status.get('total_bytes') or self._estimate(status),
+                     estimated=not (self.total or status.get('total_bytes') or finished),
                      speed=status.get('speed'), eta=status.get('eta'))
         for key in ('bytes', 'total', 'speed', 'eta'):
             value = event[key]
@@ -385,7 +435,7 @@ def _download_tracks(url, connect, directory, progress, session, *, reused=False
             size = fmt['filesize'] if pieces else None
             if refused:
                 fmt = _smaller_requests(fmt)
-            progress.start(index, size)
+            progress.start(index, fmt, size)
             try:
                 track = _download_track(ydl, info, pieces or fmt, filename, context)
                 if size and track['bytes'] != size:
@@ -445,7 +495,8 @@ def download(request):
                     check = None
             if not check:
                 ydl, info = imitation.attempt(data['url'], connect)
-            plan = make_plan(info)
+            progress.measured = check.sizes if check else {}
+            plan = make_plan(info, progress.measured)
             formats = selected_formats(info)
             if any(not supported_format(fmt) for fmt in formats):
                 raise ValueError('This format requires an external downloader that is unavailable on iOS.')
@@ -458,6 +509,7 @@ def download(request):
             sponsors = sessions.enter_context(
                 _alongside(lambda: sponsor_segments(info, data.get('options') or {}), context))
             progress.needed = sponsors
+            sessions.enter_context(_alongside(lambda: _report_sizes(ydl, plan, formats, context), context))
             plan['tracks'] = _download_tracks(data['url'], connect, directory, progress, (ydl, info),
                                               reused=check is not None)
             plan['sponsorSegments'] = sponsors.result()

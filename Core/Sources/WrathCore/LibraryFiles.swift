@@ -209,11 +209,22 @@ public actor LibraryFiles {
         return size
     }
     public func storage(thumbnailBytes: Int64) -> StorageSnapshot {
-        let attributes = try? FileManager.default.attributesOfFileSystem(forPath: documents.path)
         return StorageSnapshot(
             savedBytes: bytes(in: documents) + bytes(in: support.appendingPathComponent(Self.artworkFolder)),
             temporaryBytes: bytes(in: support.appendingPathComponent(Self.workingFolder)),
             cacheBytes: bytes(in: support.appendingPathComponent(Self.extractorCacheFolder)) + thumbnailBytes,
-            availableBytes: (attributes?[.systemFreeSize] as? NSNumber)?.int64Value)
+            availableBytes: availableBytes)
+    }
+    private var availableBytes: Int64? {
+        #if canImport(Darwin)
+            // As Settings counts it, with what iOS removes by itself when a download needs the room.
+            // A URL remembers what it was asked before, so this is a new one.
+            let values = try? URL(fileURLWithPath: documents.path).resourceValues(forKeys: [
+                .volumeAvailableCapacityForImportantUsageKey
+            ])
+            if let bytes = values?.volumeAvailableCapacityForImportantUsage, bytes > 0 { return bytes }
+        #endif
+        let attributes = try? FileManager.default.attributesOfFileSystem(forPath: documents.path)
+        return (attributes?[.systemFreeSize] as? NSNumber)?.int64Value
     }
 }

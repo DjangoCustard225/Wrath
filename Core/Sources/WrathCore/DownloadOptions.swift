@@ -1,20 +1,30 @@
 import Foundation
 
+public enum CodecName {
+    /// What people call a codec that a website or FFmpeg names.
+    public static func label(_ codec: String) -> String {
+        switch codec {
+        case "h264": "H.264"
+        case "hevc": "HEVC (H.265)"
+        case "opus": "Opus"
+        case "vorbis": "Vorbis"
+        case "ac3": "AC-3"
+        case "eac3", "ec-3": "E-AC-3"
+        // Such as "pcm_s16le", the samples as they are.
+        case _ where codec.hasPrefix("pcm_"): "PCM"
+        default: codec.uppercased()
+        }
+    }
+}
 public enum VideoCodec: String, Codable, CaseIterable, Sendable {
     case automatic, h264, hevc, av1, vp9
     public var label: String {
-        switch self {
-        case .automatic: "Automatic"
-        case .h264: "H.264"
-        case .hevc: "HEVC (H.265)"
-        case .av1: "AV1"
-        case .vp9: "VP9"
-        }
+        self == .automatic ? "Automatic" : CodecName.label(rawValue)
     }
 }
 public enum AudioCodec: String, Codable, CaseIterable, Sendable {
     case automatic, aac, opus
-    public var label: String { self == .automatic ? "Automatic" : rawValue.uppercased() }
+    public var label: String { self == .automatic ? "Automatic" : CodecName.label(rawValue) }
 }
 /// The kind of file an audio download becomes.
 public enum AudioFormat: String, Codable, CaseIterable, Sendable {
@@ -46,8 +56,8 @@ public enum AudioFormat: String, Codable, CaseIterable, Sendable {
             switch self {
             case .original: nil
             case .mp3: Double(bitrate) * 125
-            // Music usually shrinks to a little over half.
-            case .flac: uncompressed * 0.6
+            // Music usually shrinks to about half to two thirds, and speech to a third.
+            case .flac: uncompressed * 0.55
             case .wav: uncompressed
             }
         return perSecond.flatMap { Int64(exactly: ($0 * seconds).rounded()) }

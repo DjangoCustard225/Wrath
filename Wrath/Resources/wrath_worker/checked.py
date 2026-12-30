@@ -21,6 +21,8 @@ class Check(NamedTuple):
     # What yt-dlp read about the video and the cookies the website set meanwhile. A playlist has none.
     info: dict | None
     cookies: list
+    # The bytes to download for the formats measured since, by format ID.
+    sizes: dict
 
 
 def access_key(data):
@@ -47,7 +49,7 @@ def remember(data, availability, info=None, cookies=()):
         _checks.pop(_key(data), None)
         while len(_checks) >= KEPT:
             del _checks[next(iter(_checks))]
-        _checks[_key(data)] = Check(time.monotonic(), availability, info, list(cookies))
+        _checks[_key(data)] = Check(time.monotonic(), availability, info, list(cookies), {})
 
 
 def availability(data):
@@ -58,6 +60,14 @@ def availability(data):
     if check and (check.availability['choices'] or check.availability.get('playlist')):
         return check.availability
     return None
+
+
+def look(data):
+    """The recent check of the same video, while no download has taken it."""
+    with _lock:
+        _drop_old()
+        check = _checks.get(_key(data))
+        return check if check and check.info else None
 
 
 def take(data):

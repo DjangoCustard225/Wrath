@@ -23,7 +23,7 @@ public struct BackgroundDownloadProgress: Equatable, Sendable {
     public init(
         title: String, state: JobState, fraction: Double, known: Bool,
         phase: ProcessingPhase, paused: Bool, receivedBytes: Int64, expectedBytes: Int64 = 0,
-        speed: Double = 0, eta: Double? = nil, hideDetails: Bool = false
+        isEstimate: Bool = false, speed: Double = 0, eta: Double? = nil, hideDetails: Bool = false
     ) {
         self.title = hideDetails ? Self.privateTitle : title
         hidesDetails = hideDetails
@@ -35,7 +35,8 @@ public struct BackgroundDownloadProgress: Equatable, Sendable {
         transferred =
             state != .downloading || receivedBytes <= 0
             ? nil
-            : Self.bytes(receivedBytes) + (expectedBytes > 0 ? " of " + Self.bytes(expectedBytes) : "")
+            : Self.bytes(receivedBytes)
+                + (expectedBytes > 0 ? " of " + TransferLabels.total(expectedBytes, isEstimate: isEstimate) : "")
         switch state {
         case .queued, .resolving:
             subtitle = "Finding media"

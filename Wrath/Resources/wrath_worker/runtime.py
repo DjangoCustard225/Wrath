@@ -74,6 +74,11 @@ def retry_wait(context, longest):
     return wait
 
 
+def shared_context():
+    """The context for `on_thread`, for work that is itself on such a thread or on the app's own."""
+    return getattr(_thread, 'context', None) or native_context()
+
+
 def native_context():
     return wrath_native.context() if wrath_native else None
 

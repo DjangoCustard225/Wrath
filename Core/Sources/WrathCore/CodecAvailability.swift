@@ -27,10 +27,12 @@ public struct AudioTrackChoice: Codable, Equatable, Hashable, Sendable, Identifi
     /// YouTube's dynamic range compressed ("stable volume") version of a track.
     public let stableVolume: Bool
     public let estimatedBytes: Int64?
+    /// Whether the website gave the size, rather than only a bitrate.
+    public let exactSize: Bool
 
     public init(
         id: String, codec: String, bitrate: Int? = nil, sampleRate: Int? = nil, channels: Int? = nil,
-        language: String? = nil, stableVolume: Bool = false, estimatedBytes: Int64? = nil
+        language: String? = nil, stableVolume: Bool = false, estimatedBytes: Int64? = nil, exactSize: Bool = true
     ) {
         self.id = id
         self.codec = codec
@@ -40,10 +42,11 @@ public struct AudioTrackChoice: Codable, Equatable, Hashable, Sendable, Identifi
         self.language = language
         self.stableVolume = stableVolume
         self.estimatedBytes = estimatedBytes
+        self.exactSize = exactSize
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, codec, bitrate, sampleRate, channels, language, stableVolume, estimatedBytes
+        case id, codec, bitrate, sampleRate, channels, language, stableVolume, estimatedBytes, exactSize
     }
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -55,19 +58,12 @@ public struct AudioTrackChoice: Codable, Equatable, Hashable, Sendable, Identifi
         language = try values.decodeIfPresent(String.self, forKey: .language)
         stableVolume = try values.decodeIfPresent(Bool.self, forKey: .stableVolume) ?? false
         estimatedBytes = try values.decodeIfPresent(Int64.self, forKey: .estimatedBytes)
-    }
-
-    public var codecLabel: String {
-        switch codec {
-        case "aac": "AAC"
-        case "opus": "Opus"
-        default: codec.uppercased()
-        }
+        exactSize = try values.decodeIfPresent(Bool.self, forKey: .exactSize) ?? true
     }
 
     /// "Opus · 129 kbps", with the language when tracks differ by language.
     public func label(showingLanguage: Bool) -> String {
-        var parts = [codecLabel]
+        var parts = [CodecName.label(codec)]
         if let bitrate { parts.append("\(bitrate) kbps") }
         if showingLanguage, let language {
             parts.append(Locale.current.localizedString(forLanguageCode: language) ?? language)
@@ -113,15 +109,40 @@ public struct CodecChoice: Codable, Equatable, Sendable {
     public let videoCodec: VideoCodec
     public let audioCodec: AudioCodec
     public let estimatedBytes: Int64?
+    /// Whether the website gave the size, or there is no way to find out more. Otherwise it can be measured.
+    public let exactSize: Bool
     public init(
-        kind: MediaKind, quality: Quality, videoCodec: VideoCodec, audioCodec: AudioCodec, estimatedBytes: Int64? = nil
+        kind: MediaKind, quality: Quality, videoCodec: VideoCodec, audioCodec: AudioCodec,
+        estimatedBytes: Int64? = nil, exactSize: Bool = true
     ) {
         self.kind = kind
         self.quality = quality
         self.videoCodec = videoCodec
         self.audioCodec = audioCodec
         self.estimatedBytes = estimatedBytes
+        self.exactSize = exactSize
     }
+    private enum CodingKeys: String, CodingKey {
+        case kind, quality, videoCodec, audioCodec, estimatedBytes, exactSize
+    }
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try values.decode(MediaKind.self, forKey: .kind)
+        quality = try values.decode(Quality.self, forKey: .quality)
+        videoCodec = try values.decode(VideoCodec.self, forKey: .videoCodec)
+        audioCodec = try values.decode(AudioCodec.self, forKey: .audioCodec)
+        estimatedBytes = try values.decodeIfPresent(Int64.self, forKey: .estimatedBytes)
+        exactSize = try values.decodeIfPresent(Bool.self, forKey: .exactSize) ?? true
+    }
+}
+
+/// The choices that decide how large a download is.
+public struct SizeQuestion: Hashable, Sendable {
+    public let kind: MediaKind
+    public let quality: Quality
+    public let videoCodec: VideoCodec
+    public let audioCodec: AudioCodec
+    public let audioTrack: String?
 }
 
 public struct CodecAvailability: Codable, Equatable, Sendable {
@@ -229,18 +250,42 @@ public struct CodecAvailability: Codable, Equatable, Sendable {
     public func effectiveAudioTrack(_ options: DownloadOptions) -> AudioTrackChoice? {
         selectedAudioTrack(options) ?? audioTracks(codec: options.audioCodec).first
     }
-    public func estimatedSize(kind: MediaKind, quality: Quality, options: DownloadOptions) -> Int64? {
-        let standard = choices.first {
+    private func choice(_ options: DownloadOptions, kind: MediaKind, quality: Quality) -> CodecChoice? {
+        choices.first {
             matches($0, kind: kind, quality: quality) && $0.audioCodec == options.audioCodec
                 && (kind == .audio || $0.videoCodec == options.videoCodec)
-        }?.estimatedBytes
-        if kind == .audio, options.audioFormat != .original, let duration, duration.isFinite {
+        }
+    }
+    /// The format an audio download is converted to, whose size follows from the duration.
+    private func conversion(_ options: DownloadOptions, kind: MediaKind) -> AudioFormat? {
+        guard kind == .audio else { return nil }
+        let codec = effectiveAudioTrack(options)?.codec
+        // An MP3 is saved as it is.
+        return options.audioFormat.conversion(from: codec).flatMap { $0 == .mp3 && codec == "mp3" ? nil : $0 }
+    }
+    /// What to ask the website when it only gave a bitrate, which can be far from the size. Nil when there is nothing
+    /// to ask.
+    public func sizeQuestion(kind: MediaKind, quality: Quality, options: DownloadOptions) -> SizeQuestion? {
+        guard conversion(options, kind: kind) == nil, let choice = choice(options, kind: kind, quality: quality)
+        else { return nil }
+        let track = selectedAudioTrack(options)
+        // An audio download is only the track, when one is chosen.
+        let isExact = (kind == .audio && track != nil || choice.exactSize) && track?.exactSize != false
+        guard !isExact else { return nil }
+        return SizeQuestion(
+            kind: kind, quality: kind == .audio ? .best : quality,
+            videoCodec: kind == .audio ? .automatic : options.videoCodec, audioCodec: options.audioCodec,
+            audioTrack: track?.id)
+    }
+    public func estimatedSize(kind: MediaKind, quality: Quality, options: DownloadOptions) -> Int64? {
+        let standard = choice(options, kind: kind, quality: quality)?.estimatedBytes
+        if let format = conversion(options, kind: kind) {
             let track = effectiveAudioTrack(options)
-            // An MP3 is saved as it is.
-            if options.audioFormat != .mp3 || track?.codec != "mp3" {
-                return options.audioFormat.estimatedBytes(
-                    seconds: duration, bitrate: options.mp3Bitrate, sampleRate: track?.sampleRate,
-                    channels: track?.channels)
+            // Where the website doesn't say: Opus is always 48 kHz, and the others mostly this.
+            let rate = track.map { $0.sampleRate ?? ($0.codec == "opus" ? 48_000 : 44_100) }
+            return duration.flatMap {
+                format.estimatedBytes(
+                    seconds: $0, bitrate: options.mp3Bitrate, sampleRate: rate, channels: track?.channels)
             }
         }
         guard let track = selectedAudioTrack(options) else { return standard }

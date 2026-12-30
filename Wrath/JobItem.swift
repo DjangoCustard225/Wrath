@@ -10,6 +10,8 @@ import WrathCore
     var progress: Double = 0
     var receivedBytes: Int64 = 0
     var expectedBytes: Int64 = 0
+    /// `expectedBytes` is a guess, because the website doesn't say how large the file is.
+    var expectedIsEstimate = false
     var speed: Double = 0
     var eta: Double?
     var progressKnown = false
@@ -42,6 +44,7 @@ import WrathCore
         progressKnown = false
         receivedBytes = 0
         expectedBytes = 0
+        expectedIsEstimate = false
         speed = 0
         eta = nil
         phase = .preparing

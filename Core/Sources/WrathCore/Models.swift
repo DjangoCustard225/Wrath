@@ -73,6 +73,8 @@ public struct Quality: RawRepresentable, Codable, Hashable, Sendable {
 public struct MediaTrack: Codable, Sendable {
     public let url: URL
     public let bytes: Int64?
+    /// About how much it is, when the website doesn't say.
+    public let estimate: Int64?
 }
 public struct SubtitleCue: Codable, Sendable {
     public let start: Double

@@ -2,6 +2,7 @@
 
 Run after `python3 Scripts/Prepare.py`:  python3 -m unittest discover -s Tests
 """
+import contextlib
 import http.server
 import io
 import json
@@ -41,6 +42,7 @@ from wrath_worker import (  # noqa: E402
     reddit,
     runtime,
     signin,
+    sizes,
     sponsorblock,
     subtitles,
     urls,
@@ -89,14 +91,15 @@ class SponsorBlockTests(unittest.TestCase):
 
 class SelectorTests(unittest.TestCase):
     def test_builds_the_standard_expressions(self):
-        self.assertEqual(formats.selector('video', 1080), 'bv*[height<=?1080]+ba/b[height<=?1080]')
-        self.assertEqual(formats.selector('video', 720, exact_height=True), 'bv*[height=720]+ba/b[height=720]')
+        self.assertEqual(formats.selector('video', 1080), 'bv*[wrath_lines<=?1080]+ba/b[wrath_lines<=?1080]')
+        self.assertEqual(formats.selector('video', 720, exact_height=True, by='height'),
+                         'bv*[height=720]+ba/b[height=720]')
         self.assertEqual(formats.selector('audio', 0, audio_codec='opus'), 'ba[acodec~="^(opus)"]/b[acodec~="^(opus)"]')
 
     def test_pins_a_chosen_audio_track_with_the_standard_fallback(self):
         self.assertEqual(formats.selector('audio', 0, audio_track='140'), '140/ba/b')
         self.assertEqual(formats.selector('video', 720, exact_height=True, audio_track='251-drc'),
-                         'bv[height=720]+251-drc/bv*[height=720]+ba/b[height=720]')
+                         'bv[wrath_lines=720]+251-drc/bv*[wrath_lines=720]+ba/b[wrath_lines=720]')
         self.assertEqual(formats.selector('audio', 0, audio_track='1]/b[x'), 'ba/b')
 
     def test_lists_separate_audio_tracks_best_first(self):
@@ -110,7 +113,8 @@ class SelectorTests(unittest.TestCase):
         tracks = formats.audio_tracks(catalog, 60)
         self.assertEqual([t['id'] for t in tracks], ['251', '139'])
         self.assertEqual(tracks[0], dict(id='251', codec='opus', bitrate=129, sampleRate=48000, channels=2,
-                                         language='en', stableVolume=False, estimatedBytes=1000))
+                                         language='en', stableVolume=False, estimatedBytes=1000,
+                                         exactSize=True))
         self.assertEqual(tracks[1]['codec'], 'aac')
 
     def test_constrains_codecs(self):
@@ -119,7 +123,71 @@ class SelectorTests(unittest.TestCase):
         self.assertIn('[acodec~="^(mp4a|aac)"]', expression)
 
 
+class UprightVideoTests(unittest.TestCase):
+    """A 1080 × 1920 video is 1080p, like the same video on its side."""
+    FORMATS = [dict(format_id=str(width), url=f'https://example.com/{width}.mp4', ext='mp4', protocol='https',
+                    vcodec='avc1', acodec='mp4a', width=width, height=height, filesize=width)
+               for width, height in ((480, 854), (1080, 1920), (2160, 3840))]
+
+    def chosen(self, **request):
+        params, _ = wrath_worker.request_options(dict(url='https://example.com', kind='video', cache='', **request),
+                                                 wrath_worker.QuietLogger())
+        with imitation.Session(params | dict(cachedir=False)) as ydl:
+            catalog = [dict(fmt) for fmt in self.FORMATS]
+            return [fmt['format_id'] for fmt in ydl._select_formats(catalog, ydl.format_selector)]
+
+    def test_lists_qualities_by_the_shorter_side(self):
+        with imitation.Session(dict(quiet=True)) as ydl:
+            found = formats.codec_availability(dict(id='1', title='Upright', formats=self.FORMATS), ydl)
+        self.assertEqual({choice['quality'] for choice in found['choices']}, {0, 480, 1080, 2160})
+
+    def test_chooses_by_the_shorter_side(self):
+        self.assertEqual(self.chosen(quality=1080), ['1080'])
+        self.assertEqual(self.chosen(quality=1080, exactQuality=True), ['1080'])
+
+    def test_downloads_added_earlier_know_the_quality_by_the_height(self):
+        self.assertEqual(self.chosen(quality=1920, exactQuality=True), ['1080'])
+
+
 class SizeEstimateTests(unittest.TestCase):
+    def test_the_bitrate_of_a_stream_already_counts_its_separate_audio(self):
+        video = dict(vcodec='avc1', acodec='none', tbr=800, protocol='m3u8_native', manifest_url='https://a/1.m3u8')
+        audio = dict(vcodec='none', acodec='mp4a', tbr=128, protocol='m3u8_native', manifest_url='https://a/1.m3u8')
+        self.assertEqual(formats._estimated_bytes([video, audio], 10, False), 1_000_000)
+        # The audio's own bitrate may be missing.
+        self.assertEqual(formats._estimated_bytes([video, audio | dict(tbr=None)], 10, False), 1_000_000)
+        other = audio | dict(manifest_url='https://a/2.m3u8')
+        self.assertEqual(formats._estimated_bytes([video, other], 10, False), 1_160_000)
+
+    def test_samples_pieces_from_the_whole_stream(self):
+        self.assertEqual(sizes._sample([1, 2, 3], 4), [1, 2, 3])
+        self.assertEqual(sizes._sample(list(range(100)), 4), [12, 37, 62, 87])
+
+    def test_uses_the_stated_bitrate_only_where_it_fits_the_pieces(self):
+        combined = dict(vcodec='avc1', acodec='mp4a', tbr=800)
+        self.assertEqual(sizes._average(combined, 10, 950_000), 1_000_000)
+        self.assertEqual(sizes._average(combined, 10, 200_000), 200_000)
+        self.assertEqual(sizes._average(combined | dict(acodec='none'), 10, 950_000), 950_000)
+        self.assertEqual(sizes._average(combined | dict(tbr=None), 10, 950_000), 950_000)
+
+    def test_reads_the_pieces_of_a_stream(self):
+        text = '#EXTM3U\n#EXTINF:4.5,\n#EXT-X-BYTERANGE:700@0\na.ts?x=1\n#EXTINF:2,\nb.ts\n'
+        pieces, padded = sizes.playlist_pieces(text, 'https://example.com/v/list.m3u8')
+        self.assertEqual(pieces, [('https://example.com/v/a.ts?x=1', 4.5, 700),
+                                  ('https://example.com/v/b.ts', 2, None)])
+        self.assertTrue(padded)
+        self.assertFalse(sizes.playlist_pieces('#EXT-X-MAP:URI="i.mp4"\n#EXTINF:1,\na.m4s', 'https://a/b')[1])
+
+    def test_a_measured_size_gives_way_to_the_pieces_downloaded(self):
+        progress = wrath_worker._TrackProgress(None)
+        progress.measured = {'hls': 1000}
+        progress.start(0, dict(format_id='hls'))
+        totals = [progress._estimate(dict(total_bytes_estimate=2000, downloaded_bytes=done))
+                  for done in (0, 1000, 2000)]
+        self.assertEqual(totals, [1000, 1500, 2000])
+        progress.start(1, dict(format_id='other'))
+        self.assertEqual(progress._estimate(dict(total_bytes_estimate=2000, downloaded_bytes=0)), 2000)
+
     def test_prefers_declared_sizes_then_bitrate(self):
         self.assertEqual(formats.estimated_track_bytes({'filesize': 500}, 10), 500)
         self.assertEqual(formats.estimated_track_bytes({'tbr': 8}, 10), 10_000)
@@ -683,6 +751,14 @@ class TransferTests(unittest.TestCase):
                 mock.patch.object(native, 'report', lambda _, event: self.events.append(event), create=True):
             return json.loads(wrath_worker.download(json.dumps(request)))
 
+    def measure(self, path):
+        request = dict(operation='measure', url=self.base + path, kind='video', quality=0, options={}, signIn={},
+                       cache=str(self.folder / 'cache'))
+        with mock.patch.object(native, 'context', lambda: None, create=True):
+            reply = json.loads(wrath_worker.extract(json.dumps(request)))
+        self.assertNotIn('error', reply)
+        return reply['bytes']
+
     def saved(self, reply):
         return Path(reply['plan']['tracks'][0]['url'].removeprefix('file://')).read_bytes()
 
@@ -692,6 +768,38 @@ class TransferTests(unittest.TestCase):
         Site.failing, Site.requests = {}, []
         self.assertEqual(self.saved(self.download('/video.m3u8')), b''.join(Site.SEGMENTS))
         self.assertEqual({path for path, _ in Site.requests if path.endswith('.ts')}, {'/2.ts', '/3.ts'})
+
+    def test_measures_what_a_checked_link_would_save(self):
+        self.check('/video.mp4')
+        self.assertEqual(self.measure('/video.mp4'), len(Site.VIDEO))
+        self.check('/video.m3u8')
+        size = self.measure('/video.m3u8')
+        # The file loses the stream's padding.
+        self.assertTrue(160_000 <= size < 200_000, size)
+        self.assertEqual(self.measure('/other.mp4'), None)
+        # The download then knows how much to expect.
+        plan = self.download('/video.m3u8')['plan']
+        self.assertEqual(plan['tracks'][0]['bytes'], 200_000)
+        resolved = next(event for event in map(json.loads, self.events) if event['type'] == 'resolved')
+        self.assertEqual(resolved['plan']['tracks'][0]['estimate'], 200_000)
+
+    def test_asks_again_where_only_the_first_byte_is_offered(self):
+        answers = {'HEAD': (200, {'Content-Length': '0'}), 'GET': (206, {'Content-Range': 'bytes 0-0/5000'})}
+
+        @contextlib.contextmanager
+        def answer(request):
+            status, headers = answers[request.method]
+            yield types.SimpleNamespace(status=status, headers=headers)
+        ydl = types.SimpleNamespace(urlopen=answer)
+        file = dict(protocol='https', url='https://example.com/a.mp4')
+        self.assertEqual(sizes.of_track(ydl, file), (5000, 5000))
+        answers['GET'] = (206, {'Content-Range': 'bytes 0-0/*', 'Content-Length': '1'})
+        self.assertIsNone(sizes.of_track(ydl, file))
+
+    def test_a_site_that_does_not_say_leaves_the_size_unknown(self):
+        self.check('/video.m3u8')
+        Site.failing = {f'/{number}.ts': 404 for number in range(4)}
+        self.assertEqual(self.measure('/video.m3u8'), None)
 
     def test_explains_why_a_transfer_failed(self):
         explain = wrath_worker._transfer_failure

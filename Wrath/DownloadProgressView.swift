@@ -166,7 +166,8 @@ private struct DownloadTransfer: View {
     private var byteCount: some View {
         Text(
             item.expectedBytes > 0
-                ? "\(MediaLabels.bytes(item.receivedBytes)) / \(MediaLabels.bytes(item.expectedBytes))"
+                ? MediaLabels.bytes(item.receivedBytes) + " / "
+                    + TransferLabels.total(item.expectedBytes, isEstimate: item.expectedIsEstimate)
                 : "\(MediaLabels.bytes(item.receivedBytes)) downloaded"
         )
         .font(.caption).foregroundStyle(.secondary).monospacedDigit()
