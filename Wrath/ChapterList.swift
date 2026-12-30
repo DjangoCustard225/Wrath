@@ -13,20 +13,20 @@ struct ChapterList: View {
         let shortened = !showsAll && chapters.count > Self.few + 1
         LazyVStack(spacing: 0) {
             ForEach(shortened ? 0..<Self.few : chapters.indices, id: \.self) { index in
-                if index > 0 { Divider() }
+                if index > 0 { RowDivider() }
                 row(chapters[index])
             }
             if shortened {
-                Divider()
+                RowDivider()
                 Button {
                     withAnimation(.snappy) { showsAll = true }
                 } label: {
-                    Text("Show all \(chapters.count) chapters").font(.subheadline.weight(.medium))
+                    Text("Show all \(chapters.count) chapters").font(Look.rowFont.weight(.medium))
                         .frame(maxWidth: .infinity).padding(.vertical, 15).contentShape(Rectangle())
                 }
             }
         }
-        .padding(.horizontal, 16).modifier(MediaCardStyle(padding: 0, cornerRadius: 18))
+        .padding(.horizontal, 16).modifier(MediaCardStyle(padding: 0, cornerRadius: Look.detailCard))
     }
 
     private func row(_ chapter: SavedChapter) -> some View {
@@ -42,7 +42,7 @@ struct ChapterList: View {
                 .fontWeight(.medium).monospacedDigit().fixedSize()
                 Text(chapter.title).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
             }
-            .font(.subheadline).padding(.vertical, 13).contentShape(Rectangle())
+            .font(Look.rowFont).padding(.vertical, min(Look.rowPadding, 13)).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(chapter.title), \(MediaLabels.time(chapter.start))")

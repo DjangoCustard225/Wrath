@@ -32,7 +32,7 @@ struct ShareView: View {
                 .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
                 .navigationTitle("Wrath").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: cancel).tint(.primary) }
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: cancel).cancelTint() }
                 }
         }
         .tint(.orange)
@@ -48,7 +48,8 @@ struct ShareView: View {
                     FormatChoices(kind: $kind, quality: $quality)
                 }
                 .frame(maxWidth: 600).frame(maxWidth: .infinity)
-                .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 24)
+                .padding(.horizontal, Look.margin).padding(.top, 16).padding(.bottom, 24)
+                .scrollsUnderActions()
             }
             .bottomActions { actions(for: link) }
         } else if model.links == nil {
@@ -78,9 +79,9 @@ struct ShareView: View {
                 singleVideoActions(for: link)
             }
         }
-        .buttonBorderShape(.capsule).controlSize(.large)
+        .largeButtonShape().controlSize(.large)
         .frame(maxWidth: 600).frame(maxWidth: .infinity)
-        .padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 8)
+        .padding(.horizontal, Look.margin).padding(.top, 12).padding(.bottom, 8)
     }
 
     @ViewBuilder private func singleVideoActions(for link: URL) -> some View {
@@ -106,10 +107,10 @@ struct ShareView: View {
 
 // The same look as Wrath's own screens (Compatibility.swift in the app, which the extension can't import).
 extension View {
-    /// Buttons at the bottom, with the content fading out behind them.
+    /// Buttons at the bottom, over the content.
     @ViewBuilder fileprivate func bottomActions<Actions: View>(@ViewBuilder _ actions: () -> Actions) -> some View {
         #if WRATH_COMPATIBILITY
-            self.safeAreaInset(edge: .bottom, spacing: 0) { actions().background { BottomFade() } }
+            self.modifier(BottomBar(bar: actions()))
         #else
             self.safeAreaBar(edge: .bottom, spacing: 0, content: actions).scrollEdgeEffectStyle(.soft, for: .all)
         #endif
@@ -124,16 +125,96 @@ extension View {
     }
 }
 
-#if WRATH_COMPATIBILITY
-    private struct BottomFade: View {
-        private let color = Color(uiColor: .systemGroupedBackground)
+/// The sizes of the app's cards and rows (Look in the app).
+private enum Look {
+    #if WRATH_COMPATIBILITY
+        static let margin: CGFloat = 16
+        static let card: CGFloat = 10
+        static let preview: CGFloat = 6
+        static let rowFont = Font.body
+        static let headerSpacing: CGFloat = 7
+        static let noteInset: CGFloat = 16
+    #else
+        static let margin: CGFloat = 18
+        static let card: CGFloat = 22
+        static let preview: CGFloat = 14
+        static let rowFont = Font.subheadline
+        static let headerSpacing: CGFloat = 12
+        static let noteInset: CGFloat = 2
+    #endif
+}
 
-        var body: some View {
-            LinearGradient(colors: [color.opacity(0), color], startPoint: .top, endPoint: .bottom).frame(height: 28)
-                .frame(maxHeight: .infinity, alignment: .top)
-                .background { color.padding(.top, 28).ignoresSafeArea(edges: .bottom) }
-                .padding(.top, -28)
-                .allowsHitTesting(false).accessibilityHidden(true)
+extension View {
+    @ViewBuilder fileprivate func sectionTitle() -> some View {
+        #if WRATH_COMPATIBILITY
+            self.font(.footnote).textCase(.uppercase).foregroundStyle(.secondary).padding(.horizontal, 16)
+                .accessibilityAddTraits(.isHeader)
+        #else
+            self.font(.headline).padding(.horizontal, 2).accessibilityAddTraits(.isHeader)
+        #endif
+    }
+
+    @ViewBuilder fileprivate func cancelTint() -> some View {
+        #if WRATH_COMPATIBILITY
+            self
+        #else
+            self.tint(.primary)
+        #endif
+    }
+
+    @ViewBuilder fileprivate func largeButtonShape() -> some View {
+        #if WRATH_COMPATIBILITY
+            self.buttonBorderShape(.automatic)
+        #else
+            self.buttonBorderShape(.capsule)
+        #endif
+    }
+
+    /// For the content of the scrolling page above `bottomActions`.
+    @ViewBuilder fileprivate func scrollsUnderActions() -> some View {
+        #if WRATH_COMPATIBILITY
+            self.modifier(BottomBarReach())
+        #else
+            self
+        #endif
+    }
+}
+
+#if WRATH_COMPATIBILITY
+    extension EnvironmentValues {
+        @Entry fileprivate var contentUnderBottomBar = Binding.constant(false)
+    }
+
+    /// Buttons at the bottom of a page, on the background iOS gives its own bars there: a blur with a line above it, while
+    /// there is content underneath.
+    private struct BottomBar<Bar: View>: ViewModifier {
+        let bar: Bar
+        @State private var hasContentUnderneath = false
+
+        func body(content: Content) -> some View {
+            content
+                .environment(\.contentUnderBottomBar, $hasContentUnderneath)
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    bar.background {
+                        Rectangle().fill(.bar).overlay(alignment: .top) { Divider() }
+                            .ignoresSafeArea(edges: .bottom)
+                            .opacity(hasContentUnderneath ? 1 : 0)
+                            .animation(.easeInOut(duration: 0.15), value: hasContentUnderneath)
+                    }
+                }
+        }
+    }
+
+    private struct BottomBarReach: ViewModifier {
+        @Environment(\.contentUnderBottomBar) private var isUnderBar
+
+        func body(content: Content) -> some View {
+            content.onGeometryChange(for: Bool.self) { page in
+                guard let visible = page.bounds(of: .scrollView) else { return false }
+                return page.size.height > visible.maxY + 1
+            } action: {
+                isUnderBar.wrappedValue = $0
+            }
         }
     }
 #endif
@@ -222,7 +303,7 @@ private struct PreviewPicture: View {
                     Image(uiImage: image).resizable().scaledToFit()
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .clipShape(RoundedRectangle(cornerRadius: Look.preview))
             .accessibilityHidden(true)
     }
 }
@@ -233,9 +314,8 @@ private struct LinkChoices: View {
     @Binding var selection: URL?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("\(links.count) links found").font(.headline).padding(.horizontal, 2)
-                .accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: Look.headerSpacing) {
+            Text("\(links.count) links found").sectionTitle()
             VStack(spacing: 0) {
                 ForEach(Array(links.enumerated()), id: \.element) { index, link in
                     if index > 0 { Divider() }
@@ -274,8 +354,8 @@ private struct FormatChoices: View {
     private static let audioNote = "Wrath uses the audio format from its settings."
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Save as").font(.headline).padding(.horizontal, 2).accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: Look.headerSpacing) {
+            Text("Save as").sectionTitle()
             VStack(spacing: 16) {
                 Picker("Save as", selection: $kind) {
                     Text("Video").tag(MediaKind.video)
@@ -295,10 +375,10 @@ private struct FormatChoices: View {
                     }
                 }
             }
-            .font(.subheadline)
+            .font(Look.rowFont)
             .modifier(ShareCardStyle(padding: 16))
             Text((kind == .video ? Self.videoNote : Self.audioNote) + " Photo posts save as photos.")
-                .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 2)
+                .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, Look.noteInset)
         }
     }
 }
@@ -318,23 +398,31 @@ private enum ShareAddress {
 /// The card look of Wrath's add-link screen (MediaCardStyle in the app, which the extension can't import).
 private struct ShareCardStyle: ViewModifier {
     var padding: CGFloat
-    private static let fill = Color(
-        uiColor: UIColor { @Sendable traits in
-            guard traits.userInterfaceStyle == .dark else { return .white }
-            return traits.userInterfaceLevel == .elevated
-                ? .secondarySystemGroupedBackground : UIColor(white: 0.08, alpha: 1)
-        })
-    private static let border = Color(
-        uiColor: UIColor { @Sendable traits in
-            guard traits.userInterfaceStyle == .dark else { return UIColor(white: 0, alpha: 0.1) }
-            return UIColor(white: 1, alpha: traits.userInterfaceLevel == .elevated ? 0.08 : 0.22)
-        })
+    #if WRATH_COMPATIBILITY
+        func body(content: Content) -> some View {
+            content.padding(padding)
+                .background(
+                    Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: Look.card))
+        }
+    #else
+        private static let fill = Color(
+            uiColor: UIColor { @Sendable traits in
+                guard traits.userInterfaceStyle == .dark else { return .white }
+                return traits.userInterfaceLevel == .elevated
+                    ? .secondarySystemGroupedBackground : UIColor(white: 0.08, alpha: 1)
+            })
+        private static let border = Color(
+            uiColor: UIColor { @Sendable traits in
+                guard traits.userInterfaceStyle == .dark else { return UIColor(white: 0, alpha: 0.1) }
+                return UIColor(white: 1, alpha: traits.userInterfaceLevel == .elevated ? 0.08 : 0.22)
+            })
 
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 22)
-        content
-            .padding(padding)
-            .background(Self.fill, in: shape)
-            .overlay { shape.strokeBorder(Self.border, lineWidth: 1) }
-    }
+        func body(content: Content) -> some View {
+            let shape = RoundedRectangle(cornerRadius: Look.card)
+            content
+                .padding(padding)
+                .background(Self.fill, in: shape)
+                .overlay { shape.strokeBorder(Self.border, lineWidth: 1) }
+        }
+    #endif
 }

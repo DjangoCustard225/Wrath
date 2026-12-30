@@ -9,7 +9,7 @@ struct SourcePreview: View {
         VStack(alignment: .leading, spacing: 14) {
             MediaArtwork(url: availability.thumbnail, kind: kind, maxPixelSize: 1200)
                 .aspectRatio(16 / 9, contentMode: .fit)
-                .frame(maxWidth: .infinity).clipShape(RoundedRectangle(cornerRadius: 14))
+                .frame(maxWidth: .infinity).clipShape(RoundedRectangle(cornerRadius: Look.preview))
             VStack(alignment: .leading, spacing: 6) {
                 Text(availability.title.flatMap { $0.isEmpty ? nil : $0 } ?? "Media ready")
                     .font(.headline).fixedSize(horizontal: false, vertical: true)
@@ -56,7 +56,7 @@ struct SourceInspectionStatus: View {
 /// One line of an options card. Every row shares this height, so labels, values and arrows line up.
 private struct OptionRowStyle: ViewModifier {
     func body(content: Content) -> some View {
-        content.frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+        content.frame(maxWidth: .infinity, minHeight: Look.rowHeight, alignment: .leading)
     }
 }
 
@@ -110,7 +110,7 @@ private struct LibraryOnlyNote: View {
 
     var body: some View {
         if AfterDownload.current == .photos {
-            Divider()
+            RowDivider()
             Text("Photos doesn’t support \(kind == .audio ? "audio" : "this video"), so it’s only saved in Library.")
                 .font(.footnote).foregroundStyle(.secondary).modifier(OptionRowStyle())
         }
@@ -132,7 +132,8 @@ private struct OptionWarning: View {
 
 extension View {
     fileprivate func optionCard() -> some View {
-        font(.subheadline).padding(.horizontal, 16).padding(.vertical, 3).modifier(MediaCardStyle(padding: 0))
+        font(Look.rowFont).padding(.horizontal, 16).padding(.vertical, Look.rowsInset).modifier(
+            MediaCardStyle(padding: 0))
     }
 }
 
@@ -174,7 +175,7 @@ struct FormatCard: View {
                         kind: kind, quality: quality, availability: availability, limited: limited, options: $options)
                 }
                 if availability.supports(kind: kind, quality: quality, options: options) {
-                    Divider()
+                    RowDivider()
                     SizeRow(
                         url: url, estimate: availability.estimatedSize(kind: kind, quality: quality, options: used),
                         question: availability.sizeQuestion(kind: kind, quality: quality, options: used))
@@ -238,7 +239,7 @@ private struct AudioFormatRows: View {
             }
         }
         if options.audioFormat == .mp3 {
-            Divider()
+            RowDivider()
             OptionMenuRow(title: "Bitrate", value: "\(options.mp3Bitrate) kbps") {
                 Picker("Bitrate", selection: $options.mp3Bitrate) {
                     ForEach(AudioFormat.mp3Bitrates, id: \.self) { Text("\($0) kbps").tag($0) }
@@ -313,7 +314,7 @@ private struct AudioTrackRow: View {
         if let best = availability.audioTracks(codec: codec).first {
             let languages = availability.hasMultipleAudioLanguages
             let current = availability.selectedAudioTrack(options) ?? best
-            Divider()
+            RowDivider()
             OptionMenuRow(title: "Audio", value: current.label(showingLanguage: languages)) {
                 MenuChoice(
                     title: "Best", detail: best.label(showingLanguage: languages), value: String?.none,
@@ -349,7 +350,7 @@ private struct CodecRows: View {
     }
 
     var body: some View {
-        Divider()
+        RowDivider()
         if kind == .video && hasAudio {
             Button {
                 withAnimation(.snappy) { expanded.toggle() }
@@ -368,9 +369,9 @@ private struct CodecRows: View {
             .accessibilityLabel("Codecs").accessibilityValue(summary)
             .accessibilityHint(expanded ? "Hides the codec choices" : "Shows the codec choices")
             if expanded || !supported {
-                Divider()
+                RowDivider()
                 videoCodec
-                Divider()
+                RowDivider()
                 audioCodec
             }
         } else if kind == .video {
@@ -379,7 +380,7 @@ private struct CodecRows: View {
             audioCodec
         }
         if !supported {
-            Divider()
+            RowDivider()
             OptionWarning(text: "Choose compatible codecs or another quality.").modifier(OptionRowStyle())
         }
     }
@@ -423,11 +424,11 @@ struct ExtrasCard: View {
                         Toggle("Embed thumbnail", isOn: $options.embedThumbnail).modifier(OptionRowStyle())
                     }
                     if hasSubtitles {
-                        if availability.thumbnailAvailable { Divider() }
+                        if availability.thumbnailAvailable { RowDivider() }
                         subtitles
                     }
                     if isYouTube {
-                        if availability.thumbnailAvailable || hasSubtitles { Divider() }
+                        if availability.thumbnailAvailable || hasSubtitles { RowDivider() }
                         SponsorRows(options: $options)
                     }
                 }
@@ -475,7 +476,7 @@ private struct SponsorRows: View {
         .accessibilityHint("Remove selected segments when enabled")
         .modifier(OptionRowStyle())
         if options.sponsorMode != .off {
-            Divider()
+            RowDivider()
             NavigationLink {
                 categories
             } label: {

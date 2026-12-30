@@ -44,13 +44,13 @@ struct DownloadProgressView: View {
                         title: item.isPaused ? "Resume download" : "Pause download",
                         systemImage: item.isPaused ? "play.fill" : "pause.fill")
                 }
-                .wrathGlassButton().buttonBorderShape(.capsule).controlSize(.large)
+                .wrathGlassButton().wrathButtonShape().controlSize(.large)
                 .accessibilityIdentifier("pause-download")
             }
             Button(role: .destructive, action: cancel) {
                 CapsuleButtonTitle(title: "Cancel download")
             }
-            .wrathGlassButton(clear: true).buttonBorderShape(.capsule).controlSize(.large)
+            .wrathGlassButton(clear: true).wrathButtonShape().controlSize(.large)
             .foregroundStyle(.primary)
             .disabled(!item.job.state.isActive)
             .accessibilityIdentifier("cancel-download")
@@ -182,7 +182,7 @@ private struct DownloadHeader: View {
         VStack(alignment: .leading, spacing: 14) {
             MediaArtwork(url: item.downloadArtwork, kind: item.job.kind, maxPixelSize: 1200).id(item.id)
                 .aspectRatio(16 / 9, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: 16))
+                .clipShape(RoundedRectangle(cornerRadius: Look.picture))
             VStack(alignment: .leading, spacing: 6) {
                 Text(item.downloadTitle).font(.headline).fixedSize(horizontal: false, vertical: true)
                 Text([item.downloadSource, item.downloadQuality].compactMap { $0 }.joined(separator: " · "))

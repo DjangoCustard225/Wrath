@@ -148,7 +148,9 @@ struct AddLinkSheet: View {
             }
             .wrathHideBottomEdge(focused || keyboardVisible)
             .navigationTitle("Add a link").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.tint(.primary) } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.wrathCancelTint() }
+            }
             .navigationDestination(for: Page.self) { _ in downloadPage }
         }
         // The sheet owns inspection so navigation never cancels or restarts it.
@@ -231,7 +233,7 @@ struct AddLinkSheet: View {
         }
         .wrathHideBottomEdge(focused || keyboardVisible)
         .navigationTitle("Download options").navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Cancel") { dismiss() }.tint(.primary) } }
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Cancel") { dismiss() }.wrathCancelTint() } }
     }
 
     /// "12 videos", for a playlist with any chosen.
@@ -274,7 +276,7 @@ struct AddLinkSheet: View {
         } label: {
             CapsuleButtonTitle(title: "Clear link")
         }
-        .wrathGlassButton(clear: true).buttonBorderShape(.capsule).controlSize(.large)
+        .wrathGlassButton(clear: true).wrathButtonShape().controlSize(.large)
         .foregroundStyle(.primary)
     }
 

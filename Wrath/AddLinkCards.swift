@@ -12,7 +12,8 @@ struct AddLinkPage<Content: View>: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) { content }
                 .frame(maxWidth: 600).frame(maxWidth: .infinity)
-                .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 24)
+                .padding(.horizontal, Look.margin).padding(.top, 16).padding(.bottom, 24)
+                .wrathScrollsUnderBottomBar()
         }
         .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
         .wrathSoftScrollEdges()
@@ -32,10 +33,10 @@ struct BottomBarActionButton: View {
         Button(action: action) {
             CapsuleButtonTitle(title: title, systemImage: systemImage)
         }
-        .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.large)
+        .buttonStyle(.borderedProminent).wrathButtonShape().controlSize(.large)
         .disabled(!enabled)
         .frame(maxWidth: 600).frame(maxWidth: .infinity)
-        .padding(.horizontal, 18).padding(.vertical, 12)
+        .padding(.horizontal, Look.margin).padding(.vertical, 12)
     }
 }
 
@@ -54,7 +55,7 @@ struct LinkSourceCard: View {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: "link").font(.title2).foregroundStyle(.orange)
                     .frame(width: 50, height: 50)
-                    .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
+                    .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: Look.symbol))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Media link").font(.headline)
@@ -66,7 +67,7 @@ struct LinkSourceCard: View {
             }
             Divider()
             TextField("Paste a media link", text: $link, axis: .vertical)
-                .font(.subheadline).lineLimit(1...5)
+                .font(Look.rowFont).lineLimit(1...5)
                 .keyboardType(.URL).textContentType(.URL).textInputAutocapitalization(.never)
                 .autocorrectionDisabled().focused(focus).submitLabel(.next).onSubmit(submit)
                 .accessibilityLabel("Media link")

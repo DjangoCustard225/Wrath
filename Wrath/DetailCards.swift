@@ -7,8 +7,8 @@ struct DetailCardSection<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(title).font(.headline).padding(.horizontal, 2).accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: Look.headerSpacing) {
+            Text(title).sectionTitle()
             content
         }
     }
@@ -28,7 +28,7 @@ struct DetailMetricCard: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
-        .modifier(MediaCardStyle(padding: 16, cornerRadius: 18))
+        .modifier(MediaCardStyle(padding: 16, cornerRadius: Look.detailCard))
         .accessibilityElement(children: .combine)
     }
 }
@@ -37,24 +37,32 @@ struct DetailValueRow: View {
     let title: String
     let value: String
     var copyable = false
+    // Before iOS 26, lists showed the values in gray rather than their names.
+    #if WRATH_COMPATIBILITY
+        private static let titleColor = Color.primary
+        private static let valueColor = Color.secondary
+    #else
+        private static let titleColor = Color.secondary
+        private static let valueColor = Color.primary
+    #endif
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         Group {
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(title).foregroundStyle(.secondary)
+                    Text(title).foregroundStyle(Self.titleColor)
                     valueText
                 }.frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 HStack(alignment: .top, spacing: 16) {
-                    Text(title).foregroundStyle(.secondary).fixedSize()
+                    Text(title).foregroundStyle(Self.titleColor).fixedSize()
                     Spacer(minLength: 12)
                     valueText.multilineTextAlignment(.trailing)
                 }
             }
         }
-        .font(.subheadline).padding(.vertical, 15)
+        .font(Look.rowFont).padding(.vertical, Look.rowPadding)
         .contextMenu {
             if copyable {
                 Button("Copy \(title.lowercased())", systemImage: "doc.on.doc") {
@@ -66,6 +74,7 @@ struct DetailValueRow: View {
     }
 
     private var valueText: some View {
-        Text(value).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+        Text(value).foregroundStyle(Self.valueColor).fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
     }
 }

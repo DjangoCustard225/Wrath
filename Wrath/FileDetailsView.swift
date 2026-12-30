@@ -70,20 +70,20 @@ struct FileDetailsView: View {
                     VStack(spacing: 0) {
                         if let filename = item.job.filename {
                             DetailValueRow(title: "Name", value: filename, copyable: true)
-                            Divider()
+                            RowDivider()
                             DetailValueRow(
                                 title: "Folder",
                                 value: [SaveFolders.shared.name(of: item.job.folder), item.job.subfolder]
                                     .compactMap { $0 }.joined(separator: " › "))
-                            Divider()
+                            RowDivider()
                         }
                         DetailValueRow(title: "Type", value: item.job.kind.rawValue.capitalized)
-                        Divider()
+                        RowDivider()
                         DetailValueRow(
                             title: item.job.completed == nil ? "Added" : "Saved",
                             value: (item.job.completed ?? item.job.created).formatted(
                                 date: .abbreviated, time: .shortened))
-                    }.padding(.horizontal, 16).modifier(MediaCardStyle(padding: 0, cornerRadius: 18))
+                    }.padding(.horizontal, 16).modifier(MediaCardStyle(padding: 0, cornerRadius: Look.detailCard))
                 }
                 mediaDetails
                 if let warning = item.job.warning {
@@ -97,24 +97,25 @@ struct FileDetailsView: View {
                         .foregroundStyle(missing == nil ? Color.secondary : Color.orange)
                         Text(warning).font(.subheadline).textSelection(.enabled)
                     }.frame(maxWidth: .infinity, alignment: .leading).modifier(
-                        MediaCardStyle(padding: 16, cornerRadius: 18))
+                        MediaCardStyle(padding: 16, cornerRadius: Look.detailCard))
                 }
                 DetailCardSection(title: "Source") {
                     VStack(spacing: 0) {
                         DetailValueRow(title: "Website", value: item.job.sourceURL.siteName ?? "Unknown")
-                        Divider()
+                        RowDivider()
                         DetailValueRow(title: "Link", value: item.job.sourceURL.absoluteString, copyable: true)
-                        Divider()
+                        RowDivider()
                         Link(destination: item.job.sourceURL) {
                             HStack {
                                 Text("Open source")
                                 Spacer()
                                 Image(systemName: "arrow.up.right")
-                            }.font(.subheadline.weight(.medium)).padding(.vertical, 15).contentShape(Rectangle())
+                            }.font(Look.rowFont.weight(.medium)).padding(.vertical, Look.rowPadding).contentShape(
+                                Rectangle())
                         }
-                    }.padding(.horizontal, 16).modifier(MediaCardStyle(padding: 0, cornerRadius: 18))
+                    }.padding(.horizontal, 16).modifier(MediaCardStyle(padding: 0, cornerRadius: Look.detailCard))
                 }
-            }.padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 32)
+            }.padding(.horizontal, Look.margin).padding(.top, 16).padding(.bottom, 32)
         }
         .readableColumn()
         .wrathSoftScrollEdges()
@@ -166,7 +167,7 @@ struct FileDetailsView: View {
             HStack(spacing: 12) {
                 Image(systemName: item.job.kind == .video ? "video" : "waveform")
                     .font(.title2).foregroundStyle(.orange).frame(width: 50, height: 50)
-                    .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
+                    .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: Look.symbol))
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Saved to Library").font(.subheadline.weight(.semibold)).foregroundStyle(.orange)
                     Text(item.job.kind.rawValue.capitalized).font(.caption).foregroundStyle(.secondary)
@@ -187,10 +188,10 @@ struct FileDetailsView: View {
                 DetailCardSection(title: "Media") {
                     VStack(spacing: 0) {
                         ForEach(Array(facts.enumerated()), id: \.offset) { index, fact in
-                            if index > 0 { Divider() }
+                            if index > 0 { RowDivider() }
                             DetailValueRow(title: fact.title, value: fact.value)
                         }
-                    }.padding(.horizontal, 16).modifier(MediaCardStyle(padding: 0, cornerRadius: 18))
+                    }.padding(.horizontal, 16).modifier(MediaCardStyle(padding: 0, cornerRadius: Look.detailCard))
                 }
             }
         } else {
@@ -207,7 +208,7 @@ struct FileDetailsView: View {
                             .wrathGlassButton()
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading).modifier(
-                    MediaCardStyle(padding: 16, cornerRadius: 18))
+                    MediaCardStyle(padding: 16, cornerRadius: Look.detailCard))
             }
         }
     }

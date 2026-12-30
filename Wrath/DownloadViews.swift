@@ -21,7 +21,7 @@ struct DownloadsView: View {
                     // A list, so rows can be swiped away.
                     List {
                         rows
-                            .listRowInsets(EdgeInsets(top: 6, leading: 18, bottom: 6, trailing: 18))
+                            .listRowInsets(EdgeInsets(top: 6, leading: Look.margin, bottom: 6, trailing: Look.margin))
                             .listRowSeparator(.hidden).listRowBackground(Color.clear)
                     }
                     .listStyle(.plain).scrollContentBackground(.hidden)
@@ -196,7 +196,7 @@ private struct FailedRow: View {
                 HStack(spacing: 10) { actions }
                 VStack(spacing: 10) { actions }
             }
-            .wrathGlassButton().buttonBorderShape(.capsule).controlSize(.regular)
+            .wrathGlassButton().wrathButtonShape().controlSize(.regular)
         }
         .modifier(MediaCardStyle())
         .swipeToRemove(remove)
@@ -234,11 +234,13 @@ extension View {
 private struct DownloadThumbnail: View {
     let item: JobItem
     var body: some View {
-        MediaArtwork(url: item.downloadArtwork, kind: item.job.kind, maxPixelSize: 320, wholeCornerRadius: 10)
-            // The next download never starts with this one's picture.
-            .id(item.id)
-            .frame(width: 96, height: 54)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
+        MediaArtwork(
+            url: item.downloadArtwork, kind: item.job.kind, maxPixelSize: 320, wholeCornerRadius: Look.thumbnail
+        )
+        // The next download never starts with this one's picture.
+        .id(item.id)
+        .frame(width: 96, height: 54)
+        .clipShape(RoundedRectangle(cornerRadius: Look.thumbnail))
     }
 }
 
@@ -319,7 +321,7 @@ struct DownloadProgressSheet: View {
             ScrollView {
                 DownloadProgressView(item: item, cancel: cancel, togglePause: togglePause)
                     .frame(maxWidth: 600).frame(maxWidth: .infinity)
-                    .padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 24)
+                    .padding(.horizontal, Look.margin).padding(.top, 12).padding(.bottom, 24)
             }
             .wrathSoftScrollEdges()
             .scrollIndicators(.hidden)

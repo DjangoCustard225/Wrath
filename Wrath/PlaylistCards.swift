@@ -13,7 +13,7 @@ struct PlaylistLinkRow: View {
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
                     .accessibilityHidden(true)
             }
-            .font(.subheadline).foregroundStyle(.primary)
+            .font(Look.rowFont).foregroundStyle(.primary)
             .modifier(MediaCardStyle(padding: 16))
         }
         .buttonStyle(.plain)
@@ -61,7 +61,7 @@ struct PlaylistCard: View {
                 }
             }
             .modifier(MediaCardStyle(padding: 0))
-            if let note { Text(note).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 2) }
+            if let note { Text(note).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, Look.noteInset) }
         }
         .sensoryFeedback(.selection, trigger: skipped)
     }

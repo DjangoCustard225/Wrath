@@ -239,7 +239,7 @@ struct LibraryCard: View {
         VStack(alignment: .leading, spacing: 12) {
             MediaArtwork(url: item.libraryArtwork, kind: item.job.kind, maxPixelSize: 1200)
                 .aspectRatio(16.0 / 9.0, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: 16))
+                .clipShape(RoundedRectangle(cornerRadius: Look.picture))
                 .overlay(alignment: .topTrailing) {
                     if let selected {
                         Image(systemName: selected ? "checkmark.circle.fill" : "circle")

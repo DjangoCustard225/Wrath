@@ -12,7 +12,7 @@ struct CohesivePasteButton: View {
         } label: {
             CapsuleButtonTitle(title: "Paste link", systemImage: "doc.on.clipboard")
         }
-        .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.large)
+        .buttonStyle(.borderedProminent).wrathButtonShape().controlSize(.large)
         .tint(.orange).foregroundStyle(.white).disabled(!canPaste)
         // Not as the first value: that would ask iOS about the clipboard with every letter typed on this page.
         .onAppear(perform: refreshAvailability)

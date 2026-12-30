@@ -110,7 +110,7 @@ import WrathCore
                             .frame(maxWidth: .infinity, minHeight: 28)
                     }
                 }
-                .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                .buttonStyle(.borderedProminent).wrathButtonShape()
                 .controlSize(.large).disabled(saving || loading || browserError != nil)
                 .padding(16)
             }

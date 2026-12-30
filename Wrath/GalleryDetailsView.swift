@@ -37,7 +37,7 @@ struct GalleryDetailsView: View {
                     photoGrid(urls)
                 }
                 .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
-                .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 24)
+                .padding(.horizontal, Look.margin).padding(.top, 16).padding(.bottom, 24)
             }
             // After swiping on to a photo further down, there's a place for it to return to.
             .onChange(of: shownPhoto) { _, photo in
@@ -98,7 +98,7 @@ struct GalleryDetailsView: View {
                 HStack(spacing: 10) { actions }
                 VStack(spacing: 10) { actions }
             }
-            .wrathGlassButton().buttonBorderShape(.capsule).controlSize(.large).tint(.primary).frame(maxWidth: 440)
+            .wrathGlassButton().wrathButtonShape().controlSize(.large).tint(.primary).frame(maxWidth: 440)
             .padding(.top, 10)
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 20)

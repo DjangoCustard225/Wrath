@@ -5,7 +5,7 @@ extension View {
     /// - Parameter overMedia: Whether the button, a round one, lies over a photo or video of any brightness.
     @ViewBuilder func wrathGlassButton(clear: Bool = false, overMedia: Bool = false) -> some View {
         #if WRATH_COMPATIBILITY
-            // Gray, as glass looks on black. The app's orange would turn brown.
+            // Gray, like other secondary buttons. The app's orange would turn brown on black.
             if overMedia {
                 self.buttonStyle(.bordered).tint(.gray).foregroundStyle(.primary)
                     .background(.thinMaterial, in: .circle)
@@ -23,13 +23,40 @@ extension View {
 
     @ViewBuilder func wrathBottomBar<Bar: View>(@ViewBuilder content: () -> Bar) -> some View {
         #if WRATH_COMPATIBILITY
-            self.safeAreaInset(edge: .bottom, spacing: 0) { content().background { BottomFade() } }
+            self.modifier(BottomBar(bar: content()))
         #else
             if #available(iOS 26, *) {
                 self.safeAreaBar(edge: .bottom, spacing: 0, content: content)
             } else {
-                self.safeAreaInset(edge: .bottom, spacing: 0) { content().background { BottomFade() } }
+                self.safeAreaInset(edge: .bottom, spacing: 0) { content().background(.bar) }
             }
+        #endif
+    }
+
+    /// For the content of a scrolling page inside `wrathBottomBar`.
+    @ViewBuilder func wrathScrollsUnderBottomBar() -> some View {
+        #if WRATH_COMPATIBILITY
+            self.modifier(BottomBarReach())
+        #else
+            self
+        #endif
+    }
+
+    /// The shape of a large button.
+    @ViewBuilder func wrathButtonShape() -> some View {
+        #if WRATH_COMPATIBILITY
+            self.buttonBorderShape(.automatic)
+        #else
+            self.buttonBorderShape(.capsule)
+        #endif
+    }
+
+    /// The color of a Cancel button in a navigation bar: white on glass, and the app's own before that.
+    @ViewBuilder func wrathCancelTint() -> some View {
+        #if WRATH_COMPATIBILITY
+            self
+        #else
+            self.tint(.primary)
         #endif
     }
 
@@ -72,15 +99,41 @@ extension View {
     }
 }
 
-/// Lets a page's content fade out behind the buttons at its bottom, as it does by itself from iOS 26.
-private struct BottomFade: View {
-    private let color = Color(uiColor: .systemGroupedBackground)
-
-    var body: some View {
-        LinearGradient(colors: [color.opacity(0), color], startPoint: .top, endPoint: .bottom).frame(height: 28)
-            .frame(maxHeight: .infinity, alignment: .top)
-            .background { color.padding(.top, 28).ignoresSafeArea(edges: .bottom) }
-            .padding(.top, -28)
-            .allowsHitTesting(false).accessibilityHidden(true)
+#if WRATH_COMPATIBILITY
+    extension EnvironmentValues {
+        @Entry fileprivate var contentUnderBottomBar = Binding.constant(false)
     }
-}
+
+    /// Buttons at the bottom of a page, on the background iOS gives its own bars there: a blur with a line above it, while
+    /// there is content underneath.
+    private struct BottomBar<Bar: View>: ViewModifier {
+        let bar: Bar
+        @State private var hasContentUnderneath = false
+
+        func body(content: Content) -> some View {
+            content
+                .environment(\.contentUnderBottomBar, $hasContentUnderneath)
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    bar.background {
+                        Rectangle().fill(.bar).overlay(alignment: .top) { Divider() }
+                            .ignoresSafeArea(edges: .bottom)
+                            .opacity(hasContentUnderneath ? 1 : 0)
+                            .animation(.easeInOut(duration: 0.15), value: hasContentUnderneath)
+                    }
+                }
+        }
+    }
+
+    private struct BottomBarReach: ViewModifier {
+        @Environment(\.contentUnderBottomBar) private var isUnderBar
+
+        func body(content: Content) -> some View {
+            content.onGeometryChange(for: Bool.self) { page in
+                guard let visible = page.bounds(of: .scrollView) else { return false }
+                return page.size.height > visible.maxY + 1
+            } action: {
+                isUnderBar.wrappedValue = $0
+            }
+        }
+    }
+#endif
