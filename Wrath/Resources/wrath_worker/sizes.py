@@ -1,6 +1,7 @@
 """How large a download will be. Many sites don't say, or only give a stream's peak bitrate, so Wrath asks for the
 length of the file, or of some of the stream's pieces."""
 import re
+import struct
 import time
 import urllib.parse
 from concurrent.futures import wait
@@ -17,6 +18,11 @@ LIMIT = 6
 ANSWER = 4
 
 
+# An MP4's index is among its first few parts, and takes about a kilobyte a second for the longest videos.
+BOXES = 16
+INDEX_LIMIT = 16_000_000
+
+
 class Size(NamedTuple):
     download: int
     # The finished file is smaller than a stream in MPEG-TS pieces, whose padding isn't kept.
@@ -28,6 +34,11 @@ class _Piece(NamedTuple):
     seconds: float
     # From the playlist, for pieces that are parts of one file.
     bytes: int | None = None
+
+
+def has_index(fmt):
+    """Whether a format is one MP4 file, which says how large the audio inside it is."""
+    return fmt.get('protocol') in ('https', 'http') and fmt.get('ext') in ('mp4', 'm4v', 'mov')
 
 
 def _length(ydl, fmt, url):
@@ -134,25 +145,95 @@ def _of_stream(ydl, fmt):
         total = _average(fmt, seconds, total)
     if not padded:
         return Size(int(total), int(total))
-    # Each packet of 188 bytes starts with 4 of its own, and the last one of every frame is filled up.
-    frames = seconds * (fmt.get('fps') or 30) if fmt.get('vcodec') != 'none' else 0
-    return Size(int(total), int(max(total * 0.8, total * 184 / 188 - frames * 100)))
+    # Each packet of 188 bytes starts with 4 of its own, and the last one of every picture is filled up. Sound comes in
+    # about 43 parts a second, with a small header each.
+    lost = 43 * 19 if fmt.get('vcodec') == 'none' else (fmt.get('fps') or 30) * 100
+    return Size(int(total), int(max(total * 0.8, total * 184 / 188 - seconds * lost)))
 
 
-def of_tracks(ydl, tracks):
-    """The Size of each track, asked for at the same time."""
+def _box(data, *path):
+    """The first MP4 box at `path` inside `data`, itself a box, without its header."""
+    for kind, box in _boxes(data):
+        if kind == path[0]:
+            return _box(box, *path[1:]) if len(path) > 1 else box
+    return b''
+
+
+def _boxes(data):
+    start = 0
+    while start + 8 <= len(data):
+        length, kind = struct.unpack_from('>I4s', data, start)
+        if length < 8:
+            return
+        yield kind, data[start + 8:start + length]
+        start += length
+
+
+def audio_bytes(index):
+    """How large the first audio track of an MP4 is on its own, from the contents of its `moov` box."""
+    for kind, track in _boxes(index):
+        if kind == b'trak' and _box(track, b'mdia', b'hdlr')[8:12] == b'soun':
+            table = _box(track, b'mdia', b'minf', b'stbl', b'stsz')
+            if len(table) < 12:
+                return None
+            each, count = struct.unpack_from('>II', table, 4)
+            samples = each * count if each else sum(struct.unpack_from(f'>{count}I', table, 12))
+            # A saved file lists its samples too.
+            return samples + count * 4 + 1000 if samples else None
+    return None
+
+
+def _read(ydl, fmt, start, length):
+    """A part of a file, and the size of the whole."""
+    from yt_dlp.networking import Request
+    check_cancelled()
+    headers = {**(fmt.get('http_headers') or {}), 'Accept-Encoding': 'identity',
+               'Range': f'bytes={start}-{start + length - 1}'}
+    request = Request(fmt['url'], headers=headers, extensions={'timeout': ANSWER})
+    with ydl.urlopen(request) as response:
+        if response.status != 206:
+            raise ValueError('This site only sends whole files.')
+        return response.read(length), int(response.headers['Content-Range'].rpartition('/')[2])
+
+
+def _of_audio_inside(ydl, fmt):
+    """An MP4 lists the size of everything in it at its start or end, so the video itself isn't needed."""
+    start, total = 0, 1
+    for _ in range(BOXES):
+        if start >= total:
+            break
+        header, total = _read(ydl, fmt, start, 16)
+        length, kind = struct.unpack_from('>I4s', header)
+        extra = 8
+        if length == 1:
+            length, extra = struct.unpack_from('>Q', header, 8)[0], 16
+        if kind == b'moov' and length <= INDEX_LIMIT:
+            index, _ = _read(ydl, fmt, start + extra, length - extra)
+            size = audio_bytes(index)
+            return Size(total, size) if size else None
+        if length < 8:
+            break
+        start += length
+    return None
+
+
+def of_tracks(ydl, tracks, *, audio_only=False):
+    """The Size of each track, asked for at the same time. `audio_only` leaves out the video of one that has both."""
     context = shared_context()
-    asked = [on_thread(partial(of_track, ydl, fmt), context) for fmt in tracks]
+    asked = [on_thread(partial(of_track, ydl, fmt, audio_only=audio_only), context) for fmt in tracks]
     wait(asked)
     return [one.result() for one in asked]
 
 
-def of_track(ydl, fmt):
+def of_track(ydl, fmt, *, audio_only=False):
     """The Size of one of the site's formats, or None when it can't be told."""
+    inside = audio_only and fmt.get('vcodec') != 'none'
     size = fmt.get('filesize')
-    if isinstance(size, int) and size > 0:
+    if not inside and isinstance(size, int) and size > 0:
         return Size(size, size)
     try:
+        if inside:
+            return _of_audio_inside(ydl, fmt) if has_index(fmt) else None
         if fmt.get('protocol') in ('https', 'http'):
             length = _length(ydl, fmt, fmt['url'])
             return Size(length, length) if length else None

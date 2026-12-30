@@ -125,6 +125,9 @@ def prepare_packages(dependencies):
         archive = download(artifact['url'], artifact['sha256'], f'{name}-{artifact["version"]}.whl')
         with zipfile.ZipFile(archive) as source:
             source.extractall(packages)
+    # Manuals and completions for a command line.
+    for folder in packages.glob('*.data'):
+        shutil.rmtree(folder)
     # Its compiled half is built into the app from Sources/CurlWrapper.
     wrapper = (ROOT / 'Sources/CurlWrapper/wrapper.c').read_text()
     if not wrapper.startswith(f'// curl_cffi {manifest["curl-cffi"]["version"]}:'):

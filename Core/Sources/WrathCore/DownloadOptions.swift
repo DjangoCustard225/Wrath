@@ -50,17 +50,20 @@ public enum AudioFormat: String, Codable, CaseIterable, Sendable {
     }
 
     /// About how many bytes `seconds` of audio take, or nil for the original.
-    func estimatedBytes(seconds: Double, bitrate: Int, sampleRate: Int?, channels: Int?) -> Int64? {
+    func estimatedBytes(seconds: Double, bitrate: Int, sampleRate: Int?, channels: Int?) -> ClosedRange<Int64>? {
         let uncompressed = Double(sampleRate ?? 48_000) * Double(min(2, channels ?? 2)) * 2
-        let perSecond: Double? =
-            switch self {
-            case .original: nil
-            case .mp3: Double(bitrate) * 125
-            // Music usually shrinks to about half to two thirds, and speech to a third.
-            case .flac: uncompressed * 0.55
-            case .wav: uncompressed
-            }
-        return perSecond.flatMap { Int64(exactly: ($0 * seconds).rounded()) }
+        let (least, most): (Double, Double)
+        switch self {
+        case .original: return nil
+        case .mp3: (least, most) = (Double(bitrate) * 125, Double(bitrate) * 125)
+        // Speech shrinks to about a quarter, and loud music only to three quarters. Which it is shows only afterwards.
+        case .flac: (least, most) = (uncompressed * 0.25, uncompressed * 0.75)
+        case .wav: (least, most) = (uncompressed, uncompressed)
+        }
+        guard let low = Int64(exactly: (least * seconds).rounded()),
+            let high = Int64(exactly: (most * seconds).rounded()), low >= 0
+        else { return nil }
+        return low...high
     }
 }
 public enum SponsorMode: String, Codable, Sendable {

@@ -21,7 +21,7 @@ class Check(NamedTuple):
     # What yt-dlp read about the video and the cookies the website set meanwhile. A playlist has none.
     info: dict | None
     cookies: list
-    # The bytes to download for the formats measured since, by format ID.
+    # The Size of each track measured since, by its format ID and whether only its audio is saved.
     sizes: dict
 
 

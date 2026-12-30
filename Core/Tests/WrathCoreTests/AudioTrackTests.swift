@@ -8,6 +8,13 @@ import Testing
         id: "251", codec: "opus", bitrate: 129, sampleRate: 48000, channels: 2, language: "en", estimatedBytes: 3000)
     private let aac = AudioTrackChoice(
         id: "140", codec: "aac", bitrate: 130, sampleRate: 44100, channels: 2, language: "en", estimatedBytes: 3100)
+    @Test func `Shows a range only where the size is a guess`() {
+        #expect(TransferLabels.estimate(9_000_000...23_000_000) == "9–23 MB")
+        #expect(TransferLabels.estimate(900_000...2_700_000) == "0.9–2.7 MB")
+        #expect(TransferLabels.estimate(400_000_000...1_200_000_000) == "0.4–1.2 GB")
+        #expect(TransferLabels.estimate(42_000_000...42_000_000).hasPrefix("≈ 42"))
+    }
+
     @Test func `Names codecs the same everywhere`() {
         #expect(
             ["aac", "opus", "h264", "av1", "pcm_s16le", "mp3"].map(CodecName.label) == [
@@ -117,10 +124,10 @@ import Testing
 
     @Test func estimatesWithTheChosenTrack() {
         var options = DownloadOptions()
-        #expect(availability.estimatedSize(kind: .audio, quality: .best, options: options) == 3000)
+        #expect(availability.estimatedSize(kind: .audio, quality: .best, options: options) == 3000...3000)
         options.audioTrack = "139"
-        #expect(availability.estimatedSize(kind: .audio, quality: .best, options: options) == 1000)
-        #expect(availability.estimatedSize(kind: .video, quality: .best, options: options) == 48000)
+        #expect(availability.estimatedSize(kind: .audio, quality: .best, options: options) == 1000...1000)
+        #expect(availability.estimatedSize(kind: .video, quality: .best, options: options) == 48000...48000)
     }
 
     @Test func dropsATrackThatDoesNotMatch() {

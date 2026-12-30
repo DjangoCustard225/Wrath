@@ -263,26 +263,27 @@ extension AudioFormat {
 /// The result of the choices above it: about how large the saved file will be.
 private struct SizeRow: View {
     let url: URL?
-    let estimate: Int64?
+    let estimate: ClosedRange<Int64>?
     /// What to ask the website first, when the estimate could be far off.
     let question: SizeQuestion?
     /// Its answers. Nil where it didn't say.
     @State private var measured: [SizeQuestion: Int64?] = [:]
 
     private var answer: Int64?? { question.flatMap { measured[$0] } }
+    private var size: ClosedRange<Int64>? { (answer ?? nil).map { $0...$0 } ?? estimate }
 
     var body: some View {
         let isMeasuring = question != nil && answer == nil
-        let bytes = (answer ?? nil) ?? estimate
+        let size = size
         LabeledContent("Estimated size") {
             if isMeasuring {
                 ProgressView().controlSize(.small).tint(.secondary).accessibilityLabel("Checking")
             } else {
-                Text(bytes.map { "≈ " + MediaLabels.bytes($0) } ?? "Unknown")
+                Text(size.map(TransferLabels.estimate) ?? "Unknown")
                     .monospacedDigit().contentTransition(.numericText())
             }
         }
-        .animation(.snappy, value: isMeasuring ? nil : bytes)
+        .animation(.snappy, value: isMeasuring ? nil : size)
         .accessibilityHint("Before cuts, artwork and subtitles")
         .modifier(OptionRowStyle())
         .task(id: question) { await measure() }
@@ -291,7 +292,7 @@ private struct SizeRow: View {
     private func measure() async {
         guard let question, let url, answer == nil else { return }
         // Someone may still be going through the choices.
-        do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+        if !measured.isEmpty { do { try await Task.sleep(for: .milliseconds(250)) } catch { return } }
         let bytes = try? await MediaEngine.shared.measure(
             question, of: url, cache: AppDirectories.extractorCache, token: OperationToken())
         guard !Task.isCancelled else { return }

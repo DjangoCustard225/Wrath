@@ -134,7 +134,7 @@ final class MediaEngine: @unchecked Sendable {
             "cache": cache.path, "directory": directory.path, "options": options,
             "exactQuality": job.codecAvailability?.exactQualities ?? false,
             "signIn": signIn,
-            // Zero when never set, which the worker treats as one at a time.
+            // Zero for automatic: several pieces of a stream at once, and one of a file.
             "parallel": UserDefaults.standard.integer(forKey: PreferenceKey.parallelPieces),
         ]
         request["item"] = job.playlist?.item

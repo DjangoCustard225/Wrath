@@ -10,6 +10,7 @@ import os
 import random
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -735,6 +736,7 @@ class TransferTests(unittest.TestCase):
 
     def setUp(self):
         Site.failing, Site.refusals, Site.largest, Site.requests = {}, {}, None, []
+        checked.clear()
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
@@ -751,8 +753,8 @@ class TransferTests(unittest.TestCase):
                 mock.patch.object(native, 'report', lambda _, event: self.events.append(event), create=True):
             return json.loads(wrath_worker.download(json.dumps(request)))
 
-    def measure(self, path):
-        request = dict(operation='measure', url=self.base + path, kind='video', quality=0, options={}, signIn={},
+    def measure(self, path, kind='video'):
+        request = dict(operation='measure', url=self.base + path, kind=kind, quality=0, options={}, signIn={},
                        cache=str(self.folder / 'cache'))
         with mock.patch.object(native, 'context', lambda: None, create=True):
             reply = json.loads(wrath_worker.extract(json.dumps(request)))
@@ -782,6 +784,50 @@ class TransferTests(unittest.TestCase):
         self.assertEqual(plan['tracks'][0]['bytes'], 200_000)
         resolved = next(event for event in map(json.loads, self.events) if event['type'] == 'resolved')
         self.assertEqual(resolved['plan']['tracks'][0]['estimate'], 200_000)
+
+    def test_measures_the_audio_inside_a_video_from_its_index(self):
+        def box(kind, *parts):
+            body = b''.join(parts)
+            return struct.pack('>I4s', len(body) + 8, kind) + body
+
+        def track(kind, table):
+            return box(b'trak', box(b'mdia', box(b'hdlr', bytes(8), kind, bytes(12)),
+                                    box(b'minf', box(b'stbl', box(b'stsz', bytes(4), table)))))
+        video = track(b'vide', struct.pack('>5I', 0, 3, 9000, 9000, 9000))
+        audio = track(b'soun', struct.pack('>4I', 0, 2, 30_000, 20_000))
+        # The index comes last, behind a part with a 64-bit length.
+        media = struct.pack('>I4sQ', 1, b'mdat', 500_016) + bytes(500_000)
+        file = box(b'ftyp', b'isom') + media + box(b'moov', box(b'mvhd', bytes(100)), video, audio)
+        with mock.patch.object(Site, 'VIDEO', file):
+            self.check('/video.mp4')
+            Site.requests = []
+            self.assertEqual(self.measure('/video.mp4', kind='audio'), 50_000 + 2 * 4 + 1000)
+            self.assertEqual(self.measure('/video.mp4'), len(file))
+            # Only the headers of its three parts, and the index.
+            asked = [piece for _, piece in Site.requests if piece]
+            self.assertEqual(len(asked), 4)
+            self.measure('/video.mp4', kind='audio')
+            self.assertEqual(len([piece for _, piece in Site.requests if piece]), 4)
+        same = track(b'soun', struct.pack('>2I', 100, 5))
+        self.assertEqual(sizes.audio_bytes(same), 500 + 5 * 4 + 1000)
+        self.assertIsNone(sizes.audio_bytes(video))
+
+    def test_an_unreadable_index_leaves_the_size_unknown(self):
+        self.check('/video.mp4')
+        self.assertIsNone(self.measure('/video.mp4', kind='audio'))
+
+    def test_streams_come_in_several_pieces_unless_the_site_refuses(self):
+        used = []
+        track = wrath_worker._download_track
+
+        def record(ydl, *args):
+            used.append(ydl.params['concurrent_fragment_downloads'])
+            if len(used) == 1:
+                raise wrath_worker.LinkRefused('refused')
+            return track(ydl, *args)
+        with mock.patch.object(wrath_worker, '_download_track', record):
+            self.assertEqual(self.saved(self.download('/video.m3u8', parallel=0)), b''.join(Site.SEGMENTS))
+        self.assertEqual(used, [4, 1])
 
     def test_asks_again_where_only_the_first_byte_is_offered(self):
         answers = {'HEAD': (200, {'Content-Length': '0'}), 'GET': (206, {'Content-Range': 'bytes 0-0/5000'})}

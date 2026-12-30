@@ -59,6 +59,8 @@ INSPECTION_TIMEOUT = 10
 DOWNLOAD_TIMEOUT = 12
 # How often one track may start a new session with the site after its link is refused.
 LINK_REFRESHES = 5
+# How many pieces of a stream to fetch at once unless Settings says otherwise.
+STREAM_PIECES = 4
 # YouTube at times refuses requests for its usual 10 MB, while still answering ones this small.
 PIECE_SIZE = 1 << 20
 # Sites whose posts hold photos or a video, and that don't mind being asked for both at once.
@@ -109,8 +111,8 @@ def request_options(data, logger):
         result['socket_timeout'] = DOWNLOAD_TIMEOUT
         # A stream with a missing piece must fail rather than be saved with a gap.
         result['skip_unavailable_fragments'] = False
-        # Pieces of a split file or stream to fetch at once.
-        result['concurrent_fragment_downloads'] = min(8, max(1, int(data.get('parallel') or 1)))
+        # Pieces of a stream to fetch at once. Without a choice in Settings, sites send a few several times faster.
+        result['concurrent_fragment_downloads'] = min(8, max(1, int(data.get('parallel') or STREAM_PIECES)))
         # Ten retries each: about 45 seconds for a lost connection, and 17 for a piece the site refuses.
         result['retry_sleep_functions'] = {'http': retry_wait(logger.context, 8),
                                            'fragment': retry_wait(logger.context, 2)}
@@ -137,8 +139,9 @@ def _subtitles(info, data, ydl):
 
 
 @contextmanager
-def _open(params, cookies, ydl_class=imitation.Session):
-    with ydl_class(params) as ydl:
+def _open(params, cookies, ydl_class=imitation.Session, *, reads_links=True):
+    """`reads_links` is off for a session that only makes requests, which spares it loading every site's extractor."""
+    with ydl_class(params, auto_init=reads_links) as ydl:
         for cookie in cookies:
             ydl.cookiejar.set_cookie(cookie)
         yield ydl
@@ -250,17 +253,23 @@ def _measure(data):
     if not check:
         return None
     params, _ = request_options(data, QuietLogger())
-    with _open(params, check.cookies) as ydl:
+    with _open(params, check.cookies, reads_links=False) as ydl:
         # The same choice as the download's, among the same formats.
         formats = [dict(fmt) for fmt in check.info.get('formats') or [check.info]]
         chosen = ydl._select_formats(formats, ydl.build_format_selector(params['format']))
         tracks = selected_formats(chosen[-1]) if chosen else []
-        if not tracks or (data['kind'] == 'audio' and any(fmt.get('vcodec') != 'none' for fmt in tracks)):
+        if not tracks:
             return None
-        found = sizes.of_tracks(ydl, tracks)
-        for fmt, size in zip(tracks, found, strict=True):
+        audio_only = data['kind'] == 'audio'
+
+        def key(fmt):
+            return fmt.get('format_id'), audio_only
+        # Every quality of a video comes with the same audio, which only has to be asked for once.
+        waiting = [fmt for fmt in tracks if key(fmt) not in check.sizes]
+        for fmt, size in zip(waiting, sizes.of_tracks(ydl, waiting, audio_only=audio_only), strict=True):
             if size:
-                check.sizes[fmt.get('format_id')] = size.download
+                check.sizes[key(fmt)] = size
+        found = [check.sizes.get(key(fmt)) for fmt in tracks]
         return sum(size.file for size in found) if all(found) else None
 
 
@@ -413,28 +422,30 @@ def _download_track(ydl, info, fmt, filename, context):
     return dict(url=Path(filename).as_uri(), bytes=os.path.getsize(filename))
 
 
-def _download_tracks(url, connect, directory, progress, session, *, reused=False):  # noqa: PLR0913
+def _download_tracks(url, connect, directory, progress, session, *, reused, splits_files):  # noqa: PLR0913
     """Downloads every selected track. A site can refuse a media link partway: YouTube limits some sessions, and
     links expire. A new session (`connect`) then checks the page again, because new links from the same session are
     refused too. The track continues from its partial file, in smaller requests.
 
+    `splits_files` also fetches YouTube's files in pieces, which it sometimes refuses.
     `reused` links come from the link check, so any error may only mean that they are too old by now."""
     context = progress.context
     ydl, info = session
     pause = retry_wait(context, 8)
     formats = selected_formats(info)
     filenames = [_track_filename(directory, index, fmt) for index, fmt in enumerate(formats)]
-    parallel = ydl.params['concurrent_fragment_downloads'] > 1
     refused = False
     tracks = []
     for index, filename in enumerate(filenames):
         for attempt in range(LINK_REFRESHES + 1):
             checkpoint(context)
             fmt = formats[index]
-            pieces = _in_pieces(fmt, filename) if parallel else None
+            pieces = _in_pieces(fmt, filename) if splits_files else None
             size = fmt['filesize'] if pieces else None
             if refused:
                 fmt = _smaller_requests(fmt)
+                if not splits_files:
+                    ydl.params['concurrent_fragment_downloads'] = 1
             progress.start(index, fmt, size)
             try:
                 track = _download_track(ydl, info, pieces or fmt, filename, context)
@@ -495,7 +506,8 @@ def download(request):
                     check = None
             if not check:
                 ydl, info = imitation.attempt(data['url'], connect)
-            progress.measured = check.sizes if check else {}
+            measured = check.sizes if check else {}
+            progress.measured = {format_id: size.download for (format_id, _), size in measured.items()}
             plan = make_plan(info, progress.measured)
             formats = selected_formats(info)
             if any(not supported_format(fmt) for fmt in formats):
@@ -511,7 +523,7 @@ def download(request):
             progress.needed = sponsors
             sessions.enter_context(_alongside(lambda: _report_sizes(ydl, plan, formats, context), context))
             plan['tracks'] = _download_tracks(data['url'], connect, directory, progress, (ydl, info),
-                                              reused=check is not None)
+                                              reused=check is not None, splits_files=(data.get('parallel') or 1) > 1)
             plan['sponsorSegments'] = sponsors.result()
             plan.update(subtitles.result())
             plan['warnings'] = logger.warnings

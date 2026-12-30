@@ -6,6 +6,7 @@ from types import MappingProxyType
 
 from .posts import chapters, post_text
 from .runtime import NO_INFO, check_cancelled
+from .sizes import has_index
 from .subtitles import subtitle_catalog
 from .urls import thumbnail_url
 
@@ -192,8 +193,9 @@ def _choice(ydl, formats, combination, duration):
     whole = kind == 'video' or all(f.get('vcodec') == 'none' for f in tracks)
     return dict(kind=kind, quality=height, videoCodec=video, audioCodec=audio,
                 estimatedBytes=size if size is not None and 0 < size < 2**63 else None,
-                # Otherwise it can be measured, except for the audio inside a video.
-                exactSize=not whole or all(_positive(f.get('filesize')) for f in tracks))
+                # Otherwise it can be measured, as can the audio inside an MP4.
+                exactSize=all(_positive(f.get('filesize')) for f in tracks) if whole
+                else not all(has_index(f) for f in tracks))
 
 
 def codec_availability(info, ydl):

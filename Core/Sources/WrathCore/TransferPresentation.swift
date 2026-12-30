@@ -55,6 +55,21 @@ public enum TransferLabels {
         count == 0 ? "0 KB" : ByteCountFormatter.string(fromByteCount: count, countStyle: .file)
     }
 
+    /// "≈ 42 MB", or "9–23 MB" when it could be anything in between.
+    public static func estimate(_ range: ClosedRange<Int64>) -> String {
+        guard range.lowerBound < range.upperBound else { return "≈ " + bytes(range.lowerBound) }
+        // Both in the unit of the larger one, and no finer than the guess is.
+        let (scale, unit) =
+            switch range.upperBound {
+            case 1_000_000_000...: (1e9, "GB")
+            case 1_000_000...: (1e6, "MB")
+            default: (1e3, "KB")
+            }
+        let (low, high) = (Double(range.lowerBound) / scale, Double(range.upperBound) / scale)
+        let format = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(high < 10 ? 1 : 0))
+        return "\(low.formatted(format))–\(high.formatted(format)) \(unit)"
+    }
+
     /// How much there is to download: "42 MB", or "≈ 42 MB" while the website hasn't said.
     public static func total(_ count: Int64, isEstimate: Bool) -> String {
         (isEstimate ? "≈ " : "") + bytes(count)

@@ -7,7 +7,7 @@ struct SettingsView: View {
     @AppStorage(PreferenceKey.notifyWhenFinished) private var notifyWhenFinished = true
     @AppStorage(PreferenceKey.afterDownload) private var afterDownload = AfterDownload.off
     @AppStorage(PreferenceKey.backgroundMode) private var backgroundMode = BackgroundMode.initial
-    @AppStorage(PreferenceKey.parallelPieces) private var parallelPieces = 1
+    @AppStorage(PreferenceKey.parallelPieces) private var parallelPieces = 0
     @State private var notificationsDenied = false
     @State private var photosDenied = false
     @Environment(\.scenePhase) private var scenePhase
@@ -77,13 +77,14 @@ struct SettingsView: View {
                 }
                 Section {
                     Picker("Parallel downloading", selection: $parallelPieces) {
+                        Text("Automatic").tag(0)
                         Text("Off").tag(1)
                         Text("4 pieces").tag(4)
                         Text("8 pieces").tag(8)
                     }
                 } footer: {
                     Text(
-                        "Downloads several pieces of a file at once, which is usually faster. Works with YouTube and streamed video. If a site refuses downloads, turn it off."
+                        "Downloads several pieces of a video at once, which is usually faster. Automatic does this for streamed video. Choose a number to include YouTube, or Off if a site refuses downloads."
                     )
                 }
                 Section {

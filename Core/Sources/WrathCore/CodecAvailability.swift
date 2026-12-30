@@ -277,17 +277,21 @@ public struct CodecAvailability: Codable, Equatable, Sendable {
             videoCodec: kind == .audio ? .automatic : options.videoCodec, audioCodec: options.audioCodec,
             audioTrack: track?.id)
     }
-    public func estimatedSize(kind: MediaKind, quality: Quality, options: DownloadOptions) -> Int64? {
-        let standard = choice(options, kind: kind, quality: quality)?.estimatedBytes
-        if let format = conversion(options, kind: kind) {
-            let track = effectiveAudioTrack(options)
-            // Where the website doesn't say: Opus is always 48 kHz, and the others mostly this.
-            let rate = track.map { $0.sampleRate ?? ($0.codec == "opus" ? 48_000 : 44_100) }
-            return duration.flatMap {
-                format.estimatedBytes(
-                    seconds: $0, bitrate: options.mp3Bitrate, sampleRate: rate, channels: track?.channels)
-            }
+    /// About how large the saved file will be. The ends only differ where nobody can know before converting it.
+    public func estimatedSize(kind: MediaKind, quality: Quality, options: DownloadOptions) -> ClosedRange<Int64>? {
+        guard let format = conversion(options, kind: kind) else {
+            return estimatedDownload(kind: kind, quality: quality, options: options).map { $0...$0 }
         }
+        let track = effectiveAudioTrack(options)
+        // Where the website doesn't say: Opus is always 48 kHz, and the others mostly this.
+        let rate = track.map { $0.sampleRate ?? ($0.codec == "opus" ? 48_000 : 44_100) }
+        return duration.flatMap {
+            format.estimatedBytes(
+                seconds: $0, bitrate: options.mp3Bitrate, sampleRate: rate, channels: track?.channels)
+        }
+    }
+    private func estimatedDownload(kind: MediaKind, quality: Quality, options: DownloadOptions) -> Int64? {
+        let standard = choice(options, kind: kind, quality: quality)?.estimatedBytes
         guard let track = selectedAudioTrack(options) else { return standard }
         if kind == .audio { return track.estimatedBytes }
         // Swap the best track's share of the estimate for the chosen one.

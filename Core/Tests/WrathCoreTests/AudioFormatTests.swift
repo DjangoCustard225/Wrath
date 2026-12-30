@@ -105,8 +105,11 @@ import Testing
 
     @Test func estimatesConvertedSizes() {
         var options = DownloadOptions()
-        func size(_ tracks: [AudioTrackChoice], duration: Double? = 100) -> Int64? {
+        func sizes(_ tracks: [AudioTrackChoice], duration: Double? = 100) -> ClosedRange<Int64>? {
             availability(tracks, duration: duration).estimatedSize(kind: .audio, quality: .best, options: options)
+        }
+        func size(_ tracks: [AudioTrackChoice], duration: Double? = 100) -> Int64? {
+            sizes(tracks, duration: duration)?.lowerBound
         }
         #expect(size([opus]) == 900)
         options.audioFormat = .mp3
@@ -115,6 +118,9 @@ import Testing
         #expect(size([opus]) == 1_600_000)
         // An MP3 is copied, whatever the bitrate chosen.
         #expect(size([AudioTrackChoice(id: "0", codec: "mp3", bitrate: 128, estimatedBytes: 700)]) == 900)
+        // How far FLAC shrinks depends on the sound.
+        options.audioFormat = .flac
+        #expect(sizes([opus]) == 4_800_000...14_400_000)
         // The original of a codec without a file of its own is converted too.
         options.audioFormat = .original
         #expect(size([AudioTrackChoice(id: "0", codec: "vorbis", channels: 2, estimatedBytes: 700)]) ?? 0 > 900)

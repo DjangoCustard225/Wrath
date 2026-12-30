@@ -98,7 +98,7 @@ import Testing
         var options = DownloadOptions()
         options.videoCodec = .h264
         options.audioCodec = .aac
-        #expect(availability.estimatedSize(kind: .video, quality: .fullHD, options: options) == 42)
+        #expect(availability.estimatedSize(kind: .video, quality: .fullHD, options: options) == 42...42)
         #expect(availability.supports(kind: .video, quality: .fullHD, options: options))
         #expect(!availability.supports(kind: .video, quality: .hd, options: options))
     }
