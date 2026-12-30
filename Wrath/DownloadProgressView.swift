@@ -9,6 +9,8 @@ struct DownloadProgressView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var transferring: Bool { item.job.state == .downloading }
+    /// Working, rather than paused or over.
+    private var isMoving: Bool { item.job.state.isActive && !item.isPaused }
     private var status: String {
         if item.isPaused { return "Paused" }
         return switch item.job.state {
@@ -98,21 +100,21 @@ struct DownloadProgressView: View {
                         Spacer(minLength: 12)
                         if item.progressKnown {
                             progressLabel
-                        } else if !item.isPaused {
+                        } else if isMoving {
                             ProgressView().controlSize(.small).accessibilityLabel(status)
                         }
                     }
                 }
-                if item.progressKnown {
-                    ProgressView(value: item.clampedProgress)
+                if item.progressKnown || item.job.state == .completed {
+                    ProgressView(value: item.job.state == .completed ? 1 : item.clampedProgress)
                         .progressViewStyle(.linear).tint(.orange)
                         .animation(reduceMotion ? nil : .linear(duration: 0.25), value: item.progress)
                         .accessibilityLabel(status + " progress")
                         .accessibilityIdentifier("download-progress-bar")
-                } else if item.isPaused {
+                } else if !isMoving {
                     Capsule().fill(Color.orange.opacity(0.16)).frame(height: 5)
-                        .accessibilityElement().accessibilityLabel("Paused progress")
-                        .accessibilityValue("Paused; total unavailable")
+                        .accessibilityElement().accessibilityLabel(status + " progress")
+                        .accessibilityValue("Total unavailable")
                         .accessibilityIdentifier("download-progress-bar")
                 } else {
                     IndeterminateDownloadBar()
@@ -146,7 +148,7 @@ struct DownloadProgressView: View {
     private var timeMetric: some View {
         DownloadMetric(
             title: "Time left", symbol: "clock",
-            value: item.progressKnown ? item.eta.flatMap { MediaLabels.shortETA($0) } ?? "—" : "—")
+            value: item.progressKnown ? item.eta.flatMap { TransferLabels.timeLeft($0) } ?? "—" : "—")
     }
 
     private var mediaHeader: some View {
@@ -217,10 +219,11 @@ extension JobItem {
         return job.title
     }
     var downloadArtwork: URL? { job.thumbnail ?? job.codecAvailability?.thumbnail }
-    /// Who published it, or the website when the source names nobody.
+    /// Who published it, or the website when the source names nobody. Nil while the title is the website's name too.
     var downloadSource: String? {
         let author = [job.author, job.codecAvailability?.author ?? ""].first { !$0.isEmpty }
-        return author ?? job.sourceURL.siteName
+        let source = author ?? job.sourceURL.siteName
+        return source == downloadTitle ? nil : source
     }
     var downloadQuality: String {
         switch job.kind {
@@ -236,7 +239,8 @@ extension JobItem {
         }
     }
     private var galleryKind: String {
-        job.codecAvailability?.gallery?.videos ?? 0 > 0 ? "Photos and videos" : "Photos"
+        guard let gallery = job.codecAvailability?.gallery, gallery.videos > 0 else { return "Photos" }
+        return gallery.videos == gallery.count ? "Videos" : "Photos and videos"
     }
     var downloadFormat: String {
         (job.kind == .images ? galleryKind : job.kind.rawValue.capitalized) + " · " + downloadQuality

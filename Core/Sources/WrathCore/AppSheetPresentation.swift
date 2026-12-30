@@ -2,7 +2,7 @@ import Foundation
 
 public enum AppSheet: Equatable, Identifiable, Sendable {
     case addLink
-    /// The add-link screen with a link filled in, from a reconnect retry or the share sheet.
+    /// The add-link screen with a link filled in, from the share sheet.
     case prefilledLink(SharedLink)
     case download(UUID)
     case login(Website)

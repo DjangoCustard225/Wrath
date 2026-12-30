@@ -60,7 +60,7 @@ struct ShareView: View {
         }
     }
 
-    /// Download Now takes the lead; the two buttons stay separate, with room between them. A playlist's videos are
+    /// Download now takes the lead; the two buttons stay separate, with room between them. A playlist's videos are
     /// chosen in Wrath.
     private func actions(for link: URL) -> some View {
         // Next to each other on an iPhone held sideways, which has little height.
@@ -70,7 +70,7 @@ struct ShareView: View {
                 Button {
                     open(link, preset(startNow: false))
                 } label: {
-                    Label("Choose Videos in Wrath", systemImage: "checklist")
+                    Label("Choose videos in Wrath", systemImage: "checklist")
                         .font(.headline).frame(maxWidth: .infinity, minHeight: 28)
                 }
                 .buttonStyle(.borderedProminent)
@@ -87,14 +87,14 @@ struct ShareView: View {
         Button {
             open(link, preset(startNow: true))
         } label: {
-            Label("Download Now", systemImage: "arrow.down.circle.fill")
+            Label("Download now", systemImage: "arrow.down.circle.fill")
                 .font(.headline).frame(maxWidth: .infinity, minHeight: 28)
         }
         .buttonStyle(.borderedProminent)
         Button {
             open(link, preset(startNow: false))
         } label: {
-            Text("More Options in Wrath").font(.headline).frame(maxWidth: .infinity, minHeight: 28)
+            Text("More options in Wrath").font(.headline).frame(maxWidth: .infinity, minHeight: 28)
         }
         .secondaryAction()
     }

@@ -58,7 +58,7 @@ struct LinkSourceCard: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Media link").font(.headline)
-                    Text(url?.host() ?? "Video, audio, or photos from a link")
+                    Text(url?.siteName ?? "Video, audio, or photos from a link")
                         .font(.subheadline).foregroundStyle(.secondary)
                         .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 }
@@ -117,14 +117,17 @@ struct GalleryCard: View {
     let gallery: GalleryInfo
 
     var body: some View {
-        DetailCardSection(title: gallery.videos > 0 ? "Photos and videos" : "Photos") {
+        let photos = gallery.count - gallery.videos
+        DetailCardSection(title: gallery.videos == 0 ? "Photos" : photos == 0 ? "Videos" : "Photos and videos") {
             VStack(alignment: .leading, spacing: 14) {
-                LabeledContent("Photos", value: String(gallery.count - gallery.videos))
-                if gallery.videos > 0 {
+                if photos > 0 {
+                    LabeledContent("Photos", value: String(photos))
                     Divider()
-                    LabeledContent("Videos", value: String(gallery.videos))
                 }
-                Divider()
+                if gallery.videos > 0 {
+                    LabeledContent("Videos", value: String(gallery.videos))
+                    Divider()
+                }
                 LabeledContent("Quality", value: "Original")
                 Divider()
                 Text("Saved together as one gallery in Library. Size is available after downloading.")

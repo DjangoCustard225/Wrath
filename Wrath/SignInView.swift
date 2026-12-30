@@ -66,6 +66,9 @@ import WrathCore
                         Image(systemName: "lock.shield")
                         Text(currentHost ?? site.loginURL.host ?? "Website")
                             .lineLimit(1)
+                        Spacer(minLength: 8)
+                        // Up here so that the page below doesn't move with every load.
+                        ProgressView().controlSize(.mini).opacity(loading ? 1 : 0).accessibilityHidden(!loading)
                     }
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -93,7 +96,6 @@ import WrathCore
                     }
                     .frame(maxWidth: .infinity).padding(16)
                 }
-                if loading { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 3) }
                 SignInWebView(
                     site: site, browser: browser, loading: $loading, host: $currentHost, failure: $browserError
                 )

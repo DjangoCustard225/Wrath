@@ -96,7 +96,7 @@ public protocol AppPINHashing: Sendable {
         } catch {
             storageUnavailable = true
             state = .locked
-            message = "Secure app lock storage is unavailable. Unlock your device and try again."
+            message = "Secure App Lock storage is unavailable. Unlock your device and try again."
         }
         invalidateGrants()
     }
@@ -116,7 +116,7 @@ public protocol AppPINHashing: Sendable {
         invalidateGrants()
         isBusy = false
         state = .locked
-        message = storageUnavailable ? "Secure app lock storage is unavailable. Try again." : nil
+        message = storageUnavailable ? "Secure App Lock storage is unavailable. Try again." : nil
         biometricAttempted = false
     }
 
@@ -249,7 +249,7 @@ public protocol AppPINHashing: Sendable {
             return false
         }
         guard canRecover else {
-            message = "Set a device passcode in iOS Settings before enabling app lock."
+            message = "Set a device passcode in iOS Settings before enabling App Lock."
             return false
         }
         let operation = revision
@@ -269,7 +269,7 @@ public protocol AppPINHashing: Sendable {
             return true
         } catch {
             guard revision == operation else { return false }
-            message = "Could not save the PIN securely. Your previous app lock settings have been kept."
+            message = "Could not save the PIN securely. Your previous App Lock settings have been kept."
             isBusy = false
             return false
         }
@@ -285,7 +285,7 @@ public protocol AppPINHashing: Sendable {
             invalidateGrants()
             return true
         } catch {
-            message = "Could not disable app lock securely. Your PIN is still required."
+            message = "Could not disable App Lock securely. Your PIN is still required."
             return false
         }
     }
@@ -306,7 +306,7 @@ public protocol AppPINHashing: Sendable {
             invalidateGrants()
             return true
         } catch {
-            message = "Could not save app lock settings. Your previous settings have been kept."
+            message = "Could not save App Lock settings. Your previous settings have been kept."
             return false
         }
     }
@@ -322,7 +322,7 @@ public protocol AppPINHashing: Sendable {
     private func failClosed() {
         storageUnavailable = true
         state = .locked
-        message = "Secure app lock storage is unavailable. Unlock your device and try again."
+        message = "Secure App Lock storage is unavailable. Unlock your device and try again."
         invalidateGrants()
     }
 

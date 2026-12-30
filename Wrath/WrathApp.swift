@@ -36,15 +36,16 @@ struct WrathRoot: View {
     @State private var handoff = LinkHandoff.shared
     @State private var cover = FullScreenCover.shared
     @State private var progressItem: JobItem?
-    @State private var reconnectURL: URL?
-    @State private var reconnectRevision: UUID?
+    @State private var sheets = ScreenSheets.shared
+    /// The failed download that a sign-in is for, and the saved sign-ins before it.
+    @State private var reconnecting: (item: JobItem, revision: UUID)?
     /// The Live Activity was tapped while Wrath was locked; show progress once it unlocks.
     @State private var progressAfterUnlock = false
     var body: some View {
         TabView(selection: $tab) {
             DownloadsView(
                 store: store, add: { presentation.present(.addLink) },
-                showProgress: showProgress
+                showProgress: showProgress, signIn: signIn(for:)
             )
             .tabItem { Label("Downloads", systemImage: "arrow.down.circle") }.tag(AppTab.downloads)
             LibraryView(store: store)
@@ -52,8 +53,8 @@ struct WrathRoot: View {
             SettingsView(store: store)
                 .tabItem { Label("Settings", systemImage: "gearshape") }.tag(AppTab.settings)
         }
-        // The empty Downloads screen has nothing to scroll, which is what brings a small tab bar back.
-        .wrathMinimizeTabs(tab != .downloads || store.addsToUpNext || !store.failed.isEmpty)
+        // The Downloads screen seldom has enough to scroll, which is what brings a small tab bar back.
+        .wrathMinimizeTabs(tab != .downloads)
         .wrathSoftScrollEdges()
         .sheet(
             item: Binding(get: { presentation.sheet }, set: { if $0 == nil { presentation.dismiss() } }),
@@ -89,26 +90,24 @@ struct WrathRoot: View {
             isPresented: Binding(
                 get: {
                     lock.isUnlocked && store.message != nil && presentation.sheet == nil && !presentation.isDismissing
-                        && !cover.isOpen
+                        && !cover.isOpen && sheets.isEmpty
                 },
                 set: {
                     if !$0 {
                         store.message = nil
-                        store.failedSignInLink = nil
+                        store.failedForSignIn = nil
                     }
                 })
         ) {
-            if let url = store.failedSignInLink, let site = Website(for: url) {
-                Button("Sign In to \(site.name)") {
-                    reconnectURL = url
-                    reconnectRevision = SignInStore.shared.revision
+            if let item = store.failedForSignIn, let site = item.signInSite {
+                Button("Sign in to \(site.name)") {
                     store.message = nil
-                    presentation.present(.login(site))
+                    signIn(for: item)
                 }
             }
             Button("OK") {
                 store.message = nil
-                store.failedSignInLink = nil
+                store.failedForSignIn = nil
             }
         } message: {
             Text(store.message ?? "")
@@ -145,6 +144,13 @@ struct WrathRoot: View {
         presentation.present(.download(id))
     }
 
+    /// Opens the sign-in page of a failed download's website. Once signed in, the download goes on.
+    private func signIn(for item: JobItem) {
+        guard let site = item.signInSite else { return }
+        reconnecting = (item, SignInStore.shared.revision)
+        presentation.present(.login(site))
+    }
+
     /// Shows the running download, as when its Live Activity is tapped.
     private func showActiveProgress() {
         progressAfterUnlock = !lock.isUnlocked
@@ -164,19 +170,14 @@ struct WrathRoot: View {
     }
 
     private func sheetDismissed() {
-        let changed = reconnectRevision != nil && SignInStore.shared.revision != reconnectRevision
-        let link = reconnectURL
-        reconnectURL = nil
-        reconnectRevision = nil
+        let signedIn = reconnecting.flatMap { $0.revision != SignInStore.shared.revision ? $0.item : nil }
+        reconnecting = nil
         presentation.didDismiss()
         switch presentation.sheet {
         case .download: break
         default: progressItem = nil
         }
-        if changed, let link, presentation.sheet == nil {
-            store.failedSignInLink = nil
-            presentLink(SharedLink(url: link))
-        }
+        if let signedIn, presentation.sheet == nil { store.retryAfterSignIn(signedIn) }
     }
 
     /// Opens a link from the share sheet or the clipboard once Wrath is unlocked.
@@ -185,14 +186,14 @@ struct WrathRoot: View {
         presentLink(link)
     }
 
-    /// Download Now was used on a link that turned out to hold several videos.
+    /// Download now was used on a link that turned out to hold several videos.
     private func chooseVideos() {
         guard lock.isUnlocked, let url = store.linkWithSeveralVideos else { return }
         store.linkWithSeveralVideos = nil
         presentLink(SharedLink(url: url))
     }
 
-    /// Download Now starts the download straight away, or adds it to Up Next; other links open the
+    /// Download now starts the download straight away, or adds it to Up Next; other links open the
     /// add-link screen on their options.
     private func presentLink(_ link: SharedLink) {
         cover.close {

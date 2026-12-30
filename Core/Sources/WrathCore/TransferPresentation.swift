@@ -49,6 +49,22 @@ extension FormatStyle where Self == FloatingPointFormatStyle<Double>.Percent {
     public static var progress: Self { .percent.precision(.fractionLength(0)).rounded(rule: .down) }
 }
 
+public enum TransferLabels {
+    /// "3.4 MB". ByteCountFormatter alone would say "Zero KB".
+    public static func bytes(_ count: Int64) -> String {
+        count == 0 ? "0 KB" : ByteCountFormatter.string(fromByteCount: count, countStyle: .file)
+    }
+
+    /// "≈ 5 min" or "≈ 1 hr 10 min". Nil when the time isn't known.
+    public static func timeLeft(_ seconds: Double) -> String? {
+        guard seconds.isFinite, seconds > 0, seconds < 1e9 else { return nil }
+        if seconds < 60 { return "< 1 min" }
+        let (hours, minutes) = Int(ceil(seconds / 60)).quotientAndRemainder(dividingBy: 60)
+        let parts = [hours > 0 ? "\(hours) hr" : nil, minutes > 0 ? "\(minutes) min" : nil]
+        return "≈ " + parts.compactMap { $0 }.joined(separator: " ")
+    }
+}
+
 public enum DownloadWarnings {
     public static func appending(_ warning: String, to current: String?) -> String {
         var parts = (current ?? "").components(separatedBy: " · ").filter { !$0.isEmpty }
@@ -60,12 +76,18 @@ public enum DownloadWarnings {
     }
     private static let savedInWrath = "Saved in Wrath’s own folder"
 
+    /// Whether part of a post is missing.
+    public static func lacksAttachments(_ warning: String?) -> Bool {
+        warning?.contains(someAttachments) == true
+    }
+    private static let someAttachments = "Some attachments were not included"
+
     /// What a saved file lacks, in a few words. Nil for the extractor's own notes, which don't mean that anything
     /// is missing.
     public static func summary(_ warning: String?) -> String? {
         guard let warning else { return nil }
         if warning.contains("Saved images only;") { return "Photos only" }
-        if warning.contains("Some attachments were not included") { return "Some attachments not saved" }
+        if lacksAttachments(warning) { return "Some attachments not saved" }
         var missing: [String] = []
         if warning.contains("Saved without thumbnail") { missing.append("thumbnail") }
         if warning.contains("Saved without subtitles") { missing.append("subtitles") }

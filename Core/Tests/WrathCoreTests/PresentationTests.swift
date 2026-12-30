@@ -91,6 +91,27 @@ import Testing
     }
 }
 
+@Suite struct TransferLabelTests {
+    @Test(
+        arguments: [
+            (30.0, "< 1 min"), (60, "≈ 1 min"), (61, "≈ 2 min"), (3_590, "≈ 1 hr"), (3_660, "≈ 1 hr 1 min"),
+            (7_200, "≈ 2 hr"), (0, nil), (.infinity, nil),
+        ] as [(Double, String?)])
+    func saysHowLongIsLeft(seconds: Double, label: String?) {
+        #expect(TransferLabels.timeLeft(seconds) == label)
+    }
+
+    @Test func nothingYetIsANumber() {
+        #expect(TransferLabels.bytes(0) == "0 KB")
+    }
+
+    @Test func onlyMissingAttachmentsAreCalledMissing() {
+        let elsewhere = DownloadWarnings.savedInWrath(insteadOf: "Drive")
+        #expect(!DownloadWarnings.lacksAttachments(elsewhere) && !DownloadWarnings.lacksAttachments(nil))
+        #expect(DownloadWarnings.lacksAttachments("Some attachments were not included · " + elsewhere))
+    }
+}
+
 @Suite struct BackgroundDownloadProgressTests {
     private func downloading(known: Bool = true, paused: Bool = false, hide: Bool = false) -> BackgroundDownloadProgress
     {

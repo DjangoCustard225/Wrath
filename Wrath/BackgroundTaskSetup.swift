@@ -8,7 +8,7 @@ enum BackgroundTaskSetup {
     static let prefix = BackgroundTaskIdentity.prefix(bundleIdentifier: Bundle.main.bundleIdentifier)
 
     static let unpermittedNotice =
-        "Background downloading needs a one-time fix for this install. Keep Wrath open for this download, then see Settings › Background Downloads."
+        "Background downloading needs a one-time fix for this install. Keep Wrath open for this download, then see Settings › Background downloads."
 
     static func permits(_ identifier: String) -> Bool {
         let permitted = Bundle.main.object(forInfoDictionaryKey: BackgroundTaskIdentity.infoKey) as? [String] ?? []

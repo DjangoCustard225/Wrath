@@ -141,6 +141,8 @@ public struct DownloadJob: Identifiable, Codable, Sendable {
     public var totalBytes: Int64 = 0
     public var speed: Double = 0
     public var error: String?
+    /// It failed because the website asked for an account.
+    public var needsSignIn: Bool?
     public var warning: String?
     public var filename: String?
     public var created = Date()
@@ -175,7 +177,7 @@ public struct DownloadJob: Identifiable, Codable, Sendable {
         sourceURL = url
         self.kind = kind
         self.quality = quality
-        title = url.host ?? "New download"
+        title = url.siteName ?? "New download"
         self.options = options
     }
 }
@@ -192,6 +194,8 @@ public enum LinkInput {
     private static let captionSites = [
         "youtube.com", "youtu.be", "youtube-nocookie.com", "instagram.com", "instagr.am", "tiktok.com", "facebook.com",
         "fb.com", "fb.watch", "x.com", "twitter.com", "t.co", "reddit.com", "redd.it", "threads.com", "threads.net",
+        "soundcloud.com", "pinterest.com", "pin.it", "bilibili.com", "b23.tv", "twitch.tv", "vimeo.com", "snapchat.com",
+        "tumblr.com", "bsky.app",
     ]
 
     public static func parse(_ text: String) -> URL? {
@@ -249,16 +253,32 @@ public enum LinkInput {
         return result
     }
 
-    /// The same for every address of a page: its mobile and desktop versions, and any link to a YouTube video.
+    /// The same for every address of a page: its mobile and desktop versions, any link to a YouTube video, and links
+    /// that only differ in who shared them.
     public static func page(of link: URL) -> String {
         if let video = YouTubeLink.videoID(link) { return "youtube:" + video }
         guard var parts = URLComponents(url: link, resolvingAgainstBaseURL: false), let host = parts.host?.lowercased()
         else { return link.absoluteString }
         let version = ["www.", "m.", "mobile."].first { host.hasPrefix($0) } ?? ""
+        let site = String(host.dropFirst(version.count))
         parts.scheme = nil
-        parts.host = String(host.dropFirst(version.count))
+        parts.host = movedSites[site] ?? site
         if parts.percentEncodedPath.hasSuffix("/") { parts.percentEncodedPath.removeLast() }
+        let kept = site.isHost(in: sitesWithPlainAddresses) ? [] : parts.queryItems?.filter { !isAboutSharing($0.name) }
+        parts.queryItems = kept?.isEmpty == false ? kept : nil
         return parts.string ?? link.absoluteString
+    }
+
+    /// Sites that go by two names.
+    private static let movedSites = ["twitter.com": "x.com", "threads.net": "threads.com"]
+    /// Sites whose posts are named by the address alone. What follows a "?" says who shared it, and changes every time.
+    private static let sitesWithPlainAddresses = [
+        "instagram.com", "tiktok.com", "x.com", "twitter.com", "threads.com", "threads.net", "bsky.app",
+    ]
+
+    private static func isAboutSharing(_ parameter: String) -> Bool {
+        parameter.hasPrefix("utm_")
+            || ["si", "igsh", "fbclid", "gclid", "mibextid", "rdid", "share_url", "share_id", "rdt"].contains(parameter)
     }
 
     /// Punctuation that ends a sentence around a link rather than belonging to it.
@@ -266,11 +286,18 @@ public enum LinkInput {
 
     /// An http(s) link with a host and no embedded credentials, assuming https when the scheme is missing.
     private static func webURL(_ candidate: String) -> URL? {
-        let normalized = candidate.contains("://") ? candidate : "https://" + candidate
-        guard let url = URL(string: normalized), ["https", "http"].contains(url.scheme?.lowercased() ?? ""),
-            let host = url.host, !host.isEmpty, url.user == nil, url.password == nil
+        let isComplete = candidate.contains("://")
+        guard let url = URL(string: isComplete ? candidate : "https://" + candidate),
+            ["https", "http"].contains(url.scheme?.lowercased() ?? ""),
+            let host = url.host?.lowercased(), !host.isEmpty, url.user == nil, url.password == nil,
+            // A single word isn't a website, though a computer at home can be called by one.
+            isComplete || host.contains(".")
         else { return nil }
-        return url
+        guard url.scheme?.lowercased() == "http", host.isHost(in: captionSites) else { return url }
+        // These sites only answer over https, which a saved sign-in needs too.
+        var secure = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        secure?.scheme = "https"
+        return secure?.url ?? url
     }
 
     public static func filename(title: String, extension ext: String) -> String {

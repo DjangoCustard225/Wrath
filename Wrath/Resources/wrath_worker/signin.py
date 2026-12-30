@@ -13,8 +13,9 @@ from .urls import domain_matches, hostname, is_youtube_url
 
 YOUTUBE_BOT_CHECK = ('YouTube is temporarily blocking this connection. '
                      'Try mobile data, wait and try again later, or sign in to YouTube.')
+NO_SPACE = 'There is not enough free space for this download. Free some space, then retry.'
 COOKIE_HEADER = '# Netscape HTTP Cookie File'
-INVALID_COOKIES = 'Could not read this website\'s saved cookies. Sign in again in Settings > Cookies.'
+INVALID_COOKIES = 'Could not read this website’s saved cookies. Sign in again in Settings › Cookies.'
 # Sites that expect the browser that signed in. Others get yt-dlp's own, because many send phones different pages.
 _SAME_BROWSER = ('instagram.com', 'instagr.am', 'reddit.com', 'redd.it')
 _ACCOUNT_NEEDED = re.compile(
@@ -46,7 +47,7 @@ def browser_agent(url, access, imitating=False):
     agent = access.get('userAgent')
     if agent is not None and (not isinstance(agent, str) or not agent or len(agent) > 1024
                               or not _printable_ascii(agent)):
-        raise ValueError('The saved sign-in is invalid. Disconnect and sign in again in Settings > Cookies.')
+        raise ValueError('The saved sign-in is invalid. Disconnect and sign in again in Settings › Cookies.')
     return agent
 
 
@@ -104,13 +105,18 @@ _UNREACHABLE = re.compile(r'Failed to (?:resolve|connect|establish a new connect
 
 def _readable(message, host):
     """yt-dlp's message without the parts meant for its developers."""
+    if 'No space left' in message:
+        return NO_SPACE
+    plain = re.split(r'\s*\(caused by |;\s*please report this issue on', message)[0].strip()
+    if missing := re.search(r'^Unable to download .*(HTTP Error 4(?:04|10)\b.*)', plain):
+        return f'{host or "The website"} has nothing at this link. It may have been removed. ({missing[1]})'
     if re.search(r'timed out', message, re.I):
         return f'{host or "The website"} took too long to answer. Check your connection, then try again.'
     if _UNREACHABLE.search(message):
         return f'Wrath could not reach {host or "the website"}. Check your connection, then try again.'
     if domain_matches(host, ('tiktok.com',)) and re.search(r'Video not available, status code', message):
         return 'TikTok says this video is not available. It may be blocked in your region, under review or removed.'
-    return re.split(r'\s*\(caused by |;\s*please report this issue on', message)[0].strip()
+    return plain
 
 
 def explain(error, url):

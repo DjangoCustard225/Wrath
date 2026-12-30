@@ -36,7 +36,7 @@ struct BackgroundSettingsView: View {
                 }
             }
         }
-        .navigationTitle("Background Downloads").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Background downloads").navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -47,7 +47,7 @@ private struct BackgroundTaskFixSections: View {
     @ViewBuilder var body: some View {
         Section {
             Text(
-                "Your sideloading tool changed Wrath's bundle ID to \(Bundle.main.bundleIdentifier ?? "an unknown ID"), so iOS won't let downloads continue in the background."
+                "Your sideloading tool changed Wrath’s bundle ID to \(Bundle.main.bundleIdentifier ?? "an unknown ID"), so iOS won’t let downloads continue in the background."
             )
         } footer: {
             Text(
@@ -62,7 +62,7 @@ private struct BackgroundTaskFixSections: View {
                     export()
                 } label: {
                     HStack {
-                        Text(exporting ? "Exporting…" : "Export Fixed Copy")
+                        Text(exporting ? "Exporting…" : "Export fixed copy")
                         if exporting {
                             Spacer()
                             ProgressView().controlSize(.small)

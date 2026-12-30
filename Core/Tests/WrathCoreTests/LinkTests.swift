@@ -15,10 +15,25 @@ import Testing
         #expect(LinkInput.parse("https://user:secret@example.com/") == nil)
     }
 
+    @Test func aWordIsNotALink() {
+        for text in ["youtube", "hello", "one two", "localhost/video"] {
+            #expect(LinkInput.parse(text) == nil && LinkInput.links(in: text).isEmpty, "\(text)")
+        }
+        // Written out in full, a computer at home can be called by one.
+        #expect(LinkInput.parse("http://nas/video.mp4")?.absoluteString == "http://nas/video.mp4")
+    }
+
+    @Test func socialSitesAreAlwaysAskedSecurely() {
+        #expect(LinkInput.parse("http://www.instagram.com/p/a/")?.absoluteString == "https://www.instagram.com/p/a/")
+        #expect(LinkInput.parse("http://example.com/a")?.scheme == "http")
+    }
+
     @Test func extractsASingleSocialLinkFromSharedText() {
         let shared = "Look at this https://www.instagram.com/p/abc123/."
         #expect(LinkInput.parse(shared)?.absoluteString == "https://www.instagram.com/p/abc123/")
         #expect(LinkInput.parse("New video! https://vm.tiktok.com/ZM1/")?.host() == "vm.tiktok.com")
+        #expect(LinkInput.parse("Listen to A by B on #SoundCloud https://on.soundcloud.com/x")?.path() == "/x")
+        #expect(LinkInput.parse("【标题】 https://b23.tv/abc")?.host() == "b23.tv")
     }
 
     @Test func ignoresUnrelatedOrAmbiguousLinksInText() {
@@ -41,6 +56,18 @@ import Testing
         (["https://youtu.be/jNQXAC9IVRw?si=a", "https://www.youtube.com/shorts/jNQXAC9IVRw"], [0]),
         (["https://www.facebook.com/watch/?v=1", "http://m.facebook.com/watch?v=1"], [0]),
         (["https://twitter.com/a/status/1", "https://mobile.twitter.com/a/status/1/"], [0]),
+        // Shared twice, by different people or from the site's other name.
+        (["https://www.instagram.com/reel/A/?igsh=abc==", "https://www.instagram.com/reel/A/"], [0]),
+        (["https://twitter.com/a/status/1?s=46&t=x", "https://x.com/a/status/1"], [0]),
+        (["https://www.threads.net/@a/post/1?xmt=q", "https://www.threads.com/@a/post/1"], [0]),
+        (["https://vimeo.com/1?utm_source=a&fbclid=2", "https://vimeo.com/1"], [0]),
+        (["https://example.com/v?id=1&utm_source=a", "https://example.com/v?id=1"], [0]),
+        (["https://example.com/v?id=1", "https://example.com/v?id=2"], [0, 1]),
+        (
+            ["https://www.reddit.com/r/a/comments/1/b/?utm_source=share&rdt=5", "https://reddit.com/r/a/comments/1/b"],
+            [0]
+        ),
+        (["https://www.reddit.com/media?url=a.jpg", "https://www.reddit.com/media?url=b.jpg"], [0, 1]),
         // The one that names the playlist stays, in the first one's place.
         (
             [

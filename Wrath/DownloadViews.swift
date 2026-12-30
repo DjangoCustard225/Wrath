@@ -5,6 +5,7 @@ struct DownloadsView: View {
     @Bindable var store: DownloadStore
     let add: () -> Void
     let showProgress: (UUID) -> Void
+    let signIn: (JobItem) -> Void
     @State private var confirmingClear = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -74,7 +75,7 @@ struct DownloadsView: View {
                             "Remove all \(store.upNext.count) links from Up Next?", isPresented: $confirmingClear,
                             titleVisibility: .visible
                         ) {
-                            Button("Remove All", role: .destructive) { store.removeFromUpNext(store.upNext) }
+                            Button("Remove all", role: .destructive) { store.removeFromUpNext(store.upNext) }
                         }
                 }
             }
@@ -87,8 +88,11 @@ struct DownloadsView: View {
         if !store.failed.isEmpty {
             header("Failed")
             ForEach(store.failed) { item in
-                FailedRow(item: item, retry: { store.retry(item) }, remove: { store.removeFailed(item) })
-                    .disabled(item.id == store.runningID)
+                FailedRow(
+                    item: item, signIn: { signIn(item) }, retry: { store.retry(item) },
+                    remove: { store.removeFailed(item) }
+                )
+                .disabled(item.id == store.runningID)
             }
         }
     }
@@ -119,13 +123,21 @@ private struct UpNextRow: View {
         .accessibilityElement(children: .combine)
         .swipeToRemove(remove)
         .contextMenu {
+            CopyLinkButton(link: item.job.sourceURL)
             Button("Remove from Up Next", systemImage: "trash", role: .destructive, action: remove)
             if item.job.playlist != nil {
                 Button(
-                    "Remove Whole Playlist", systemImage: "text.badge.xmark", role: .destructive, action: removePlaylist
+                    "Remove whole playlist", systemImage: "text.badge.xmark", role: .destructive, action: removePlaylist
                 )
             }
         }
+    }
+}
+
+private struct CopyLinkButton: View {
+    let link: URL
+    var body: some View {
+        Button("Copy link", systemImage: "doc.on.doc") { UIPasteboard.general.url = link }
     }
 }
 
@@ -140,6 +152,7 @@ struct PlaylistPlaceLabel: View {
 /// A download that stopped early, with why and a way to continue it. Swiping it left removes it.
 private struct FailedRow: View {
     let item: JobItem
+    let signIn: () -> Void
     let retry: () -> Void
     let remove: () -> Void
 
@@ -164,19 +177,32 @@ private struct FailedRow: View {
                 }
                 .font(.caption).foregroundStyle(.secondary)
             }
-            Button(action: retry) {
-                CapsuleButtonTitle(title: "Retry", systemImage: "arrow.clockwise")
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { actions }
+                VStack(spacing: 10) { actions }
             }
             .wrathGlassButton().buttonBorderShape(.capsule).controlSize(.regular)
-            .accessibilityIdentifier("retry-download")
         }
         .modifier(MediaCardStyle())
         .swipeToRemove(remove)
         .contextMenu {
             Button("Retry", systemImage: "arrow.clockwise", action: retry)
-            Button("Copy link", systemImage: "doc.on.doc") { UIPasteboard.general.url = item.job.sourceURL }
+            CopyLinkButton(link: item.job.sourceURL)
             Button("Remove", systemImage: "trash", role: .destructive, action: remove)
         }
+    }
+
+    @ViewBuilder private var actions: some View {
+        if item.signInSite != nil {
+            Button(action: signIn) {
+                CapsuleButtonTitle(title: "Sign in", systemImage: "person.crop.circle")
+            }
+            .accessibilityIdentifier("sign-in-for-download")
+        }
+        Button(action: retry) {
+            CapsuleButtonTitle(title: "Retry", systemImage: "arrow.clockwise")
+        }
+        .accessibilityIdentifier("retry-download")
     }
 }
 

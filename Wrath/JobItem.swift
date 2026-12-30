@@ -34,6 +34,7 @@ import WrathCore
     /// Clears the last attempt's progress and error, keeping the link's choices.
     func prepareForRetry() {
         job.error = nil
+        job.needsSignIn = nil
         job.warning = nil
         progress = 0
         progressKnown = false
@@ -58,8 +59,16 @@ import WrathCore
         }
     }
 
+    /// The website to sign in to, if the download failed for want of an account.
+    var signInSite: Website? { job.needsSignIn == true ? Website(for: job.sourceURL) : nil }
+
     /// What to call it in questions about it.
     var noun: String { job.kind == .images ? "gallery" : "file" }
+
+    /// The name to start from when renaming it.
+    var editableName: String {
+        job.savedFile.map { LibraryFiles.editableName(of: $0, title: job.title) } ?? job.title
+    }
 
     /// The saved file, or a gallery's folder. Nil while the folder it was saved in can't be reached.
     var fileURL: URL? {

@@ -173,6 +173,7 @@ private struct PhotoPage: View {
     let onSwipeDown: () -> Void
     @State private var image: UIImage?
     @State private var isAnimation = false
+    @State private var isUnreadable = false
 
     var body: some View {
         ZoomablePhoto(
@@ -181,6 +182,13 @@ private struct PhotoPage: View {
             pageShown: pageShown, onTap: onTap, onSwipeDown: onSwipeDown
         )
         .accessibilityElement().accessibilityLabel(label).accessibilityAddTraits(.isImage)
+        .overlay {
+            if isUnreadable && image == nil && preview == nil {
+                Text("This photo can’t be opened. It may have been moved or deleted in Files.")
+                    .font(.subheadline).foregroundStyle(.white.opacity(0.7)).multilineTextAlignment(.center)
+                    .padding(.horizontal, 40).allowsHitTesting(false)
+            }
+        }
         .task(id: isNear) {
             guard isNear else {
                 image = nil
@@ -188,7 +196,12 @@ private struct PhotoPage: View {
             }
             // The gallery has usually loaded this smaller copy already.
             if image == nil { image = await ThumbnailCache.shared.image(for: url, maxPixelSize: 1200) }
-            guard !Task.isCancelled, let full = await FullPhoto.load(url), !Task.isCancelled else { return }
+            guard !Task.isCancelled else { return }
+            let full = await FullPhoto.load(url)
+            guard !Task.isCancelled else { return }
+            // A video's own button says when it can't be played.
+            isUnreadable = full == nil && !GalleryFile.isVideo(url.lastPathComponent)
+            guard let full else { return }
             image = full.image
             isAnimation = full.isAnimation
         }

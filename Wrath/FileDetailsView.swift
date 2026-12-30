@@ -1,6 +1,19 @@
 import SwiftUI
 import WrathCore
 
+private enum FileSheet: Identifiable {
+    case rename
+    case preview(URL)
+    case share([URL])
+    var id: String {
+        switch self {
+        case .rename: "rename"
+        case .preview: "preview"
+        case .share: "share"
+        }
+    }
+}
+
 struct FileDetailsView: View {
     let item: JobItem
     @Bindable var store: DownloadStore
@@ -8,8 +21,7 @@ struct FileDetailsView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.dismiss) private var dismiss
     @State private var loading = false
-    @State private var renaming = false
-    @State private var previewing = false
+    @State private var sheet: FileSheet?
     @Environment(AppLockController.self) private var lock
     @State private var confirmingDelete = false
 
@@ -89,7 +101,7 @@ struct FileDetailsView: View {
                 }
                 DetailCardSection(title: "Source") {
                     VStack(spacing: 0) {
-                        DetailValueRow(title: "Website", value: item.job.sourceURL.host ?? "Unknown")
+                        DetailValueRow(title: "Website", value: item.job.sourceURL.siteName ?? "Unknown")
                         Divider()
                         DetailValueRow(title: "Link", value: item.job.sourceURL.absoluteString, copyable: true)
                         Divider()
@@ -113,15 +125,15 @@ struct FileDetailsView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button("Play", systemImage: "play") { play() }
-                    if let url = item.fileURL {
-                        ShareLink(item: url) { Label("Share", systemImage: "square.and.arrow.up") }
+                    Button("Share", systemImage: "square.and.arrow.up") {
+                        if let files = store.reachableFiles(of: [item]) { sheet = .share(files) }
                     }
                     if PhotoLibraryCompatibility.canSave(item.job) {
                         Button("Save to Photos", systemImage: "photo.badge.plus") {
                             Task { await store.saveToPhotos([item]) }
                         }
                     }
-                    Button("Rename", systemImage: "pencil") { renaming = true }
+                    Button("Rename", systemImage: "pencil") { sheet = .rename }
                     Divider()
                     Button("Delete", systemImage: "trash", role: .destructive) { confirmingDelete = true }
                 } label: {
@@ -140,9 +152,13 @@ struct FileDetailsView: View {
             }
         }
         .task { await loadDetails() }
-        .refreshable { await loadDetails() }
-        .sheet(isPresented: $renaming) { RenameFileSheet(item: item, store: store).scrollIndicators(.hidden) }
-        .sheet(isPresented: $previewing) { if let url = item.fileURL { FilePreview(url: url) } }
+        .sheet(item: $sheet) { presented in
+            switch presented {
+            case .rename: RenameFileSheet(item: item, store: store)
+            case .preview(let url): FilePreview(url: url).holdsAlerts()
+            case .share(let urls): ActivityShareSheet(urls: urls)
+            }
+        }
     }
 
     private var header: some View {
@@ -165,33 +181,20 @@ struct FileDetailsView: View {
     }
 
     @ViewBuilder private var mediaDetails: some View {
-        DetailCardSection(title: "Media") {
-            if let info = item.job.savedMediaInfo {
-                VStack(spacing: 0) {
-                    if let video = info.videoCodec {
-                        DetailValueRow(title: "Video codec", value: MediaLabels.codec(video))
-                        Divider()
-                    }
-                    if let audio = info.audioCodec {
-                        DetailValueRow(title: "Audio codec", value: MediaLabels.codec(audio))
-                        Divider()
-                    }
-                    if let sponsorBlock {
-                        DetailValueRow(title: "SponsorBlock", value: sponsorBlock)
-                        Divider()
-                    }
-                    if info.subtitles.isEmpty {
-                        DetailValueRow(title: "Subtitles", value: "None embedded")
-                    } else {
-                        ForEach(Array(info.subtitles.enumerated()), id: \.offset) { index, subtitle in
+        if let info = item.job.savedMediaInfo {
+            let facts = facts(from: info)
+            if !facts.isEmpty {
+                DetailCardSection(title: "Media") {
+                    VStack(spacing: 0) {
+                        ForEach(Array(facts.enumerated()), id: \.offset) { index, fact in
                             if index > 0 { Divider() }
-                            DetailValueRow(
-                                title: info.subtitles.count == 1 ? "Subtitles" : "Subtitle \(index + 1)",
-                                value: subtitleLabel(subtitle))
+                            DetailValueRow(title: fact.title, value: fact.value)
                         }
-                    }
-                }.padding(.horizontal, 16).modifier(MediaCardStyle(padding: 0, cornerRadius: 18))
-            } else {
+                    }.padding(.horizontal, 16).modifier(MediaCardStyle(padding: 0, cornerRadius: 18))
+                }
+            }
+        } else {
+            DetailCardSection(title: "Media") {
                 VStack(alignment: .leading, spacing: 12) {
                     if loading {
                         HStack(spacing: 10) {
@@ -209,6 +212,26 @@ struct FileDetailsView: View {
         }
     }
 
+    private func facts(from info: SavedMediaInfo) -> [(title: String, value: String)] {
+        var facts: [(title: String, value: String)] = []
+        if let video = info.videoCodec { facts.append(("Video codec", MediaLabels.codec(video))) }
+        // An audio file's codec is at the top already.
+        if item.job.kind == .video, let audio = info.audioCodec {
+            facts.append(("Audio codec", MediaLabels.codec(audio)))
+        }
+        if let sponsorBlock { facts.append(("SponsorBlock", sponsorBlock)) }
+        if info.subtitles.count > 1 {
+            for (index, subtitle) in info.subtitles.enumerated() {
+                facts.append(("Subtitle \(index + 1)", subtitleLabel(subtitle)))
+            }
+        } else if let subtitle = info.subtitles.first {
+            facts.append(("Subtitles", subtitleLabel(subtitle)))
+        } else if item.job.kind == .video {
+            facts.append(("Subtitles", "None embedded"))
+        }
+        return facts
+    }
+
     /// What SponsorBlock changed, for downloads saved with it on.
     private var sponsorBlock: String? {
         let mode = item.job.effectiveOptions.sponsorMode
@@ -222,7 +245,15 @@ struct FileDetailsView: View {
     }
 
     private func play(from start: Double = 0) {
-        Task { if await !store.play(item, from: start, staysInApp: lock.isEnabled) { previewing = true } }
+        if let problem = store.problemOpening(item) {
+            store.message = problem
+            return
+        }
+        Task {
+            if await !store.play(item, from: start, staysInApp: lock.isEnabled), let url = item.fileURL {
+                sheet = .preview(url)
+            }
+        }
     }
     private func loadDetails() async {
         guard !loading else { return }
@@ -275,12 +306,10 @@ struct RenameFileSheet: View {
                             saving || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
-        }.presentationDetents([.medium, .large]).interactiveDismissDisabled(saving)
+        }.scrollIndicators(.hidden).presentationDetents([.medium, .large]).interactiveDismissDisabled(saving)
+            .holdsAlerts()
             .onAppear {
-                name =
-                    item.job.kind == .images
-                    ? (item.job.filename ?? item.job.title)
-                    : ((item.job.filename as NSString?)?.deletingPathExtension ?? item.job.title)
+                name = item.editableName
                 focused = true
             }
     }

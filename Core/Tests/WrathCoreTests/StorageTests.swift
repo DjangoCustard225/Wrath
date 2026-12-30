@@ -211,6 +211,12 @@ import Testing
         let file = try await files.publish(try staged("a.mp4"), title: "Clip", in: place)
         #expect(try await files.rename(file, stem: " New: name ", in: place) == "New_ name.mp4")
         let renamed = SavedFile(name: "New_ name.mp4")
+        // The title keeps what a file name can't have, unless the file is called something else.
+        #expect(LibraryFiles.editableName(of: renamed, title: "New: name") == "New: name")
+        #expect(
+            LibraryFiles.editableName(of: SavedFile(name: "New_ name (2).mp4"), title: "New: name") == "New_ name (2)")
+        #expect(
+            LibraryFiles.editableName(of: SavedFile(name: "Trip 1.5", gallery: []), title: "Trip 1.5") == "Trip 1.5")
         await #expect(throws: LibraryFileError.invalidName) {
             try await files.rename(renamed, stem: " .. ", in: place)
         }

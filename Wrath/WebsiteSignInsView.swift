@@ -23,7 +23,7 @@ struct WebsiteSignInsView: View {
                     .accessibilityLabel(site.name)
                     .accessibilityValue(status)
                 }
-                Button("Add Website", systemImage: "plus") {
+                Button("Add website", systemImage: "plus") {
                     address = ""
                     adding = true
                 }
@@ -35,7 +35,7 @@ struct WebsiteSignInsView: View {
         }
         .navigationTitle("Cookies").navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $added) { WebsiteSignInView(site: $0, signIns: signIns) }
-        .alert("Add Website", isPresented: $adding) {
+        .alert("Add website", isPresented: $adding) {
             TextField("example.com", text: $address)
                 .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
             Button("Cancel", role: .cancel) {}
@@ -71,7 +71,7 @@ private struct WebsiteSignInView: View {
             Section {
                 LabeledContent(
                     "Saved cookies",
-                    value: connected ? "\(signIns.cookieCounts[site, default: 0]) cookies saved" : "No cookies saved")
+                    value: connected ? "\(signIns.cookieCounts[site, default: 0])" : "None")
                 Button {
                     signingIn = true
                 } label: {
@@ -109,7 +109,7 @@ private struct WebsiteSignInView: View {
         }
         .navigationTitle(site.name).navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $signingIn) {
-            SignInView(site: site)
+            SignInView(site: site).holdsAlerts()
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.text, .data]) { result in
             perform { try await signIns.importCookies(from: result.get(), for: site) }

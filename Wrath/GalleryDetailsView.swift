@@ -3,8 +3,14 @@ import SwiftUI
 import WrathCore
 
 private enum GallerySheet: Identifiable {
-    case rename, share
-    var id: Self { self }
+    case rename
+    case share([URL])
+    var id: String {
+        switch self {
+        case .rename: "rename"
+        case .share: "share"
+        }
+    }
 }
 
 struct GalleryDetailsView: View {
@@ -67,8 +73,8 @@ struct GalleryDetailsView: View {
         .task(id: urls) { ratios = await PhotoShapes.ratios(of: urls) }
         .sheet(item: $sheet) { presented in
             switch presented {
-            case .rename: RenameFileSheet(item: item, store: store).scrollIndicators(.hidden)
-            case .share: ActivityShareSheet(urls: urls)
+            case .rename: RenameFileSheet(item: item, store: store)
+            case .share(let urls): ActivityShareSheet(urls: urls)
             }
         }
     }
@@ -81,9 +87,12 @@ struct GalleryDetailsView: View {
             }
             if let caption = item.job.caption { CaptionText(text: caption).padding(.bottom, 2) }
             details.font(.subheadline).foregroundStyle(.secondary).tint(.secondary)
-            if DownloadWarnings.summary(item.job.warning) != nil {
-                Label("Some attachments in this post weren’t saved.", systemImage: "info.circle")
-                    .font(.footnote).foregroundStyle(.secondary)
+            if let warning = item.job.warning, let summary = DownloadWarnings.summary(warning) {
+                let lacksSome = DownloadWarnings.lacksAttachments(warning)
+                Label(
+                    lacksSome ? "Some attachments in this post weren’t saved." : summary, systemImage: "info.circle"
+                )
+                .font(.footnote).foregroundStyle(.secondary)
             }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) { actions }
@@ -98,8 +107,8 @@ struct GalleryDetailsView: View {
     /// Who posted it, its size, and a link to the post, as one line that wraps as a sentence would.
     private var details: Text {
         let facts = [item.job.author, MediaLabels.bytes(item.job.bytes)].filter { !$0.isEmpty }
-        guard let host = item.job.sourceURL.host() else { return Text(facts.joined(separator: " · ")) }
-        var link = AttributedString(host.hasPrefix("www.") ? String(host.dropFirst(4)) : host)
+        guard let site = item.job.sourceURL.siteName else { return Text(facts.joined(separator: " · ")) }
+        var link = AttributedString(site)
         link.link = item.job.sourceURL
         link.underlineStyle = .single
         return Text("\(facts.joined(separator: " · ")) · \(Text(link))")
@@ -118,7 +127,7 @@ struct GalleryDetailsView: View {
             }.disabled(saving || store.libraryBusyIDs.contains(item.id))
         }
         Button {
-            sheet = .share
+            if let files = store.reachableFiles(of: [item]) { sheet = .share(files) }
         } label: {
             actionLabel("Share", systemImage: "square.and.arrow.up")
         }

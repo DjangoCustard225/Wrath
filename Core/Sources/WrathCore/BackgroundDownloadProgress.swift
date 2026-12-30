@@ -74,9 +74,7 @@ public struct BackgroundDownloadProgress: Equatable, Sendable {
         }
     }
 
-    private static func bytes(_ count: Int64) -> String {
-        ByteCountFormatter.string(fromByteCount: count, countStyle: .file)
-    }
+    private static func bytes(_ count: Int64) -> String { TransferLabels.bytes(count) }
 
     private static func timeLeft(_ eta: Double) -> String? {
         guard eta.isFinite, eta > 0 else { return nil }

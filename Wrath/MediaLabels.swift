@@ -12,7 +12,7 @@ enum MediaLabels {
     static func gallery(_ files: [GalleryFile]) -> String {
         gallery(count: files.count, videos: files.count(where: \.isVideo))
     }
-    static func bytes(_ value: Int64) -> String { ByteCountFormatter.string(fromByteCount: value, countStyle: .file) }
+    static func bytes(_ value: Int64) -> String { TransferLabels.bytes(value) }
     static func duration(_ value: Double?) -> String? {
         guard let value, value.isFinite, value > 0, value < 1e9 else { return nil }
         let seconds = Int(value)
@@ -21,12 +21,6 @@ enum MediaLabels {
     }
     /// A place in a video, "0:00" at its start.
     static func time(_ seconds: Double) -> String { seconds < 1 ? "0:00" : duration(seconds) ?? "0:00" }
-    static func shortETA(_ value: Double) -> String? {
-        guard value.isFinite, value > 0, value < 1e9 else { return nil }
-        if value < 60 { return "< 1 min" }
-        if value < 3600 { return "≈ \(Int(ceil(value / 60))) min" }
-        return "≈ \(Int(ceil(value / 3600))) hr"
-    }
     static func codec(_ value: String) -> String {
         switch value {
         case "h264": "H.264"

@@ -74,9 +74,9 @@ struct LibraryView: View {
             .onChange(of: store.library.map(\.id)) { _, ids in selection.formIntersection(ids) }
         }.sheet(item: $sheet) { presented in
             switch presented {
-            case .preview(let url): FilePreview(url: url)
-            case .rename(let item): RenameFileSheet(item: item, store: store).scrollIndicators(.hidden)
-            case .share(let urls): ActivityShareSheet(urls: urls).presentationDetents([.medium, .large])
+            case .preview(let url): FilePreview(url: url).holdsAlerts()
+            case .rename(let item): RenameFileSheet(item: item, store: store)
+            case .share(let urls): ActivityShareSheet(urls: urls)
             }
         }
     }
@@ -136,7 +136,7 @@ struct LibraryView: View {
         ToolbarItem(placement: .topBarTrailing) {
             if selecting {
                 let all = Set(store.library.map(\.id))
-                Button(selection == all ? "Deselect All" : "Select All") {
+                Button(selection == all ? "Deselect all" : "Select all") {
                     selection = selection == all ? [] : all
                 }
             } else {
@@ -154,9 +154,7 @@ struct LibraryView: View {
         if selecting {
             ToolbarItemGroup(placement: .bottomBar) {
                 let items = selectedItems
-                Button("Share", systemImage: "square.and.arrow.up") {
-                    sheet = .share(items.flatMap(\.savedURLs))
-                }.disabled(items.isEmpty)
+                Button("Share", systemImage: "square.and.arrow.up") { share(items) }.disabled(items.isEmpty)
                 Spacer()
                 Button("Save to Photos", systemImage: "photo.badge.plus") {
                     Task { await store.saveToPhotos(items) }
@@ -186,6 +184,10 @@ struct LibraryView: View {
         return "Delete \(deleting.count == 1 ? "this " : "")\(deletionNoun) (\(size)) from Wrath?"
     }
 
+    private func share(_ items: [JobItem]) {
+        if let files = store.reachableFiles(of: items) { sheet = .share(files) }
+    }
+
     private func preview(_ item: JobItem) {
         if let problem = store.problemOpening(item) {
             store.message = problem
@@ -204,7 +206,7 @@ struct LibraryView: View {
         Button("Select", systemImage: "checkmark.circle") { startSelecting(with: item) }
         Button("Details", systemImage: "info.circle") { detail = item }
         Button("Rename", systemImage: "pencil") { sheet = .rename(item) }
-        ShareLink(items: item.savedURLs) { Label("Share", systemImage: "square.and.arrow.up") }
+        Button("Share", systemImage: "square.and.arrow.up") { share([item]) }
         if PhotoLibraryCompatibility.canSave(item.job) {
             Button("Save to Photos", systemImage: "photo.badge.plus") { Task { await store.saveToPhotos([item]) } }
         }

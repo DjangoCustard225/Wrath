@@ -206,7 +206,7 @@ struct AddLinkSheet: View {
             } else {
                 // A shared link opens here while it is checked; the back button edits it.
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(validURL?.host() ?? "Link").font(.headline)
+                    Text(validURL?.siteName ?? "Link").font(.headline)
                     SourceInspectionStatus(inspector: inspector, url: validURL)
                     if inspector.needsSignIn, let signInSite {
                         Divider()

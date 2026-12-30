@@ -167,10 +167,16 @@ class ExplainTests(unittest.TestCase):
                  'HTTP Error 502: Bad Gateway'),
                 ('[youtube] aaaaaaaaaaa: This video is unavailable', 'This video is unavailable'),
                 ('[youtube:tab] Unable to download webpage: HTTP Error 404',
-                 'Unable to download webpage: HTTP Error 404'),
+                 'example.com has nothing at this link. It may have been removed. (HTTP Error 404)'),
                 ('curl: (28) Connection timed out after 20001 milliseconds. (caused by TransportError())',
                  'example.com took too long to answer. Check your connection, then try again.')):
             self.assertEqual(signin.explain(Exception(error), 'https://www.example.com/v'), (shown, False))
+        page = 'https://www.example.com/v'
+        self.assertEqual(
+            signin.explain(Exception('[generic] v: Unable to download webpage: HTTP Error 404: Not Found '
+                                     '(caused by <HTTPError 404: Not Found>)'), page),
+            ('example.com has nothing at this link. It may have been removed. (HTTP Error 404: Not Found)', False))
+        self.assertEqual(signin.explain(OSError(28, 'No space left on device'), page), (signin.NO_SPACE, False))
         for error in (
                 "[youtube] x: Unable to download webpage: HTTPSConnection(host='www.example.com', port=443): Failed to "
                 "resolve 'www.example.com' ([Errno 8] nodename nor servname provided, or not known)",

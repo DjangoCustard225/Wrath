@@ -9,7 +9,7 @@ struct AppLockSettingsView: View {
         Form {
             Section {
                 if lock.isEnabled {
-                    LabeledContent("App lock", value: "On")
+                    LabeledContent("App Lock", value: "On")
                     Button("Change PIN") { action = .change }
                     if let name = lock.biometricName {
                         Toggle(
@@ -20,9 +20,9 @@ struct AppLockSettingsView: View {
                         LabeledContent("Biometric unlocking", value: "Unavailable")
                         Button("Turn off biometric unlocking") { action = .biometrics(false) }
                     }
-                    Button("Turn off app lock", role: .destructive) { action = .disable }
+                    Button("Turn off App Lock", role: .destructive) { action = .disable }
                 } else {
-                    Button("Set up app lock", systemImage: "lock") { action = .enable }
+                    Button("Set up App Lock", systemImage: "lock") { action = .enable }
                         .disabled(!lock.canRecover)
                     if !lock.canRecover {
                         Text("Set a device passcode in iOS Settings to enable App Lock.")
@@ -39,13 +39,13 @@ struct AppLockSettingsView: View {
                 }
             }
             Section {
-                Text("App Lock doesn't encrypt saved files in Files.")
+                Text("App Lock doesn’t encrypt saved files in Files.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
         .navigationTitle("App Lock").navigationBarTitleDisplayMode(.inline)
         .sheet(item: $action) { action in
-            AppLockManagementSheet(action: action, lock: lock).scrollIndicators(.hidden)
+            AppLockManagementSheet(action: action, lock: lock).scrollIndicators(.hidden).holdsAlerts()
         }
     }
 }
@@ -71,10 +71,10 @@ private enum AppLockAction: Identifiable {
     }
     var title: String {
         switch self {
-        case .enable: "Set Up App Lock"
+        case .enable: "Set up App Lock"
         case .change: "Change PIN"
-        case .disable: "Turn Off App Lock"
-        case .biometrics: "Biometric Unlocking"
+        case .disable: "Turn off App Lock"
+        case .biometrics: "Biometric unlocking"
         }
     }
 }
@@ -105,7 +105,7 @@ private struct AppLockManagementSheet: View {
                         }
                         AppLockFeedback(lock: lock)
                         Section {
-                            Button(action.isDisable ? "Turn off app lock" : "Continue", action: confirmCurrentPIN)
+                            Button(action.isDisable ? "Turn off App Lock" : "Continue", action: confirmCurrentPIN)
                                 .disabled(!AppLockController.validPIN(currentPIN) || lock.isBusy)
                         }
                     }
@@ -149,7 +149,7 @@ struct AppPINField: View {
     @Binding var text: String
     var body: some View {
         SecureField(title, text: $text)
-            .keyboardType(.numberPad).textContentType(.none)
+            .keyboardType(.asciiCapableNumberPad).textContentType(.none)
             .privacySensitive().monospacedDigit()
             .onChange(of: text) { _, value in
                 let filtered = String(value.filter { $0 >= "0" && $0 <= "9" }.prefix(6))
@@ -182,7 +182,7 @@ struct AppPINSetupForm: View {
             } header: {
                 Text("New Wrath PIN")
             } footer: {
-                Text("Choose a six-digit PIN for Wrath. Recovery uses your device's authentication.")
+                Text("Choose a six-digit PIN for Wrath. Recovery uses your device’s authentication.")
             }
             if let name = lock.biometricName {
                 Section { Toggle("Use \(name)", isOn: $biometrics) }

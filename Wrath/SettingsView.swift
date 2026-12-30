@@ -54,7 +54,7 @@ struct SettingsView: View {
                         Task { photosDenied = await !PhotoLibrarySaver.requestPermission() }
                     }
                     if afterDownload == .photos && photosDenied {
-                        Button("Allow Photos in Settings", systemImage: "photo.badge.exclamationmark") {
+                        Button("Allow Photos in iOS Settings", systemImage: "photo.badge.exclamationmark") {
                             if let url = URL(string: UIApplication.openSettingsURLString) {
                                 UIApplication.shared.open(url)
                             }
@@ -69,7 +69,7 @@ struct SettingsView: View {
                             }
                         }
                     if notifyWhenFinished && notificationsDenied {
-                        Button("Allow Notifications in Settings", systemImage: "bell.slash") {
+                        Button("Allow notifications in iOS Settings", systemImage: "bell.slash") {
                             if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
                                 UIApplication.shared.open(url)
                             }
@@ -97,7 +97,7 @@ struct SettingsView: View {
                             Text(backgroundMode.title).foregroundStyle(.secondary)
                         } label: {
                             Label(
-                                "Background Downloads",
+                                "Background downloads",
                                 systemImage: backgroundNeedsFix ? "exclamationmark.triangle" : "arrow.down.app")
                         }
                     }
@@ -260,7 +260,7 @@ private struct DownloadHelpView: View {
                 Text("Downloads that stop early stay on the Downloads screen. Retry continues where they stopped.")
             }
             Section("Share sheet") {
-                Text("Share a link to Wrath from any app. Download Now starts at once; More Options opens Wrath.")
+                Text("Share a link to Wrath from any app. Download now starts at once; More options opens Wrath.")
             }
             Section("Photo galleries") {
                 Text(
@@ -274,7 +274,7 @@ private struct DownloadHelpView: View {
                     Text("Keep Wrath open for long downloads.")
                 }
                 Text(
-                    "Choose silent audio or Picture in Picture in Settings › Background Downloads to keep going longer."
+                    "Choose silent audio or Picture in Picture in Settings › Background downloads to keep going longer."
                 )
             }
             Section("Saved files") {

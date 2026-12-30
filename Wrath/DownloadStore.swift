@@ -6,8 +6,8 @@ import WrathCore
 @Observable @MainActor final class DownloadStore {
     private(set) var items: [JobItem] = []
     var message: String?
-    /// The failed link, when signing in to its website may help.
-    var failedSignInLink: URL?
+    /// The download that `message` is about, when signing in to its website may help.
+    var failedForSignIn: JobItem?
     var kind: MediaKind { didSet { UserDefaults.standard.set(kind.rawValue, forKey: PreferenceKey.mediaKind) } }
     var quality: Quality { didSet { UserDefaults.standard.set(quality.rawValue, forKey: PreferenceKey.quality) } }
     var options: DownloadOptions {
@@ -150,12 +150,12 @@ import WrathCore
     }
     /// Downloads `url` with this link's choices, which default to the saved ones, or adds it to Up Next while
     /// another download runs. Without `availability`, the download checks the link first: that is how the share
-    /// sheet's Download Now starts at once and keeps going if you leave Wrath.
+    /// sheet's Download now starts at once and keeps going if you leave Wrath.
     func add(
         _ url: URL, availability: CodecAvailability? = nil, kind: MediaKind? = nil, quality: Quality? = nil,
         options: DownloadOptions? = nil
     ) {
-        failedSignInLink = nil
+        failedForSignIn = nil
         var job = DownloadJob(
             url: url, kind: kind ?? self.kind, quality: quality ?? self.quality,
             options: (options ?? self.options).forSource(url))
@@ -165,7 +165,7 @@ import WrathCore
 
     /// Adds the chosen videos of a playlist to Up Next, or starts the first when nothing else is running.
     func add(_ videos: [PlaylistVideo], of title: String, at link: URL, choices: DownloadChoices) {
-        failedSignInLink = nil
+        failedForSignIn = nil
         addNew(DownloadJob.jobs(for: videos, of: title, at: link, choices: choices))
     }
 
@@ -181,12 +181,22 @@ import WrathCore
 
     /// Runs a failed download again. Whatever it already downloaded is still in its working folder, so yt-dlp
     /// continues from there.
-    func retry(_ item: JobItem) {
-        guard item.job.state == .failed, item.id != runningID else { return }
-        failedSignInLink = nil
-        item.prepareForRetry()
-        items.removeAll { $0 === item }
-        enqueue([item])
+    func retry(_ item: JobItem) { retry([item]) }
+
+    private func retry(_ stopped: [JobItem]) {
+        let ready = stopped.filter { $0.job.state == .failed && $0.id != runningID }
+        guard !ready.isEmpty else { return }
+        failedForSignIn = nil
+        for item in ready { item.prepareForRetry() }
+        let ids = Set(ready.map(\.id))
+        items.removeAll { ids.contains($0.id) }
+        enqueue(ready)
+    }
+
+    /// Call after signing in to the website of `item`. Others that failed for want of the same account go on too.
+    func retryAfterSignIn(_ item: JobItem) {
+        guard let site = item.signInSite else { return }
+        retry([item] + failed.filter { $0 !== item && $0.signInSite == site })
     }
 
     /// Forgets a failed download and deletes what it had downloaded.
@@ -293,12 +303,13 @@ import WrathCore
             !libraryBusyIDs.contains(item.id)
         else { return "This file is busy. Try again shortly." }
         guard let place = SaveFolders.shared.place(item.job.folder) else { return unreachable(item) }
+        let title = stem.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard title != item.editableName else { return nil }
         libraryBusyIDs.insert(item.id)
         defer { libraryBusyIDs.remove(item.id) }
         do {
-            let name = try await files.rename(original, stem: stem, in: place)
-            item.job.filename = name
-            item.job.title = item.job.kind == .images ? name : (name as NSString).deletingPathExtension
+            item.job.filename = try await files.rename(original, stem: title, in: place)
+            item.job.title = title
             save()
             Task { await refreshStorage() }
             return nil
@@ -384,8 +395,17 @@ import WrathCore
             save()
         }
     }
+    /// The files of `items` that are still there. Says why if there are none.
+    func reachableFiles(of items: [JobItem]) -> [URL]? {
+        let files = items.flatMap(\.savedURLs).filter { FileManager.default.fileExists(atPath: $0.path) }
+        if files.isEmpty {
+            message =
+                items.lazy.compactMap(problemOpening).first ?? "Its files were moved or deleted in Files."
+        }
+        return files.isEmpty ? nil : files
+    }
     func saveToPhotos(_ items: [JobItem]) async {
-        await saveToPhotos(urls: items.flatMap(\.savedURLs))
+        if let files = reachableFiles(of: items) { await saveToPhotos(urls: files) }
     }
 
     func saveToPhotos(urls: [URL]) async {
@@ -539,7 +559,6 @@ import WrathCore
         }
         if awake { return }
         background.begin(
-            id: item.id,
             onExpiration: { [weak self, weak item] in
                 guard let self, let item else { return }
                 self.stopForSystem(item, token: token)
@@ -873,16 +892,14 @@ import WrathCore
         }
         item.job.state = cancelled ? .cancelled : .failed
         item.job.error = cancelled ? nil : error.localizedDescription
+        item.job.needsSignIn = !cancelled && (error as? EngineFailure)?.needsSignIn == true ? true : nil
         item.speed = 0
         guard !cancelled else { return }
         Haptics.failure()
         // The rest of a playlist goes on. This one waits under Failed, without an alert for each.
         guard item.job.playlist == nil else { return }
-        failedSignInLink = nil
+        failedForSignIn = item.signInSite == nil ? nil : item
         message = error.localizedDescription
-        if (error as? EngineFailure)?.needsSignIn == true, Website(for: item.job.sourceURL) != nil {
-            failedSignInLink = item.job.sourceURL
-        }
     }
 
     private func finishRun(_ item: JobItem, directory: URL, background: DownloadBackgroundSession) async {

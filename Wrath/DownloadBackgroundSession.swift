@@ -27,29 +27,28 @@ import WrathCore
 
     /// Asks iOS to let the download continue after you leave Wrath. The download itself doesn't wait for the answer.
     /// - Parameter onAnswer: Called with a notice for the user when iOS 26 declines.
-    func begin(id: UUID, onExpiration: @escaping () -> Void, onAnswer: @escaping (String?) -> Void) {
+    func begin(onExpiration: @escaping () -> Void, onAnswer: @escaping (String?) -> Void) {
         expiration = onExpiration
         // Covers leaving Wrath before the answer, and is all there is before iOS 26.
         beginLimitedTime()
         if #available(iOS 26, *) {
             answer = onAnswer
-            submit(id: id)
+            submit()
         } else {
             onAnswer(nil)
         }
     }
 
     @available(iOS 26, *)
-    private func submit(id: UUID) {
+    private func submit() {
         // Never expose a media title while permission and privacy changes race.
         // The first progress update supplies a title only if app lock is off.
         let title = BackgroundDownloadProgress.privateTitle
-        // Exact, unique registrations avoid duplicate-handler crashes and stale
-        // callbacks being attached to a later download. Continued tasks may be
-        // registered after app launch; Info.plist must permit this identifier family.
-        // The prefix follows the running bundle identifier, which sideloading
-        // tools may have changed.
-        let name = BackgroundTaskSetup.prefix + id.uuidString
+        // A new identifier for every attempt: iOS stops an app that registers one twice, as retrying a download
+        // would, and a stale callback can't reach a later attempt. Continued tasks may be registered after app launch;
+        // Info.plist must permit this identifier family. The prefix follows the running bundle identifier, which
+        // sideloading tools may have changed.
+        let name = BackgroundTaskSetup.prefix + UUID().uuidString
         guard BackgroundTaskSetup.permits(name) else {
             // Registering an identifier Info.plist does not permit raises an exception.
             useForegroundFallback(notice: BackgroundTaskSetup.unpermittedNotice)
@@ -124,7 +123,7 @@ import WrathCore
 
     private func useForegroundFallback(
         notice: String =
-            "Background downloading is unavailable. Keep Wrath open for this download, or choose Silent audio in Settings › Background Downloads for the next one."
+            "Background downloading is unavailable. Keep Wrath open for this download, or choose Silent audio in Settings › Background downloads for the next one."
     ) {
         guard !finished, isDeciding else { return }
         launchTimeout?.cancel()

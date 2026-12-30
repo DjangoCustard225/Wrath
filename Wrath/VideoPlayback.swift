@@ -92,7 +92,7 @@ struct VideoPlayButton: View {
 
     var body: some View {
         if playback.isPlayable == false {
-            Label("iPhone can’t play this video. You can still share it.", systemImage: "play.slash")
+            Label("This video can’t be played here. You can still share it.", systemImage: "play.slash")
                 .font(.subheadline).multilineTextAlignment(.center).padding(.horizontal, 40)
         } else {
             Button(action: playback.toggle) {

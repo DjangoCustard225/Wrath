@@ -44,7 +44,7 @@ struct PlaylistCard: View {
             HStack(alignment: .firstTextBaseline) {
                 Text(Self.count(playlist.videos.count)).font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
-                Button(skipped.isEmpty ? "Select none" : "Select all") {
+                Button(skipped.isEmpty ? "Deselect all" : "Select all") {
                     skipped = skipped.isEmpty ? Set(playlist.videos.map(\.item)) : []
                 }
                 .font(.subheadline)

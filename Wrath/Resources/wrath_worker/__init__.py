@@ -44,7 +44,7 @@ from .runtime import (
     retry_wait,
     safe_message,
 )
-from .signin import browser_agent, cookie_jar, explain
+from .signin import NO_SPACE, browser_agent, cookie_jar, explain
 from .sponsorblock import sponsor_segments
 from .subtitles import download_subtitle
 from .urls import domain_matches, hostname, is_youtube_media
@@ -334,7 +334,7 @@ def _transfer_failure(errors):
     if 'Giving up after' in text:
         return 'The connection was lost. Retry to continue where the download stopped.'
     if 'No space left' in text:
-        return 'There is not enough free space for this download. Free some space, then retry.'
+        return NO_SPACE
     return errors[0] if errors else 'The download stopped before it finished. Retry to continue.'
 
 

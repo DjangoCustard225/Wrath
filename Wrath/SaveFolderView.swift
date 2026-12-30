@@ -1,7 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Settings › Save Folder.
+/// Settings › Save folder.
 struct SaveFolderView: View {
     @Bindable private var saving = SaveFolders.shared
     @State private var choosing = false
@@ -14,7 +14,7 @@ struct SaveFolderView: View {
                 ForEach(saving.folders) { folder in
                     row(folder.id, name: folder.name, detail: saving.place(folder.id)?.directory.whereabouts)
                 }
-                Button("Choose Folder…", systemImage: "folder.badge.plus") { choosing = true }
+                Button("Choose folder…", systemImage: "folder.badge.plus") { choosing = true }
             } footer: {
                 Text(footer)
             }
@@ -24,7 +24,7 @@ struct SaveFolderView: View {
                 Text("Puts each website’s downloads in a folder of their own, such as YouTube or Reddit.")
             }
         }
-        .navigationTitle("Save Folder").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Save folder").navigationBarTitleDisplayMode(.inline)
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.folder]) { result in
             Task {
                 do { try await saving.choose(result.get()) } catch {
@@ -33,7 +33,7 @@ struct SaveFolderView: View {
             }
         }
         .alert(
-            "Save Folder", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })
+            "Save folder", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })
         ) {
             Button("OK") {}
         } message: {

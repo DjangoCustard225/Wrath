@@ -149,6 +149,13 @@ public actor LibraryFiles {
         return url
     }
 
+    /// What to offer for renaming: the title, as long as the file is named after it. A title can have characters that
+    /// a file name can't.
+    public static func editableName(of file: SavedFile, title: String) -> String {
+        let stem = file.gallery == nil ? (file.name as NSString).deletingPathExtension : file.name
+        return [180, 200].contains { LinkInput.cleanName(title, limit: $0) == stem } ? title : stem
+    }
+
     /// Renames a saved download, which keeps its file extension. Returns its new name.
     public func rename(_ file: SavedFile, stem: String, in place: SavePlace) throws -> String {
         let source = try existing(file, in: place)
