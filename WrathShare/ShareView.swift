@@ -109,7 +109,7 @@ extension View {
     /// Buttons at the bottom, with the content fading out behind them.
     @ViewBuilder fileprivate func bottomActions<Actions: View>(@ViewBuilder _ actions: () -> Actions) -> some View {
         #if WRATH_COMPATIBILITY
-            self.safeAreaInset(edge: .bottom, spacing: 0) { actions().background(.bar) }
+            self.safeAreaInset(edge: .bottom, spacing: 0) { actions().background { BottomFade() } }
         #else
             self.safeAreaBar(edge: .bottom, spacing: 0, content: actions).scrollEdgeEffectStyle(.soft, for: .all)
         #endif
@@ -117,12 +117,26 @@ extension View {
 
     @ViewBuilder fileprivate func secondaryAction() -> some View {
         #if WRATH_COMPATIBILITY
-            self.buttonStyle(.bordered)
+            self.buttonStyle(.bordered).tint(.gray).foregroundStyle(.primary)
         #else
             self.buttonStyle(.glass).tint(.primary)
         #endif
     }
 }
+
+#if WRATH_COMPATIBILITY
+    private struct BottomFade: View {
+        private let color = Color(uiColor: .systemGroupedBackground)
+
+        var body: some View {
+            LinearGradient(colors: [color.opacity(0), color], startPoint: .top, endPoint: .bottom).frame(height: 28)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .background { color.padding(.top, 28).ignoresSafeArea(edges: .bottom) }
+                .padding(.top, -28)
+                .allowsHitTesting(false).accessibilityHidden(true)
+        }
+    }
+#endif
 
 /// The page's title, author and image when it has them, otherwise its address.
 private struct LinkPreviewCard: View {

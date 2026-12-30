@@ -33,7 +33,7 @@ struct LibraryListScrollView<Content: View>: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 20, alignment: .top)], spacing: 20) {
                 content
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, 18)
             .padding(.top, 12)
             .padding(.bottom, 20)
             .environment(\.libraryScrollEffectsEnabled, effectsEnabled)

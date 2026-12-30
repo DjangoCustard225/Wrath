@@ -102,7 +102,7 @@ struct VideoPlayButton: View {
                     .font(.system(size: 28)).frame(width: 52, height: 52)
                     .contentTransition(.symbolEffect(.replace))
             }
-            .wrathGlassButton().buttonBorderShape(.circle)
+            .wrathGlassButton(overMedia: true).buttonBorderShape(.circle)
             .accessibilityLabel(playback.isPlaying ? "Pause" : "Play")
         }
     }

@@ -127,7 +127,7 @@ struct PhotoViewer: View {
             if let playback { VideoScrubber(playback: playback).padding(.horizontal, 6).padding(.bottom, 10) }
             HStack {
                 ShareLink(item: urls[index]) { icon("square.and.arrow.up") }
-                    .wrathGlassButton().buttonBorderShape(.circle).accessibilityLabel("Share \(noun)")
+                    .wrathGlassButton(overMedia: true).buttonBorderShape(.circle).accessibilityLabel("Share \(noun)")
                 Spacer()
                 if PhotoLibraryCompatibility.resource(forFilename: urls[index].lastPathComponent) != nil {
                     button("Save to Photos", systemImage: "photo.badge.plus", action: save).disabled(saving)
@@ -139,7 +139,7 @@ struct PhotoViewer: View {
 
     private func button(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { icon(systemImage) }
-            .wrathGlassButton().buttonBorderShape(.circle).accessibilityLabel(title)
+            .wrathGlassButton(overMedia: true).buttonBorderShape(.circle).accessibilityLabel(title)
     }
 
     private func icon(_ name: String) -> some View {

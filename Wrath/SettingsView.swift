@@ -91,12 +91,22 @@ struct SettingsView: View {
                     NavigationLink {
                         BackgroundSettingsView()
                     } label: {
-                        LabeledContent {
-                            Text(backgroundMode.title).foregroundStyle(.secondary)
-                        } label: {
-                            Label(
-                                "Background downloads",
-                                systemImage: backgroundNeedsFix ? "exclamationmark.triangle" : "arrow.down.app")
+                        Label {
+                            // Both don't always fit next to each other, least of all before iOS 26.
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: 0) {
+                                    Text("Background downloads")
+                                    Spacer(minLength: 12)
+                                    Text(backgroundMode.title).foregroundStyle(.secondary)
+                                }
+                                .lineLimit(1)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Background downloads")
+                                    Text(backgroundMode.title).font(.footnote).foregroundStyle(.secondary)
+                                }
+                            }
+                        } icon: {
+                            Image(systemName: backgroundNeedsFix ? "exclamationmark.triangle" : "arrow.down.app")
                         }
                     }
                 } footer: {
