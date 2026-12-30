@@ -282,12 +282,39 @@ public struct CodecAvailability: Codable, Equatable, Sendable {
         return DownloadChoices(
             kind: kind, quality: quality, options: resolving(preferred.options, kind: kind, quality: quality))
     }
+    /// What is left of this for a video to be added to Photos: only the qualities and formats that Photos accepts.
+    /// Everything stays when it accepts none of them, because the video can still be saved in Library.
+    public func limitedToPhotos(decodesAV1: Bool) -> CodecAvailability {
+        let accepted = PhotoLibraryCompatibility.videoCodecs(decodesAV1: decodesAV1)
+        let refused = Set(
+            qualities.filter { photosRefuses(DownloadOptions(), quality: $0, decodesAV1: decodesAV1) })
+        let kept = choices.filter {
+            $0.kind != .video
+                || ($0.videoCodec == .automatic ? !refused.contains($0.quality) : accepted.contains($0.videoCodec))
+        }
+        guard kept.count < choices.count, kept.contains(where: { $0.kind == .video }) else { return self }
+        return CodecAvailability(
+            choices: kept, audioTracks: audioTracks, thumbnailAvailable: thumbnailAvailable, title: title,
+            author: author, duration: duration, exactQualities: exactQualities, subtitles: subtitles,
+            thumbnail: thumbnail, gallery: gallery, playlist: playlist)
+    }
+    /// The format Photos accepts that is offered at `quality`, or in the highest quality for the best one.
+    private func codecForPhotos(quality: Quality, decodesAV1: Bool) -> VideoCodec? {
+        let offered = videoCodecs(quality: quality)
+        let accepted = PhotoLibraryCompatibility.videoCodecs(decodesAV1: decodesAV1).filter(offered.contains)
+        guard quality == .best, accepted.count > 1 else { return accepted.first }
+        // From the highest quality down. The first format is the better one where there are several.
+        for quality in qualities where quality != .best {
+            let offered = videoCodecs(quality: quality)
+            if let codec = accepted.first(where: offered.contains) { return codec }
+        }
+        return accepted.first
+    }
     /// `options` for a video to be added to Photos: automatic formats become ones that Photos accepts, where the link
     /// offers any at this quality.
     public func optionsForPhotos(_ options: DownloadOptions, quality: Quality, decodesAV1: Bool) -> DownloadOptions {
-        let offered = videoCodecs(quality: quality)
         guard options.videoCodec == .automatic,
-            let codec = PhotoLibraryCompatibility.videoCodecs(decodesAV1: decodesAV1).first(where: offered.contains)
+            let codec = codecForPhotos(quality: quality, decodesAV1: decodesAV1)
         else { return options }
         var result = options
         result.videoCodec = codec

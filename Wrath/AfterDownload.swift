@@ -21,7 +21,8 @@ enum AfterDownload: String, CaseIterable {
     var summary: String {
         switch self {
         case .off: "Downloads are saved in Library."
-        case .photos: "Videos and photos are also added to the Photos app, which can’t hold audio or WebM files."
+        case .photos:
+            "Videos and photos are also added to the Photos app. Formats it doesn’t support can’t be chosen, and audio stays in Library."
         case .shareMenu:
             "The share menu opens when a download finishes, or once you return to Wrath. A playlist opens it once, at the end."
         }
@@ -30,6 +31,11 @@ enum AfterDownload: String, CaseIterable {
 
 extension CodecAvailability {
     private static let decodesAV1 = VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)
+
+    /// What can be chosen from, given what happens to the download afterwards.
+    func limited(for next: AfterDownload) -> CodecAvailability {
+        next == .photos ? limitedToPhotos(decodesAV1: Self.decodesAV1) : self
+    }
 
     /// `options` as a download uses them, given what happens to it afterwards.
     func following(_ next: AfterDownload, _ options: DownloadOptions, kind: MediaKind, quality: Quality)

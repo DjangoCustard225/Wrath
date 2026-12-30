@@ -123,6 +123,7 @@ import WrathCore
                 }
             }
         }
+        .matchesTabs()
         .alert(
             success ? "Cookies saved" : "Could not save session",
             isPresented: Binding(

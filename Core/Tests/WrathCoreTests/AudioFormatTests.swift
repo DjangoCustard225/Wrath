@@ -40,6 +40,40 @@ import Testing
         #expect(youTube.optionsForPhotos(chosen, quality: .fullHD, decodesAV1: false).audioCodec == .opus)
     }
 
+    @Test func offersOnlyWhatPhotosAccepts() {
+        let older = youTube.limitedToPhotos(decodesAV1: false)
+        #expect(older.qualities == [.fullHD])
+        #expect(older.videoCodecs(quality: .fullHD) == [.automatic, .h264])
+        // 4K and VP9 were chosen before, so the closest choices that Photos accepts replace them.
+        var options = DownloadOptions()
+        options.videoCodec = .vp9
+        let chosen = older.adjusting(DownloadChoices(kind: .video, quality: fourK, options: options))
+        #expect((chosen.quality, chosen.options.videoCodec) == (.fullHD, .automatic))
+        let newer = youTube.limitedToPhotos(decodesAV1: true)
+        #expect(newer.qualities == [fourK, .fullHD])
+        #expect(newer.videoCodecs(quality: fourK) == [.automatic, .av1])
+    }
+
+    @Test func offersEverythingWhenPhotosAcceptsNothing() {
+        let webM = CodecAvailability(
+            choices: [VideoCodec.automatic, .vp9].map {
+                CodecChoice(kind: .video, quality: .fullHD, videoCodec: $0, audioCodec: .automatic)
+            } + [CodecChoice(kind: .audio, quality: .best, videoCodec: .automatic, audioCodec: .automatic)])
+        #expect(webM.limitedToPhotos(decodesAV1: true) == webM)
+        #expect(webM.photosRefuses(DownloadOptions(), quality: .fullHD, decodesAV1: true))
+    }
+
+    @Test func prefersTheHighestQualityForTheBestOne() {
+        func choices(_ quality: Quality, _ codecs: [VideoCodec]) -> [CodecChoice] {
+            codecs.map { CodecChoice(kind: .video, quality: quality, videoCodec: $0, audioCodec: .automatic) }
+        }
+        let site = CodecAvailability(
+            choices: choices(.best, [.automatic, .h264, .av1]) + choices(.fullHD, [.automatic, .h264])
+                + choices(.hd, [.automatic, .h264, .av1]))
+        #expect(site.optionsForPhotos(DownloadOptions(), quality: .best, decodesAV1: true).videoCodec == .h264)
+        #expect(site.optionsForPhotos(DownloadOptions(), quality: .hd, decodesAV1: true).videoCodec == .av1)
+    }
+
     @Test func trustsSitesThatNameNoFormat() {
         let unknown = CodecAvailability(
             choices: [CodecChoice(kind: .video, quality: .best, videoCodec: .automatic, audioCodec: .automatic)])

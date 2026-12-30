@@ -89,14 +89,30 @@ private struct OptionMenuRow<Choices: View>: View {
 /// One choice in a menu, with a second line about it. A picker's choices show only their first line.
 private struct MenuChoice<Value: Equatable>: View {
     let title: String
-    let detail: String?
+    var detail: String?
     let value: Value
     @Binding var selection: Value
+    /// Grayed out, because the download is to be added to Photos, which wouldn't take it.
+    var refusedByPhotos = false
 
     var body: some View {
         Toggle(isOn: Binding(get: { selection == value }, set: { _ in selection = value })) {
             Text(title)
-            if let detail { Text(detail) }
+            if let detail = refusedByPhotos ? "Not supported by Photos" : detail { Text(detail) }
+        }
+        .disabled(refusedByPhotos)
+    }
+}
+
+/// Where a download stays when it can't be added to Photos as chosen in Settings.
+private struct LibraryOnlyNote: View {
+    let kind: MediaKind
+
+    var body: some View {
+        if AfterDownload.current == .photos {
+            Divider()
+            Text("Photos doesn’t support \(kind == .audio ? "audio" : "this video"), so it’s only saved in Library.")
+                .font(.footnote).foregroundStyle(.secondary).modifier(OptionRowStyle())
         }
     }
 }
@@ -128,6 +144,9 @@ struct FormatCard: View {
     @Binding var options: DownloadOptions
 
     var body: some View {
+        let limited = availability.limited(for: .current)
+        // What the download uses for the automatic choices.
+        let used = availability.following(.current, options, kind: kind, quality: quality)
         VStack(spacing: 14) {
             if availability.mediaKinds.count > 1 {
                 Picker("Save as", selection: $kind) {
@@ -138,33 +157,39 @@ struct FormatCard: View {
             VStack(spacing: 0) {
                 if kind == .video {
                     OptionMenuRow(title: "Quality", value: quality.label) {
-                        Picker("Quality", selection: $quality) {
-                            ForEach(availability.qualities, id: \.self) { Text($0.label).tag($0) }
+                        ForEach(availability.qualities, id: \.self) { choice in
+                            MenuChoice(
+                                title: choice.label, detail: choice == .best ? bestInPhotos(limited) : nil,
+                                value: choice, selection: $quality,
+                                refusedByPhotos: !limited.qualities.contains(choice))
                         }
                     }
                 }
                 if kind == .audio { AudioFormatRows(options: $options) }
-                AudioTrackRow(availability: availability, options: $options)
+                AudioTrackRow(availability: availability, codec: used.audioCodec, options: $options)
                 // Converting starts from the best codec, whichever that is.
                 if kind == .video || options.audioFormat == .original {
-                    CodecRows(kind: kind, quality: quality, availability: availability, options: $options)
+                    CodecRows(
+                        kind: kind, quality: quality, availability: availability, limited: limited, options: $options)
                 }
                 if availability.supports(kind: kind, quality: quality, options: options) {
                     Divider()
                     SizeRow(
-                        bytes: availability.estimatedSize(
-                            kind: kind, quality: quality,
-                            options: availability.following(.current, options, kind: kind, quality: quality)))
-                    if AfterDownload.current == .photos, kind == .video,
-                        availability.photosRefuses(options, quality: quality)
-                    {
-                        OptionWarning(text: "Photos can’t hold this format, so it will only be in Library.")
-                            .modifier(OptionRowStyle())
+                        bytes: availability.estimatedSize(kind: kind, quality: quality, options: used))
+                    if kind == .audio || availability.photosRefuses(options, quality: quality) {
+                        LibraryOnlyNote(kind: kind)
                     }
                 }
             }
             .optionCard()
         }
+    }
+
+    /// What the best quality comes to when Photos doesn't support the highest one.
+    private func bestInPhotos(_ limited: CodecAvailability) -> String? {
+        let highest = limited.qualities.first { $0 != .best }
+        guard let highest, highest != availability.qualities.first(where: { $0 != .best }) else { return nil }
+        return "\(highest.label) for Photos"
     }
 }
 
@@ -189,7 +214,11 @@ struct PlaylistFormatCard: View {
                 }
                 .optionCard()
             } else {
-                VStack(spacing: 0) { AudioFormatRows(options: $options) }.optionCard()
+                VStack(spacing: 0) {
+                    AudioFormatRows(options: $options)
+                    LibraryOnlyNote(kind: .audio)
+                }
+                .optionCard()
             }
         }
     }
@@ -248,11 +277,13 @@ private struct SizeRow: View {
 /// each track's sample rate and channels underneath.
 private struct AudioTrackRow: View {
     let availability: CodecAvailability
+    /// The one the best track is in.
+    let codec: AudioCodec
     @Binding var options: DownloadOptions
 
     var body: some View {
         let tracks = availability.audioTracks(codec: options.audioCodec)
-        if let best = tracks.first {
+        if let best = availability.audioTracks(codec: codec).first {
             let languages = availability.hasMultipleAudioLanguages
             let current = availability.selectedAudioTrack(options) ?? best
             Divider()
@@ -275,6 +306,8 @@ private struct CodecRows: View {
     let kind: MediaKind
     let quality: Quality
     let availability: CodecAvailability
+    /// What can be chosen of `availability`.
+    let limited: CodecAvailability
     @Binding var options: DownloadOptions
     @State private var expanded = false
 
@@ -326,8 +359,11 @@ private struct CodecRows: View {
 
     private var videoCodec: some View {
         OptionMenuRow(title: "Video codec", value: options.videoCodec.label) {
-            Picker("Video codec", selection: $options.videoCodec) {
-                ForEach(availability.videoCodecs(quality: quality), id: \.self) { Text($0.label).tag($0) }
+            let accepted = limited.videoCodecs(quality: quality)
+            ForEach(availability.videoCodecs(quality: quality), id: \.self) { codec in
+                MenuChoice(
+                    title: codec.label, value: codec, selection: $options.videoCodec,
+                    refusedByPhotos: !accepted.contains(codec))
             }
         }
     }

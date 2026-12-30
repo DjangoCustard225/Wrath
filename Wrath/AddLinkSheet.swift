@@ -76,7 +76,7 @@ struct AddLinkSheet: View {
         options.audioTrack = linkAudioTrack
         let preferred = DownloadChoices(
             kind: linkKind ?? store.kind, quality: linkQuality ?? store.quality, options: options)
-        return availability?.adjusting(preferred) ?? preferred
+        return availability?.limited(for: .current).adjusting(preferred) ?? preferred
     }
     private var kindChoice: Binding<MediaKind> {
         Binding(
@@ -168,7 +168,7 @@ struct AddLinkSheet: View {
             SignInView(site: site)
         }
         .presentationDetents([.large]).presentationDragIndicator(.visible).tallSheet()
-        .presentationBackground(Color(uiColor: .systemGroupedBackground))
+        .presentationBackground(Color(uiColor: .systemGroupedBackground)).matchesTabs()
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             keyboardVisible = true
         }

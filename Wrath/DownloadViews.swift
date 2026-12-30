@@ -332,7 +332,7 @@ struct DownloadProgressSheet: View {
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
-        .presentationBackground(Color(uiColor: .systemGroupedBackground))
+        .presentationBackground(Color(uiColor: .systemGroupedBackground)).matchesTabs()
         .accessibilityIdentifier("download-progress-sheet")
     }
 }

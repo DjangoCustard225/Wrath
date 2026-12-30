@@ -268,7 +268,7 @@ import os
 
     /// Adjusts a download's choices to what its link offers, as the add-link screen does.
     private static func configure(_ job: inout DownloadJob, with availability: CodecAvailability) {
-        let choices = availability.adjusting(
+        let choices = availability.limited(for: .current).adjusting(
             DownloadChoices(kind: job.kind, quality: job.quality, options: job.effectiveOptions))
         job.kind = choices.kind
         job.quality = choices.quality

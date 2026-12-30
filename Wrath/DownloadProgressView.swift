@@ -99,7 +99,9 @@ private struct DownloadTransfer: View {
                         if item.progressKnown {
                             progressLabel
                         } else if isMoving {
+                            // It has no baseline of its own, so its middle goes beside the middle of the letters.
                             ProgressView().controlSize(.small).accessibilityLabel(status)
+                                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
                         }
                     }
                 }
@@ -156,10 +158,9 @@ private struct DownloadTransfer: View {
         } else if item.isPaused {
             Text("Download paused").font(.subheadline.weight(.medium))
         } else {
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text("Downloading…").font(.subheadline.weight(.medium))
-            }
+            // Beside the text rather than in a stack with it, where the spinner would move the baseline.
+            Text("Downloading…").font(.subheadline.weight(.medium)).padding(.leading, 28)
+                .overlay(alignment: .leading) { ProgressView().controlSize(.small) }
         }
     }
     private var byteCount: some View {
